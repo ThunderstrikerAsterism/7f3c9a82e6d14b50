@@ -1537,7 +1537,7 @@ impl Default for BandoEgui {
     }
 }
 
-// Approved 02 header: a 54pt block inside the unchanged 62pt bar.
+// Keep the brand block aligned with the navigation strip in the unchanged header.
 const NAV_BRAND_ART: [Vec2; 2] = [egui::vec2(70.0, 48.0), egui::vec2(113.0, 42.0)];
 const NAV_BRAND_WIDTH: f32 = NAV_BRAND_ART[0].x + NAV_BRAND_ART[1].x + theme::SPACE_8 * 3.0;
 const NAV_BRAND_FILTER: egui::TextureOptions =
@@ -1548,7 +1548,7 @@ const NAV_BRAND_TEXTURES: [(&str, &[u8]); 2] = [
 ];
 
 fn navigation_brand_rects(slot: Rect) -> (Rect, [Rect; 2]) {
-    let block = Rect::from_center_size(slot.center(), egui::vec2(NAV_BRAND_WIDTH, 54.0));
+    let block = Rect::from_center_size(slot.center(), egui::vec2(NAV_BRAND_WIDTH, theme::MAIN_NAVIGATION_STRIP_HEIGHT));
     let mut x = block.left() + theme::SPACE_8;
     let art = NAV_BRAND_ART.map(|size| {
         let rect = Rect::from_center_size(egui::pos2(x + size.x * 0.5, block.center().y), size);
@@ -1567,9 +1567,9 @@ mod navigation_brand_tests {
         let slot = Rect::from_min_size(egui::pos2(16.0, 0.0), egui::vec2(NAV_BRAND_WIDTH, theme::HEADER_HEIGHT));
         let (block, [mark, wordmark]) = navigation_brand_rects(slot);
         assert_eq!(theme::HEADER_HEIGHT, 62.0);
-        assert_eq!(block.height(), 54.0);
-        assert_eq!(block.top() - slot.top(), 4.0);
-        assert_eq!(slot.bottom() - block.bottom(), 4.0);
+        assert_eq!(block.height(), 50.0);
+        assert_eq!(block.top() - slot.top(), 6.0);
+        assert_eq!(slot.bottom() - block.bottom(), 6.0);
         assert_eq!(mark.size(), egui::vec2(70.0, 48.0));
         assert_eq!(wordmark.size(), egui::vec2(113.0, 42.0));
         assert_eq!(mark.center().y, slot.center().y);
@@ -1599,10 +1599,20 @@ mod navigation_brand_tests {
         let output = ctx.run(draw(), |ctx| app.top_bar(ctx));
         let blocks: Vec<_> = output.shapes.iter().filter_map(|clipped| match &clipped.shape {
             egui::Shape::Rect(shape) if shape.fill == egui::Color32::from_gray(0x29)
-                && shape.rect.height() == 54.0 => Some(shape.rect),
+                && shape.rect.left() == 16.0 => Some(shape.rect),
             _ => None,
         }).collect();
-        assert_eq!(blocks, vec![Rect::from_min_size(egui::pos2(16.0, 4.0), egui::vec2(207.0, 54.0))]);
+        assert_eq!(blocks, vec![Rect::from_min_size(egui::pos2(16.0, 6.0), egui::vec2(207.0, 50.0))]);
+        let nav_fill = theme::navigation_strip_frame().fill;
+        let strips: Vec<_> = output.shapes.iter().filter_map(|clipped| match &clipped.shape {
+            egui::Shape::Rect(shape) if shape.fill == nav_fill
+                && shape.rect.left() > blocks[0].right()
+                && shape.rect.width() > blocks[0].width() => Some(shape.rect),
+            _ => None,
+        }).collect();
+        assert_eq!(strips.len(), 1);
+        assert_eq!(blocks[0].top(), strips[0].top());
+        assert_eq!(blocks[0].bottom(), strips[0].bottom());
         let image_rects = textures.map(|id| {
             let items: Vec<_> = output.shapes.iter().filter_map(|clipped| match &clipped.shape {
                 egui::Shape::Mesh(mesh) if mesh.texture_id == id => Some(mesh.calc_bounds()),

@@ -447,6 +447,8 @@ pub const RECEPTION_TOTAL_HEIGHT: f32 = 56.0;
 pub const HEADER_HEIGHT: f32 = 62.0;
 pub const NAV_HEIGHT: f32 = 44.0;
 pub(crate) const NAVIGATION_STRIP_INSET: i8 = 3;
+pub(crate) const MAIN_NAVIGATION_STRIP_HEIGHT: f32 =
+    NAV_HEIGHT + 2.0 * NAVIGATION_STRIP_INSET as f32;
 // Both navigation levels remain comfortable click targets; hierarchy comes
 // from placement, active colors and the 18pt/16pt typography difference.
 const MANAGEMENT_TAB_HEIGHT: f32 = 38.0;
