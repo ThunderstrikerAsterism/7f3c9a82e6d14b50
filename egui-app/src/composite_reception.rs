@@ -663,12 +663,15 @@ fn remote_delivery_checkbox(ui:&mut Ui,remote:Option<(Option<bool>,bool)>)->bool
     response.changed()
 }
 
-pub fn reception_item_origin_action_editable(ui:&mut Ui,dispatch_origin:Option<&str>,editable:bool)->Option<String>{
-    let choices=crate::display_format::reception_dispatch_choices(ui.ctx());
+pub fn reception_item_origin_action_editable(ui:&mut Ui,dispatch_origin:Option<&str>,editable:bool,
+    sales_channel_id:Option<&str>)->Option<String>{
+    let choices=crate::display_format::reception_dispatch_choices(ui.ctx(),sales_channel_id);
     let known=dispatch_origin.filter(|id|!id.is_empty());
     let caption=known.map(|id|crate::display_format::reception_dispatch_name(ui.ctx(),id));
     let selected_is_available=known.is_some_and(|id|choices.iter().any(|(choice,_)|choice==id));
     let historical=known.is_some()&&!selected_is_available;
+    // Do not display a disallowed prior value as a current editable choice.
+    let caption=caption.filter(|_|!editable||!historical||sales_channel_id.is_none());
     let mut selected=None;
     let label_width=delivery_label_width(ui,std::iter::empty());
     crate::popup::worksheet_labeled_grid_row(ui,DISPATCH_ORIGIN_LABEL,label_width,|row|{
@@ -923,7 +926,7 @@ mod delivery_layout_tests{
                         results=reception_delivery_grid_with_freight_labels(ui,std::iter::empty(),|ui|{
                             let freight=reception_freight_row_controls(ui,"운임",Some(3000),Some(false),true,true,true,false,
                                 DeliveryOptions{quick:Some((quick_on,true)),remote:(!quick_on).then_some((Some(false),true)),..Default::default()});
-                            let origin=reception_item_origin_action_editable(ui,Some("FACTORY"),true);
+                            let origin=reception_item_origin_action_editable(ui,Some("FACTORY"),true,None);
                             (origin,freight.delivery.quick,freight.delivery.method,freight.delivery.remote_clicked)
                         });
                         samples=TRACE.with(|t|t.borrow_mut().take().unwrap());
@@ -1005,7 +1008,7 @@ mod delivery_layout_tests{
                         for &name in &labels{
                             reception_freight_row_controls(form,name,Some(3000),Some(false),true,true,true,false,Default::default());
                         }
-                        reception_item_origin_action_editable(form,Some("FACTORY"),true);
+                        reception_item_origin_action_editable(form,Some("FACTORY"),true,None);
                     });
                 });
             });
@@ -1036,6 +1039,42 @@ mod delivery_layout_tests{
     }
 
     #[test]
+    fn reception_origin_selector_only_renders_the_active_channel_choices(){
+        let ctx=test_context();
+        crate::display_format::publish_dispatch_labels(&ctx,&json!({
+            "dispatchLocations":[
+                {"id":"STORE","name":"매장","mode":"DIRECT"},
+                {"id":"FACTORY","name":"공장","mode":"REQUEST"},
+                {"id":"CLOSED","name":"폐쇄 창고","mode":"DIRECT","active":false}
+            ],
+            "salesChannels":[
+                {"id":"factory-only","dispatchLocationIds":["FACTORY","CLOSED"]},
+                {"id":"store-only","dispatchLocationIds":["STORE"]},
+                {"id":"empty","dispatchLocationIds":[]},
+                {"id":"legacy"}
+            ]
+        }));
+        let choices=|channel|crate::display_format::reception_dispatch_choices(&ctx,channel);
+        assert_eq!(choices(Some("factory-only")),vec![("FACTORY".into(),"공장".into())]);
+        assert_eq!(choices(Some("store-only")),vec![("STORE".into(),"매장".into())]);
+        assert_eq!(choices(Some("legacy")),choices(None));
+        assert!(choices(Some("empty")).is_empty());
+        assert!(choices(Some("unknown")).is_empty());
+        let render=|channel|ctx.run(Default::default(),|ctx|{
+            CentralPanel::default().show(ctx,|ui|{
+                reception_item_origin_action_editable(ui,None,true,Some(channel));
+            });
+        });
+        let factory=render("factory-only");
+        assert_eq!(painted_text_rects(&factory,"공장").len(),1);
+        assert!(painted_text_rects(&factory,"매장").is_empty());
+        assert!(painted_text_rects(&factory,"폐쇄 창고").is_empty());
+        let store=render("store-only");
+        assert_eq!(painted_text_rects(&store,"매장").len(),1);
+        assert!(painted_text_rects(&store,"공장").is_empty());
+    }
+
+    #[test]
     fn active_origin_counts_and_retired_selection_use_the_appropriate_control(){
         let locations=json!([
             {"id":"STORE","name":"매장","mode":"DIRECT","active":false},
@@ -1050,7 +1089,7 @@ mod delivery_layout_tests{
             let output=ctx.run(Default::default(),|ctx|{
                 CentralPanel::default().show(ctx,|ui|{
                     TRACE.with(|t|*t.borrow_mut()=Some(Vec::new()));
-                    assert_eq!(reception_item_origin_action_editable(ui,id,editable),None);
+                    assert_eq!(reception_item_origin_action_editable(ui,id,editable,None),None);
                     samples=TRACE.with(|t|t.borrow_mut().take().unwrap());
                 });
             });

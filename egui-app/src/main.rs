@@ -1947,9 +1947,9 @@ impl BandoEgui {
                         }
                         let tier_settings=serde_json::json!({"priceTiers":metadata.price_tiers});
                         if let Some(locations)=metadata.dispatch_locations{
-                            crate::display_format::publish_dispatch_labels(ctx,&serde_json::json!({"dispatchLocations":&locations}));
                             self.business_directory["settings"]["dispatchLocations"]=locations;
                         }
+                        crate::display_format::publish_dispatch_labels(ctx,&self.business_directory["settings"]);
                         match metadata.inbox{
                             Ok(path)=>{
                                 if self.inbox_folder_path!=path{
@@ -9136,7 +9136,8 @@ fn vat_recipient_list_height(count:usize,work_area_height:f32)->f32{
                                                 }
                                                 if issue["kind"]=="ORIGIN"{
                                                     let origin=crate::composite_reception::reception_item_origin_action_editable(
-                                                        content,target.recipient["dispatchOrigin"].as_str(),enabled&&target.edit_allowed("recipient"));
+                                                        content,target.recipient["dispatchOrigin"].as_str(),enabled&&target.edit_allowed("recipient"),
+                                                        target.recipient["_salesChannelId"].as_str());
                                                     if let Some(origin)=origin{
                                                         review_origin=Some((target.id.clone(),origin));
                                                     }
@@ -9513,7 +9514,7 @@ fn vat_recipient_list_height(count:usize,work_area_height:f32)->f32{
                                             }
                                             let origin=ship.recipient.get("dispatchOrigin")
                                                 .and_then(serde_json::Value::as_str);
-                                            let next_origin=crate::composite_reception::reception_item_origin_action_editable(contents,origin,origin_editable);
+                                            let next_origin=crate::composite_reception::reception_item_origin_action_editable(contents,origin,origin_editable,ship.recipient["_salesChannelId"].as_str());
                                             let crate::composite_reception::DeliveryChange{quick,method,remote_clicked:remote_changed}=delivery;
                                             if let (true,Some(origin))=(remote_changed,remote_origin){
                                                 workflow_freight_option=Some((origin,serde_json::json!({"remoteChecked":!remote_checked})));
@@ -9910,7 +9911,9 @@ fn vat_recipient_list_height(count:usize,work_area_height:f32)->f32{
                                                             remote:parcel_controls.then_some((remote,false)),
                                                         }
                                                     );
-                                                    crate::composite_reception::reception_item_origin_action_editable(contents,origin,false);
+                                                    crate::composite_reception::reception_item_origin_action_editable(contents,origin,false,
+                                                        self.drafts.iter().find(|row|row.id==draft.id)
+                                                            .and_then(|row|row.sales_channel_id.as_deref()));
                                                 });
                                             }
                                 }
@@ -10278,8 +10281,8 @@ fn vat_recipient_list_height(count:usize,work_area_height:f32)->f32{
                     }
                     let active_draft=self.active_id.as_deref()
                         .and_then(|id|self.drafts.iter().find(|draft|draft.id==id));
-                    let channel_bound=active_draft.and_then(|draft|draft.sales_channel_id.as_deref())
-                        .is_some_and(|id|!id.is_empty());
+                    let sales_channel_id=active_draft.and_then(|draft|draft.sales_channel_id.as_deref());
+                    let channel_bound=sales_channel_id.is_some_and(|id|!id.is_empty());
                     let preview=active_draft.and_then(|draft|draft.pricing_preview.as_ref())
                         .filter(|quote|quote.get("sourceRaw")
                             .and_then(serde_json::Value::as_str)
@@ -10507,7 +10510,7 @@ fn vat_recipient_list_height(count:usize,work_area_height:f32)->f32{
                                                 inline_command=Some((InlineTarget{recipient_id:recipient_id.to_owned(),item_id:None,field:"freightCode"},
                                                     if cod.unwrap_or(false){"010"}else{"020"}.to_owned()));
                                             }
-                                            let next_origin=crate::composite_reception::reception_item_origin_action_editable(items_ui,origin,editable);
+                                            let next_origin=crate::composite_reception::reception_item_origin_action_editable(items_ui,origin,editable,sales_channel_id);
                                             (next_origin,delivery.quick,delivery.method,delivery.remote_clicked)
                                         });
                                         if remote_changed{

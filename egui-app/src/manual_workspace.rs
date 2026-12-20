@@ -3015,7 +3015,8 @@ impl ManualWorkspace {
                                                                     ));
                                                                 }
                                                                 let origin=text(row,"dispatchOrigin");
-                                                                let next_origin=crate::composite_reception::reception_item_origin_action_editable(items_ui,Some(origin),can_mutate);
+                                                                let next_origin=crate::composite_reception::reception_item_origin_action_editable(
+                                                                    items_ui,Some(origin),can_mutate,self.base_order.as_ref().and_then(|order|order["salesChannelId"].as_str()));
                                                                 let crate::composite_reception::DeliveryChange{quick,method,remote_clicked:remote_changed}=delivery;
                                                                 if remote_changed {
                                                                     chosen=Some(("set_manual_delivery_option".into(),

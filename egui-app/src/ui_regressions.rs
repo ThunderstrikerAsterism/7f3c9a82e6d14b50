@@ -733,7 +733,7 @@ mod reception_state_layout_invariance_tests{
                 rects.push(("freight amount",freight.amount_rect.expect("freight amount slot")));
                 ui.add_space(theme::SPACE_8);
                 let origin=ui.cursor().top();
-                crate::composite_reception::reception_item_origin_action_editable(ui,Some("FACTORY"),editable);
+                crate::composite_reception::reception_item_origin_action_editable(ui,Some("FACTORY"),editable,None);
                 rects.push(("origin row",Rect::from_min_max(
                     egui::pos2(ui.min_rect().left(),origin),
                     egui::pos2(ui.min_rect().right(),ui.cursor().top())

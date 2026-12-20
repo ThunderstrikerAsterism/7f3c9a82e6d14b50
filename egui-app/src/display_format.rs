@@ -57,7 +57,19 @@ pub(crate) fn publish_dispatch_labels(ctx:&eframe::egui::Context,settings:&serde
     let names:std::collections::HashMap<String,String>=settings["dispatchLocations"].as_array()
         .into_iter().flatten().filter_map(|row|row["id"].as_str())
         .map(|id|(id.to_owned(),dispatch_location_label(settings,id))).collect();
+    let scoped:std::collections::HashMap<String,Vec<(String,String)>>=
+        settings["salesChannels"].as_array().into_iter().flatten()
+            .filter_map(|channel|{
+                let id=channel["id"].as_str().filter(|id|!id.is_empty())?;
+                let locations=if channel["active"]==false{vec![]}else{
+                    choices.iter().filter(|(origin,_)|
+                        bando_data_access::native_rules::sales_channel_policy::channel_allows_location(channel,origin)
+                    ).cloned().collect()
+                };
+                Some((id.to_owned(),locations))
+            }).collect();
     ctx.data_mut(|data|{
+        data.insert_temp(eframe::egui::Id::new("reception-dispatch-choices-by-channel"),scoped);
         data.insert_temp(eframe::egui::Id::new("saved-dispatch-location-names"),names);
         data.insert_temp(eframe::egui::Id::new("saved-dispatch-location-choices"),choices);
     });
@@ -71,7 +83,12 @@ pub(crate) fn reception_dispatch_name(ctx:&eframe::egui::Context,id:&str)->Strin
         .unwrap_or_else(||dispatch_location_label(&serde_json::Value::Null,id))
 }
 
-pub(crate) fn reception_dispatch_choices(ctx:&eframe::egui::Context)->Vec<(String,String)>{
-    ctx.data(|data|data.get_temp(eframe::egui::Id::new("saved-dispatch-location-choices")))
+pub(crate) fn reception_dispatch_choices(ctx:&eframe::egui::Context,sales_channel_id:Option<&str>)->Vec<(String,String)>{
+    if let Some(id)=sales_channel_id.filter(|id|!id.is_empty()){
+        return ctx.data(|data|data.get_temp::<std::collections::HashMap<String,Vec<(String,String)>>>(
+            eframe::egui::Id::new("reception-dispatch-choices-by-channel")))
+            .and_then(|mut scoped|scoped.remove(id)).unwrap_or_default();
+    }
+    ctx.data(|data|data.get_temp::<Vec<(String,String)>>(eframe::egui::Id::new("saved-dispatch-location-choices")))
         .unwrap_or_else(legacy_dispatch_choices)
 }

@@ -414,6 +414,7 @@ fn project_state(gateway:&dyn BandoGateway,state:&Value,scope:Option<&HashSet<St
             // Line amounts belong to the Rust preview, not persisted item fields.
             // Attach them only to the read-only presentation copy.
             let mut display_recipient=recipient_with_line_amounts(recipient,preview);
+            display_recipient["_salesChannelId"]=order["salesChannelId"].clone();
             let frozen=&order["senderSnapshotsByRecipient"][text(recipient,"id")];
             display_recipient["_deliverySender"]=if ship["sender"].is_object(){ship["sender"].clone()}
                 else if frozen.is_object(){frozen[text(ship,"origin")].clone()}

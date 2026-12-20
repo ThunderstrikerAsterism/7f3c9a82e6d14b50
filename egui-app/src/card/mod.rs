@@ -779,7 +779,7 @@ fn reception_joined_selectors_share_visible_height_and_caption_metrics_at_window
                     reception_section_with_delivery_state(ui,"배송 정보",0.0,true,|header|{
                         crate::navigation::reception_recipient_navigator(header,"공장",0,1,true);
                     },|body|{
-                        crate::composite_reception::reception_item_origin_action_editable(body,Some("FACTORY"),true);
+                        crate::composite_reception::reception_item_origin_action_editable(body,Some("FACTORY"),true,None);
                     });
                 });
             });

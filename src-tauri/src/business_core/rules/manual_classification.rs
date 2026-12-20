@@ -386,7 +386,10 @@ pub(super) fn apply(payload: &Value) -> Result<Value, String> {
             super::set_fulfillment_method(recipient,scoped.as_ref().unwrap_or(methods),method)?;
             return Ok(json!({"model":model}));
         }
-        let actual=terms.as_ref().map(|(_,methods,_)|methods.actual(recipient)).transpose()?;
+        // A new origin can repair a method no longer supported at the old origin.
+        let actual=if option=="dispatchOrigin"{None}else{
+            terms.as_ref().map(|(_,methods,_)|methods.actual(recipient)).transpose()?
+        };
         if option=="quickDelivery"&&terms.as_ref().is_some_and(|(_,methods,_)|
             !methods.is_legacy_pair()&&value.as_bool()!=actual.map(|method|method=="QUICK")){
             return Err("판매 경로의 상품 인계 방식은 운임 편집에서 변경할 수 없습니다.".into());
@@ -408,6 +411,14 @@ pub(super) fn apply(payload: &Value) -> Result<Value, String> {
                 let channel_bound=!str_field(field(payload,"order"),"salesChannelId").is_empty();
                 let old=recipient.get("dispatchOrigin").and_then(Value::as_str)
                     .unwrap_or(if channel_bound{""}else{"FACTORY"}).to_owned();
+                let channel=super::shipping::reception_channel(state,order);
+                let may_refresh=old!=origin&&channel.is_some_and(|row|row.get("dispatchLocationIds").is_some())
+                    &&!has_value(field(order,"confirmedAt"))&&!flag(order,"pricesLocked");
+                let previous_method=if may_refresh{
+                    super::shipping::reception_location_methods(state,channel,recipient).ok().flatten()
+                        .as_ref().or_else(||terms.as_ref().map(|(_,methods,_)|methods))
+                        .and_then(|methods|methods.actual(recipient).ok()).map(str::to_owned)
+                }else{None};
                 set(recipient,"dispatchOrigin",json!(origin))?;
                 if let Some(map)=recipient.as_object_mut(){map.remove("dispatchOriginSource");}
                 if let Some(items)=recipient.get_mut("items").and_then(Value::as_array_mut){
@@ -420,6 +431,22 @@ pub(super) fn apply(payload: &Value) -> Result<Value, String> {
                         map.remove("shippingCharge");map.remove("actualFreight");
                         if let Some(charges)=map.get_mut("shippingCharges").and_then(Value::as_object_mut){
                             charges.retain(|id,_|id==origin);
+                        }
+                    }
+                    if may_refresh{
+                        if let Some(methods)=super::shipping::reception_location_methods(state,channel,recipient)?{
+                            // Keep the chosen method only if the new origin supports it.
+                            let next=match previous_method.as_deref().filter(|m|methods.has(m)){
+                                Some(method)=>method,
+                                None=>methods.actual(&Value::Null)?,
+                            };
+                            if previous_method.as_deref()!=Some(next){
+                                // Fees and parcel-only overrides cannot move to a different method,
+                                // even when the new origin would already imply that method by default.
+                                set(recipient,"shippingCharges",json!({}))?;
+                                if let Some(map)=recipient.as_object_mut(){map.remove("remoteDelivery");}
+                            }
+                            super::set_fulfillment_method(recipient,&methods,next)?;
                         }
                     }
                 }else if old!=origin && (!matches!(old.as_str(),"FACTORY"|"STORE")||!matches!(origin,"FACTORY"|"STORE")){
@@ -541,6 +568,59 @@ pub(super) fn apply(payload: &Value) -> Result<Value, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn changing_scoped_reception_origin_requotes_quick_without_parcel_overrides(){
+        let state=json!({"products":[{"id":"p","origin":"","variants":[{"id":"v","wholesale":20000}]}],
+          "shipping":{"epoch":1},"settings":{"businessProfiles":[{"id":"b","active":true}],
+          "dispatchLocations":[
+            {"id":"FACTORY","mode":"REQUEST","active":true,"fulfillmentMethods":["QUICK"]},
+            {"id":"STORE","mode":"DIRECT","active":true,"fulfillmentMethods":["PARCEL"]},
+            {"id":"BOTH","mode":"DIRECT","active":true,"fulfillmentMethods":["PARCEL","QUICK"]},
+            {"id":"EXTRA","mode":"DIRECT","active":true,"fulfillmentMethods":["PARCEL"]}],
+          "salesChannels":[{"id":"c","businessId":"b","platform":"B2B 접수","active":true,
+           "defaultDispatchLocationId":"STORE","dispatchLocationIds":["STORE","FACTORY","BOTH"],
+           "policy":{"version":2,"transactionType":"B2B","fulfillmentMethod":"PARCEL","pricing":"CLIENT_TIER",
+             "sender":"RECOGNIZED_CLIENT","freight":"DELIVERY_GROUP","vat":{"enabled":false,"rateBps":1000}}}]}});
+        let order=json!({"id":"d","orderType":"AGENCY","salesChannelId":"c","businessId":"b",
+            "salesChannelSelection":"MANUAL","recipients":[{"id":"r","address":"서울 중구 세종대로 110",
+                "freightCode":"010","items":[{"id":"i","productId":"p","variantId":"v","quantity":1}]}]});
+        let quote=|order:&Value|super::super::execute("calculate_reception_quote",json!({
+            "state":state,"order":order,"client":{"id":"client","tier":"wholesale"}}));
+        let edit=|order:&Value,field:&str,value:Value|apply(&json!({
+            "action":"set_manual_delivery_option","state":state,"order":order,
+            "model":{"rows":order["recipients"],"assignments":{}},
+            "cell":{"recipientId":"r","field":field},"value":value
+        })).map(|result|{
+            let mut next=order.clone(); next["recipients"]=result["model"]["rows"].clone(); next
+        });
+        let mut start=quote(&order).unwrap()["order"].clone();
+        assert_eq!(start["recipients"][0]["fulfillmentMethod"],"PARCEL");
+        assert!(edit(&start,"dispatchOrigin",json!("EXTRA")).is_err());
+        for explicit in [true,false]{
+            if !explicit{start["recipients"][0].as_object_mut().unwrap().remove("fulfillmentMethod");}
+            start["recipients"][0]["shippingCharges"]=json!({"STORE":4700,"FACTORY":8800});
+            start["recipients"][0]["remoteDelivery"]=json!({"address":"서울 중구 세종대로 110","checked":true,"manual":true});
+            let changed=edit(&start,"dispatchOrigin",json!("FACTORY")).unwrap();
+            let row=&changed["recipients"][0];
+            assert_eq!(row["dispatchOrigin"],"FACTORY");
+            assert_eq!(row["items"][0]["origin"],"FACTORY");
+            assert_eq!(row["fulfillmentMethod"],"QUICK");
+            assert_eq!(row["quickDelivery"],true);
+            assert_eq!(row["shippingCharges"],json!({}));
+            assert!(row.get("remoteDelivery").is_none());
+            let quick=quote(&changed).unwrap();
+            assert_eq!(quick["freightLines"][0]["fulfillmentMethod"],"QUICK");
+            let priced=edit(&quick["order"],"shippingCharge",json!(7600)).unwrap();
+            let repriced=quote(&priced).unwrap();
+            assert_eq!(repriced["freightLines"][0]["appliedCharge"],7600);
+            let both=edit(&repriced["order"],"dispatchOrigin",json!("BOTH")).unwrap();
+            assert_eq!(quote(&both).unwrap()["freightLines"][0]["fulfillmentMethod"],"QUICK");
+            let parcel=edit(&both,"dispatchOrigin",json!("STORE")).unwrap();
+            assert_eq!(parcel["recipients"][0]["quickDelivery"],false);
+            assert_eq!(quote(&parcel).unwrap()["freightLines"][0]["fulfillmentMethod"],"PARCEL");
+        }
+    }
+
     #[test]
     fn line_vat_mutation_validates_every_id_and_retains_editable_other_rows(){
         let model=json!({"rows":[{"id":"r","items":[{"id":"i"},{"id":"j"}]},
