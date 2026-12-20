@@ -1266,7 +1266,7 @@ pub fn install(ctx: &egui::Context) {
 /// construction and padding belong to the shared theme.
 pub fn navigation_header_frame()->Frame{
     Frame::new().fill(surface_palette(SurfaceRole::Header,VisualState::Normal).fill)
-        .inner_margin(egui::Margin::symmetric(HEADER_PADDING_X,0))
+        .inner_margin(egui::Margin { left: 0, right: HEADER_PADDING_X, top: 0, bottom: 0 })
 }
 /// One quiet surface for the entire navigation group.
 pub(crate) fn navigation_strip_frame()->Frame{

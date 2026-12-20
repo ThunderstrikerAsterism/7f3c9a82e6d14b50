@@ -1545,7 +1545,12 @@ const NAV_BRAND_ART: [Vec2; 2] = [
 ];
 // Overlap only the transparent right edge of the mark texture.
 const NAV_BRAND_ART_GAP: f32 = -8.0;
-const NAV_BRAND_WIDTH: f32 = NAV_BRAND_ART[0].x + NAV_BRAND_ART[1].x + theme::SPACE_8 * 2.0 + NAV_BRAND_ART_GAP;
+// The 2x mark's first 25 columns are transparent. Trim them at paint time
+// so the visible left inset can match the visible vertical insets.
+const NAV_MARK_LEFT_TRIM: f32 = 12.5;
+const NAV_BRAND_LEFT_INSET: f32 = 8.75;
+const NAV_BRAND_WIDTH: f32 = NAV_BRAND_LEFT_INSET + NAV_BRAND_ART[0].x - NAV_MARK_LEFT_TRIM
+    + NAV_BRAND_ART[1].x + NAV_BRAND_ART_GAP + theme::SPACE_8;
 const NAV_BRAND_FILTER: egui::TextureOptions =
     egui::TextureOptions::LINEAR.with_mipmap_mode(Some(egui::TextureFilter::Linear));
 const NAV_BRAND_TEXTURES: [(&str, &[u8]); 2] = [
@@ -1555,8 +1560,9 @@ const NAV_BRAND_TEXTURES: [(&str, &[u8]); 2] = [
 
 fn navigation_brand_rects(slot: Rect) -> (Rect, [Rect; 2]) {
     let block = Rect::from_center_size(slot.center(), egui::vec2(NAV_BRAND_WIDTH, theme::MAIN_NAVIGATION_STRIP_HEIGHT));
-    let mut x = block.left() + theme::SPACE_8;
-    let art = NAV_BRAND_ART.map(|size| {
+    let mut x = block.left() + NAV_BRAND_LEFT_INSET;
+    let sizes = [egui::vec2(NAV_BRAND_ART[0].x - NAV_MARK_LEFT_TRIM, NAV_BRAND_ART[0].y), NAV_BRAND_ART[1]];
+    let art = sizes.map(|size| {
         let rect = Rect::from_center_size(egui::pos2(x + size.x * 0.5, block.center().y), size);
         x += size.x + NAV_BRAND_ART_GAP;
         rect
@@ -1570,18 +1576,18 @@ mod navigation_brand_tests {
 
     #[test]
     fn approved_brand_art_stays_centered_in_existing_header() {
-        let slot = Rect::from_min_size(egui::pos2(16.0, 0.0), egui::vec2(NAV_BRAND_WIDTH, theme::HEADER_HEIGHT));
+        let slot = Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(NAV_BRAND_WIDTH, theme::HEADER_HEIGHT));
         let (block, [mark, wordmark]) = navigation_brand_rects(slot);
         assert_eq!(theme::HEADER_HEIGHT, 62.0);
         assert_eq!(block.height(), 50.0);
         assert_eq!(block.top() - slot.top(), 6.0);
         assert_eq!(slot.bottom() - block.bottom(), 6.0);
-        assert_eq!(mark.size(), egui::vec2(70.0, 48.0));
+        assert_eq!(mark.size(), egui::vec2(57.5, 48.0));
         assert!((wordmark.width() - 107.35).abs() < 0.001);
         assert!((wordmark.height() - 39.90).abs() < 0.001);
         assert_eq!(mark.center().y, slot.center().y);
         assert_eq!(wordmark.center().y, slot.center().y);
-        assert_eq!(mark.left() - block.left(), 8.0);
+        assert_eq!(mark.left(), NAV_BRAND_LEFT_INSET);
         assert!((wordmark.left() - mark.right() + 8.0).abs() < 0.001);
         let images = NAV_BRAND_TEXTURES.map(|(_, bytes)| {
             eframe::icon_data::from_png_bytes(bytes).expect("checked-in PNG")
@@ -1589,17 +1595,27 @@ mod navigation_brand_tests {
         let [mark_alpha, wordmark_alpha] = images.map(|png| {
             let width = png.width as usize;
             let (mut left, mut right) = (width, 0);
+            let (mut top, mut bottom) = (png.height as usize, 0);
             for (index, pixel) in png.rgba.chunks_exact(4).enumerate() {
                 if pixel[3] != 0 {
                     left = left.min(index % width);
                     right = right.max(index % width + 1);
+                    top = top.min(index / width);
+                    bottom = bottom.max(index / width + 1);
                 }
             }
-            assert!(left < right, "brand image must contain visible pixels");
-            (left as f32 / width as f32, right as f32 / width as f32)
+            assert!(left < right && top < bottom, "brand image must contain visible pixels");
+            (left as f32 / width as f32, right as f32 / width as f32,
+                top as f32 / png.height as f32, bottom as f32 / png.height as f32)
         });
+        assert!((NAV_MARK_LEFT_TRIM - NAV_BRAND_ART[0].x * mark_alpha.0).abs() < 0.001);
+        let top_inset = mark.top() + mark.height() * mark_alpha.2 - slot.top();
+        let bottom_inset = slot.bottom() - (mark.top() + mark.height() * mark_alpha.3);
+        let left_inset = mark.left() - slot.left();
+        assert!((left_inset - top_inset).abs() <= 1.0);
+        assert!((left_inset - bottom_inset).abs() <= 1.0);
         let visible_gap = wordmark.left() + wordmark.width() * wordmark_alpha.0
-            - (mark.left() + mark.width() * mark_alpha.1);
+            - (mark.left() + NAV_BRAND_ART[0].x * mark_alpha.1 - NAV_MARK_LEFT_TRIM);
         assert!((3.0..=6.0).contains(&visible_gap), "visible brand gap: {visible_gap}");
         assert!((block.right() - wordmark.right() - 8.0).abs() < 0.001);
     }
@@ -1622,7 +1638,7 @@ mod navigation_brand_tests {
         let draw = || egui::RawInput { screen_rect: Some(screen), ..Default::default() };
         let _ = ctx.run(draw(), |ctx| app.top_bar(ctx));
         let output = ctx.run(draw(), |ctx| app.top_bar(ctx));
-        let brand = Rect::from_min_size(egui::pos2(16.0, 6.0), egui::vec2(NAV_BRAND_WIDTH, 50.0));
+        let brand = Rect::from_min_size(egui::pos2(0.0, 6.0), egui::vec2(NAV_BRAND_WIDTH, 50.0));
         assert!(!output.shapes.iter().any(|clipped| matches!(
             &clipped.shape,
             egui::Shape::Rect(shape) if brand.contains_rect(shape.rect)
@@ -1647,10 +1663,10 @@ mod navigation_brand_tests {
             items[0]
         });
         let mark = image_rects[0];
-        assert!(mark.min.distance(egui::pos2(24.0, 7.0)) < 0.51);
-        assert!((mark.size() - egui::vec2(70.0, 48.0)).length() < 0.51);
+        assert!(mark.min.distance(egui::pos2(8.75, 7.0)) < 0.51);
+        assert!((mark.size() - egui::vec2(57.5, 48.0)).length() < 0.51);
         let wordmark = image_rects[1];
-        assert!((wordmark.left() - 86.0).abs() < 0.51);
+        assert!((wordmark.left() - 58.25).abs() < 0.51);
         assert!((wordmark.center().y - 31.0).abs() < 0.51);
         assert!((wordmark.width() - 107.35).abs() < 0.51);
         assert!((wordmark.height() - 39.90).abs() < 0.51);
@@ -7094,9 +7110,10 @@ fn vat_recipient_list_height(count:usize,work_area_height:f32)->f32{
                         ));
                         let (_, art) = navigation_brand_rects(brand_slot);
                         if let Some(textures) = &self.brand_textures {
-                            let uv = Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0));
-                            for (texture, rect) in textures.iter().zip(art) {
-                                bar.painter().image(texture.id(), rect, uv, theme::image_tint());
+                            let uv = [NAV_MARK_LEFT_TRIM / NAV_BRAND_ART[0].x, 0.0];
+                            for ((texture, rect), left) in textures.iter().zip(art).zip(uv) {
+                                let sample = Rect::from_min_max(egui::pos2(left, 0.0), egui::pos2(1.0, 1.0));
+                                bar.painter().image(texture.id(), rect, sample, theme::image_tint());
                             }
                         }
                         let brand_drag_rect=Rect::from_min_max(
