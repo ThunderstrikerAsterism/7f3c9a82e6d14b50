@@ -1546,11 +1546,11 @@ const NAV_BRAND_ART: [Vec2; 2] = [
 // Overlap only the transparent right edge of the mark texture.
 const NAV_BRAND_ART_GAP: f32 = -8.0;
 // The 2x mark's first 25 columns are transparent. Trim them at paint time
-// so the visible left inset can match the visible vertical insets.
+// so the horizontal inset starts at the visible artwork.
 const NAV_MARK_LEFT_TRIM: f32 = 12.5;
-const NAV_BRAND_LEFT_INSET: f32 = 8.75;
-const NAV_BRAND_WIDTH: f32 = NAV_BRAND_LEFT_INSET + NAV_BRAND_ART[0].x - NAV_MARK_LEFT_TRIM
-    + NAV_BRAND_ART[1].x + NAV_BRAND_ART_GAP + theme::SPACE_8;
+const NAV_BRAND_SIDE_INSET: f32 = theme::SPACE_16;
+const NAV_BRAND_WIDTH: f32 = 2.0 * NAV_BRAND_SIDE_INSET + NAV_BRAND_ART[0].x - NAV_MARK_LEFT_TRIM
+    + NAV_BRAND_ART[1].x + NAV_BRAND_ART_GAP;
 const NAV_BRAND_FILTER: egui::TextureOptions =
     egui::TextureOptions::LINEAR.with_mipmap_mode(Some(egui::TextureFilter::Linear));
 const NAV_BRAND_TEXTURES: [(&str, &[u8]); 2] = [
@@ -1560,7 +1560,7 @@ const NAV_BRAND_TEXTURES: [(&str, &[u8]); 2] = [
 
 fn navigation_brand_rects(slot: Rect) -> (Rect, [Rect; 2]) {
     let block = Rect::from_center_size(slot.center(), egui::vec2(NAV_BRAND_WIDTH, theme::MAIN_NAVIGATION_STRIP_HEIGHT));
-    let mut x = block.left() + NAV_BRAND_LEFT_INSET;
+    let mut x = block.left() + NAV_BRAND_SIDE_INSET;
     let sizes = [egui::vec2(NAV_BRAND_ART[0].x - NAV_MARK_LEFT_TRIM, NAV_BRAND_ART[0].y), NAV_BRAND_ART[1]];
     let art = sizes.map(|size| {
         let rect = Rect::from_center_size(egui::pos2(x + size.x * 0.5, block.center().y), size);
@@ -1587,7 +1587,7 @@ mod navigation_brand_tests {
         assert!((wordmark.height() - 39.90).abs() < 0.001);
         assert_eq!(mark.center().y, slot.center().y);
         assert_eq!(wordmark.center().y, slot.center().y);
-        assert_eq!(mark.left(), NAV_BRAND_LEFT_INSET);
+        assert_eq!(mark.left() - block.left(), 16.0);
         assert!((wordmark.left() - mark.right() + 8.0).abs() < 0.001);
         let images = NAV_BRAND_TEXTURES.map(|(_, bytes)| {
             eframe::icon_data::from_png_bytes(bytes).expect("checked-in PNG")
@@ -1611,13 +1611,13 @@ mod navigation_brand_tests {
         assert!((NAV_MARK_LEFT_TRIM - NAV_BRAND_ART[0].x * mark_alpha.0).abs() < 0.001);
         let top_inset = mark.top() + mark.height() * mark_alpha.2 - slot.top();
         let bottom_inset = slot.bottom() - (mark.top() + mark.height() * mark_alpha.3);
-        let left_inset = mark.left() - slot.left();
-        assert!((left_inset - top_inset).abs() <= 1.0);
-        assert!((left_inset - bottom_inset).abs() <= 1.0);
+        assert_eq!(top_inset, 8.0);
+        assert_eq!(bottom_inset, 9.5);
+        let visible_wordmark_right = wordmark.left() + wordmark.width() * wordmark_alpha.1;
+        assert!((slot.right() - visible_wordmark_right - 16.0).abs() < 0.001);
         let visible_gap = wordmark.left() + wordmark.width() * wordmark_alpha.0
             - (mark.left() + NAV_BRAND_ART[0].x * mark_alpha.1 - NAV_MARK_LEFT_TRIM);
         assert!((3.0..=6.0).contains(&visible_gap), "visible brand gap: {visible_gap}");
-        assert!((block.right() - wordmark.right() - 8.0).abs() < 0.001);
     }
 
     #[test]
@@ -1663,10 +1663,10 @@ mod navigation_brand_tests {
             items[0]
         });
         let mark = image_rects[0];
-        assert!(mark.min.distance(egui::pos2(8.75, 7.0)) < 0.51);
+        assert!(mark.min.distance(egui::pos2(16.0, 7.0)) < 0.51);
         assert!((mark.size() - egui::vec2(57.5, 48.0)).length() < 0.51);
         let wordmark = image_rects[1];
-        assert!((wordmark.left() - 58.25).abs() < 0.51);
+        assert!((wordmark.left() - 65.5).abs() < 0.51);
         assert!((wordmark.center().y - 31.0).abs() < 0.51);
         assert!((wordmark.width() - 107.35).abs() < 0.51);
         assert!((wordmark.height() - 39.90).abs() < 0.51);
