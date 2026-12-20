@@ -8706,7 +8706,7 @@ fn vat_recipient_list_height(count:usize,work_area_height:f32)->f32{
                     .filter(|text|!text.trim().is_empty()).map(str::to_owned)
                     .ok_or_else(||"복사할 메시지가 없습니다.".into()));
                 let label=if group.automatic_phase.as_deref()==Some("payment"){"계좌 안내 메시지"}else{"자동 메시지"};
-                if floating_notice::copy_text(ui.ctx(),"reception.automatic.copy",label,text){
+                if floating_notice::copy_text_before_follow_up(ui.ctx(),"reception.automatic.copy",label,text){
                     let copy_type=if group.automatic_phase.as_deref()==Some("payment"){"PAYMENT"}else{"REQUEST"};
                     self.start_workflow_action_with_args(
                         "record_message_copy",&group.id,None,None,false,
@@ -8718,13 +8718,6 @@ fn vat_recipient_list_height(count:usize,work_area_height:f32)->f32{
                             "messageText":group.message_text(include_link.get() && has_links)
                         }),ui.ctx()
                     );
-                    if self.workflow_action.as_ref().is_none_or(|task|task.action!="record_message_copy"){
-                        floating_notice::publish_from(
-                            ui.ctx(),"reception.workflow",floating_notice::Tone::Error,
-                            "복사는 완료됐지만 업무 이력 저장을 시작하지 못했습니다. 다시 복사하세요.",
-                            floating_notice::capture_origin(ui.ctx(),"reception.automatic.copy").as_ref()
-                        );
-                    }
                 }
             }
             return;
@@ -10886,33 +10879,32 @@ fn vat_recipient_list_height(count:usize,work_area_height:f32)->f32{
     ){
         if matches!(action,"advance_group"|"confirm_group_payment"|"process_group")
             && !self.workflow_stage_ready(group_id){return;}
+        let reject=|tone,message:String|{
+            if action=="record_message_copy"{
+                floating_notice::publish(ctx,"reception.automatic.copy",tone,
+                    format!("메시지는 복사했지만 업무 이력을 저장하지 못했습니다. {message}"));
+            }else{
+                floating_notice::publish(ctx,"reception.workflow",tone,message);
+            }
+        };
         if let JobAdmission::Conflict(blocker)=self.reception_job_admission(
             ReceptionJob::WorkflowAction,false
         ){
-            floating_notice::publish(
-                ctx,"reception.workflow",floating_notice::Tone::Error,
-                format!("{} 중에는 주문 업무를 변경할 수 없습니다.",blocker.label())
-            );
+            reject(floating_notice::Tone::Error,
+                format!("{} 중에는 주문 업무를 변경할 수 없습니다.",blocker.label()));
             return;
         }
         if !self.gateway.workflow_write_enabled(){
-            floating_notice::publish(
-                ctx,"reception.workflow",floating_notice::Tone::Error,
-                "주문 변경을 허용한 기존 Tauri 업무 DB가 필요합니다."
-            );
+            reject(floating_notice::Tone::Error,"주문 변경을 허용한 기존 Tauri 업무 DB가 필요합니다.".into());
             return;
         }
         let Some(revision)=self.workflow_snapshot.as_ref()
             .and_then(|snapshot|snapshot.revision) else{
-            floating_notice::publish(
-                ctx,"reception.workflow",floating_notice::Tone::Error,
-                "주문 상태를 다시 읽은 후 진행하세요."
-            );
+            reject(floating_notice::Tone::Error,"주문 상태를 다시 읽은 후 진행하세요.".into());
             return;
         };
         if !self.workflow_mutation_ready(){
-            floating_notice::publish(ctx,"reception.workflow",floating_notice::Tone::Validation,
-                "저장된 주문 상태를 다시 확인한 뒤 진행하세요.");
+            reject(floating_notice::Tone::Validation,"저장된 주문 상태를 다시 확인한 뒤 진행하세요.".into());
             return;
         }
         self.discard_advisory_workflow_read();

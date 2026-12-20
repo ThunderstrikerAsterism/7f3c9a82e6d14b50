@@ -311,11 +311,28 @@ fn copy_error_message(source:&str,label:&str,failure:CopyFailure)->String{
 /// Explicit copy commands must report the actual OS clipboard write result.
 /// The same action anchor and single active notice are reused for repeat clicks.
 pub(crate) fn copy_text(ctx:&Context,source:&'static str,label:&str,text:Result<String,String>)->bool{
+    copy_text_with_notice(ctx,source,label,text,true)
+}
+
+/// Report clipboard failure immediately, but let the operation that records
+/// the copy own the single completion notice.
+pub(crate) fn copy_text_before_follow_up(ctx:&Context,source:&'static str,label:&str,text:Result<String,String>)->bool{
+    copy_text_with_notice(ctx,source,label,text,false)
+}
+
+fn copy_text_with_notice(ctx:&Context,source:&'static str,label:&str,text:Result<String,String>,notify_success:bool)->bool{
+    copy_text_with_writer(ctx,source,label,text,notify_success,|text|arboard::Clipboard::new()
+        .and_then(|mut clipboard|clipboard.set_text(text)))
+}
+
+fn copy_text_with_writer(ctx:&Context,source:&'static str,label:&str,text:Result<String,String>,notify_success:bool,
+    write:impl FnOnce(String)->Result<(),arboard::Error>)->bool{
     dispatch_pointer(ctx,source);
-    match write_copy_payload(text,|text|arboard::Clipboard::new()
-        .and_then(|mut clipboard|clipboard.set_text(text))){
+    match write_copy_payload(text,write){
         Ok(())=>{
-            publish(ctx,source,Tone::Success,format!("{label} 복사 완료."));
+            if notify_success{
+                publish(ctx,source,Tone::Success,format!("{label} 복사 완료."));
+            }
             true
         }
         Err(failure)=>{
@@ -698,6 +715,24 @@ pub fn show(ctx: &Context) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn workflow_copy_defers_success_but_not_clipboard_failure(){
+        let source="reception.automatic.copy";
+        let label="계좌 안내 메시지";
+        let ctx=Context::default();
+        assert!(copy_text_with_writer(&ctx,source,label,Ok("안내 문구".into()),false,|text|{
+            assert_eq!(text,"안내 문구");
+            Ok(())
+        }));
+        assert!(!with_state(&ctx,|s|s.active.is_some()),"no early toast while copy history is saving");
+        assert!(!copy_text_with_writer(&ctx,source,label,Ok("안내 문구".into()),false,|_|
+            Err(arboard::Error::ClipboardOccupied)));
+        assert!(with_state(&ctx,|s|s.active.as_ref().is_some_and(|n|n.tone==Tone::Error)));
+        let ordinary=Context::default();
+        assert!(copy_text_with_writer(&ordinary,source,label,Ok("안내 문구".into()),true,|_|Ok(())));
+        assert!(with_state(&ordinary,|s|s.active.as_ref().is_some_and(|n|n.tone==Tone::Success)));
+    }
+
     #[test]
     fn failed_copy_does_not_echo_details_and_points_at_the_matching_button(){
         let invalid=write_copy_payload(Err("개인 파일: C:\\Users\\private\\note.txt".into()),|_|panic!("must not touch clipboard"));
