@@ -82,7 +82,7 @@ struct DispatchTransfer{
     source:String,revision:u64,counts:[usize;6],selected:[bool;5],choice:String,
 }
 struct ChannelModal{row:Value,opening_row:Option<Value>,confirm_discard:bool,#[cfg(test)] other_platform:bool,business_locked:bool,
-    tab:usize,unlocked_tab:usize,last_rendered_tab:Option<usize>,vat_example:settings_vat::VatExampleDisclosure,parcel_freight_draft:Value,#[cfg(test)] tab_reveal_started:Option<f64>,
+    tab:usize,unlocked_tab:usize,last_rendered_tab:Option<usize>,vat_example:settings_vat::VatExampleDisclosure,parcel_freight_draft:Value,parcel_sender_draft:Option<String>,#[cfg(test)] tab_reveal_started:Option<f64>,
     amount_manager:Option<crate::freight_manager::FreightManager>,amount_management_open:bool,
     pending_direct_tariff:bool,intake_committed:bool,intake_kind:String,registration_committed:bool,
     product_vat:settings_vat::InterviewAnswers, freight_vat:settings_vat::InterviewAnswers,
@@ -102,6 +102,7 @@ fn channel_current_policy(row:&Value)->bool{
 impl ChannelModal{
     fn has_unsaved_changes(&self)->bool{
         let Some(opening)=self.opening_row.as_ref()else{return false;};
+        if self.parcel_sender_draft.as_deref().is_some_and(|id|!id.is_empty()&&opening["senderId"].as_str()!=Some(id)){return true;}
         if opening==&self.row{return false;}
         // An erased field and an initially absent empty field display the same draft.
         let comparable=|source:&Value|{
@@ -126,8 +127,9 @@ impl ChannelModal{
         let intake_committed=!interview_sources(&row).is_empty();
         let existing=row["id"].as_str().is_some_and(|id|!id.is_empty());
         let account_answered=existing||!field(&row,"accountId").is_empty();
+        let parcel_sender_draft=row["senderId"].as_str().filter(|id|!id.trim().is_empty()).map(str::to_owned);
         let mut modal=Self{row,opening_row:None,confirm_discard:false,#[cfg(test)] other_platform,business_locked,
-            tab:0,unlocked_tab:0,last_rendered_tab:None,vat_example:Default::default(),parcel_freight_draft:Value::Null,#[cfg(test)] tab_reveal_started:None,amount_manager:None,amount_management_open:false,
+            tab:0,unlocked_tab:0,last_rendered_tab:None,vat_example:Default::default(),parcel_freight_draft:Value::Null,parcel_sender_draft,#[cfg(test)] tab_reveal_started:None,amount_manager:None,amount_management_open:false,
             pending_direct_tariff:pending.as_deref()==Some(bando_data_access::native_rules::sales_channel_policy::LEGACY_DIRECT_ROUTE),intake_committed,intake_kind:String::new(),registration_committed:existing,
             product_vat:settings_vat::InterviewAnswers::new(existing),
             freight_vat:settings_vat::InterviewAnswers::new(existing),
@@ -200,6 +202,18 @@ impl ChannelModal{
         self.tab=0;
     }
     // Reuse the approved workflow for a migration or a fresh Bando preset.
+    fn refresh_interview_sender(&mut self,kind:&str){
+        interview_sender(&mut self.row,kind);
+        if kind=="AGENCY"{self.parcel_sender_draft=None;return;}
+        if !matches!(kind,"DEALER"|"RETAIL")||!channel_uses_parcel_policy(&self.row){return;}
+        if let Some(id)=self.parcel_sender_draft.as_deref(){
+            if id.is_empty(){
+                self.row.as_object_mut().expect("channel row").remove("senderId");
+            }else{
+                self.row["senderId"]=json!(id);
+            }
+        }
+    }
     fn prepare_legacy_intake_draft(&mut self,key:&str){
         use bando_data_access::native_rules::sales_channel_policy::current_legacy_template_policy;
         if let Ok(defaults)=current_legacy_template_policy(key).and_then(|policy|policy.to_value()){
@@ -773,13 +787,13 @@ fn channel_uses_parcel_policy(row:&Value)->bool{
     row["policy"]["version"].as_u64()==Some(bando_data_access::native_rules::sales_channel_policy::CURRENT_VERSION)
         &&bando_data_access::native_rules::sales_channel_policy::FulfillmentMethods::parse(&row["policy"]).is_ok_and(|m|m.has("PARCEL"))
 }
-#[cfg(test)]
 fn channel_sender_choices(row:&Value,draft:&Value)->(Vec<(String,String)>,String){
     let mut choices=Vec::new();
     if row["policy"]["transactionType"]=="B2B"{choices.push(("client".into(),"주문 거래처".into()));}
     for sender in draft["senderProfiles"].as_array().into_iter().flatten(){
-        if sender["active"]!=false&&sender_complete(sender){
-            choices.push((format!("registered:{}",field(sender,"id")),sender_caption(sender)));
+        let id=field(sender,"id");
+        if !id.trim().is_empty()&&sender["active"]!=false&&sender_complete(sender){
+            choices.push((format!("registered:{id}"),sender_caption(sender)));
         }
     }
     let selected=match row["policy"]["sender"].as_str(){
@@ -788,6 +802,37 @@ fn channel_sender_choices(row:&Value,draft:&Value)->(Vec<(String,String)>,String
         _=>String::new(),
     };
     (choices,selected)
+}
+/// Before a new channel has chosen locations, collect a sender only when a
+/// parcel-capable location is available, without modifying the saved policy.
+fn channel_offers_interview_sender(modal:&ChannelModal,locations:&[Value])->bool{
+    let row=&modal.row;
+    if !matches!(interview_order_type(row).as_str(),"DEALER"|"RETAIL"){return false;}
+    channel_uses_parcel_policy(row)||(
+        field(row,"id").is_empty()&&!modal.locations_committed&&row.get("dispatchLocationIds").is_none()&&
+        row["policy"]["fulfillmentMethod"].is_null()&&row["policy"]["fulfillmentMethods"].is_null()&&
+        locations.iter().any(|location|location["active"]!=false&&
+            bando_data_access::dispatch_supports_fulfillment(location,"PARCEL")))
+}
+fn show_interview_sender(ui:&mut Ui,modal:&mut ChannelModal,draft:&Value){
+    let (mut choices,_)=channel_sender_choices(&modal.row,draft);
+    choices.retain(|(key,_)|key.starts_with("registered:"));
+    let optional=field(&modal.row,"id").is_empty()||
+        bando_data_access::native_rules::sales_channel_policy::uses_interview_intake(&modal.row);
+    if optional{choices.insert(0,("per-order".into(),"주문마다 고릅니다".into()));}
+    let mut selected=modal.parcel_sender_draft.as_deref().map(str::to_owned)
+        .unwrap_or_else(||field(&modal.row,"senderId"));
+    selected=if selected.is_empty(){if optional{"per-order".into()}else{String::new()}}
+        else{format!("registered:{selected}")};
+    let previous=selected.clone();
+    let prefix=if channel_uses_parcel_policy(&modal.row){""}else{"택배를 쓰는 경우"};
+    crate::popup::interview_title(ui,"택배 송하인");
+    interview_dropdown(ui,"channel-sender-interview",prefix,"등록된 송하인 선택",&mut selected,&choices,None);
+    if previous!=selected{
+        modal.parcel_sender_draft=Some(selected.strip_prefix("registered:").unwrap_or_default().to_owned());
+        let kind=interview_order_type(&modal.row);
+        modal.refresh_interview_sender(&kind);
+    }
 }
 fn apply_channel_sender_choice(row:&mut Value,selected:&str){
     if !channel_uses_parcel_policy(row){return;}
@@ -818,6 +863,57 @@ fn channel_sender_choice_preserves_parcel_scope_and_registered_identity(){
     let before=row.clone();apply_channel_sender_choice(&mut row,"client");assert_eq!(row,before);
     row["policy"]["fulfillmentMethod"]=json!("PICKUP");
     let before=row.clone();apply_channel_sender_choice(&mut row,"registered:other");assert_eq!(row,before);
+}
+#[cfg(test)]
+#[test]
+fn step_one_parcel_sender_waits_for_selected_origin_without_losing_the_choice(){
+    let locations=[
+        json!({"id":"FACTORY","name":"Factory","active":true,"fulfillmentMethods":["PARCEL"]}),
+        json!({"id":"STORE","name":"Store","active":true,"fulfillmentMethods":["QUICK"]}),
+    ];
+    let mut modal=ChannelModal::new_registration();
+    modal.row["intakeSources"]=json!(["kakao"]);
+    modal.row["policy"]["orderType"]=json!("DEALER");
+    modal.row["policy"]["transactionType"]=json!("B2B");
+    modal.row["policy"]["pricing"]=json!("CLIENT_TIER");
+    assert!(channel_offers_interview_sender(&modal,&locations));
+    assert!(!channel_offers_interview_sender(&modal,&locations[1..]));
+    modal.parcel_sender_draft=Some("chosen".into());
+    modal.refresh_interview_sender("DEALER");
+    assert!(modal.row.get("senderId").is_none());
+    let project=|modal:&mut ChannelModal,id:&str,kind:&str|{
+        modal.row["dispatchLocationIds"]=json!([id]);
+        modal.row["defaultDispatchLocationId"]=json!(id);
+        bando_data_access::native_rules::sales_channel_policy::project_channel_location_methods(&mut modal.row,&locations).unwrap();
+        modal.refresh_interview_sender(kind);
+    };
+    project(&mut modal,"STORE","DEALER");
+    assert!(!channel_offers_interview_sender(&modal,&locations));
+    assert!(field(&modal.row,"senderId").is_empty());
+    project(&mut modal,"FACTORY","DEALER");
+    assert!(channel_offers_interview_sender(&modal,&locations));
+    assert_eq!(modal.row["senderId"],"chosen");
+    let settings=json!({"dispatchLocations":locations,"senderProfiles":[
+        {"id":"another","name":"Other","address":"Other road","phone":"02-1111-2222","active":true},
+        {"id":"chosen","name":"Chosen","address":"Chosen road","mobile":"010-1111-1111","active":true}
+    ]});
+    bando_data_access::validate_channel_policy_refs(&settings,&modal.row).unwrap();
+    modal.parcel_sender_draft=Some(String::new());
+    modal.refresh_interview_sender("DEALER");
+    assert!(modal.row.get("senderId").is_none());
+    bando_data_access::validate_channel_policy_refs(&settings,&modal.row).unwrap();
+    modal.parcel_sender_draft=Some("chosen".into());
+    modal.row["policy"]["orderType"]=json!("AGENCY");
+    modal.refresh_interview_sender("AGENCY");
+    assert!(modal.parcel_sender_draft.is_none());
+    assert!(!channel_offers_interview_sender(&modal,&locations));
+    assert_eq!(modal.row["policy"]["sender"],"RECOGNIZED_CLIENT");
+    assert!(modal.row.get("senderId").is_none());
+    modal.row["policy"]["orderType"]=json!("RETAIL");
+    modal.row["policy"]["transactionType"]=json!("B2C");
+    modal.refresh_interview_sender("RETAIL");
+    assert!(channel_offers_interview_sender(&modal,&locations));
+    assert!(modal.row.get("senderId").is_none());
 }
 #[derive(Clone,Copy,PartialEq,Eq)]
 enum BusinessConfirmation{Unchecked,Stale,Matched,NotMatched}
@@ -2611,7 +2707,10 @@ impl SettingsView{
                                         channel_set_transaction(&mut modal.row,if kind=="RETAIL"{"B2C"}else{"B2B"});
                                         modal.row["policy"]["orderType"]=json!(kind);
                                         adopt_interview_sources(&mut modal.row);
-                                        interview_sender(&mut modal.row,&kind);
+                                        modal.refresh_interview_sender(&kind);
+                                    }
+                                    if channel_offers_interview_sender(modal,&locations){
+                                        show_interview_sender(ui,modal,&self.draft);
                                     }
                                 });
                                 if !interview_order_type(&modal.row).is_empty()||original.is_some(){
@@ -2705,7 +2804,7 @@ impl SettingsView{
                                             retain_parcel_price_draft(modal,freight);
                                             modal.pending_direct_tariff=false;
                                             let kind=interview_order_type(&modal.row);
-                                            interview_sender(&mut modal.row,&kind);
+                                            modal.refresh_interview_sender(&kind);
                                         }
                                     });
                                     if channel_offers_default_location(modal,editing){
@@ -2715,7 +2814,7 @@ impl SettingsView{
                                                 retain_parcel_price_draft(modal,freight);
                                                 modal.pending_direct_tariff=false;
                                                 let kind=interview_order_type(&modal.row);
-                                                interview_sender(&mut modal.row,&kind);
+                                                modal.refresh_interview_sender(&kind);
                                             }
                                         });
                                     }
