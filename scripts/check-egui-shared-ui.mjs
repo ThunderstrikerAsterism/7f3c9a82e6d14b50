@@ -1,4 +1,4 @@
-﻿#!/usr/bin/env node
+#!/usr/bin/env node
 import { readdirSync, readFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { resolve, relative } from "node:path";
@@ -3285,6 +3285,11 @@ function auditSettingsSectionContracts(source,file,partial=false){
     ["!editing&&interview_order_type(&modal.row).is_empty()","거래 형태"],
     ["!editing&&!modal.intake_committed","주문을 어디에서 받나요? (여러 개 선택 가능)"],
     ["!editing&&!modal.registration_committed","이 경로로 받은 주문은 어떻게 등록하나요? (여러 개 선택 가능)"],
+    ["!editing&&!channel_price_ready(modal)","상품 가격"],
+    ["!editing&&modal.row[\"accountId\"].as_str().unwrap_or(\"\").is_empty()","입금 계좌"],
+    ["!editing&&!channel_locations_ready(modal)","상품이 출고되는 장소를 선택합니다. (여러 개 선택 가능)"],
+    ["!editing&&!channel_shipping_ready(modal)","택배"],
+    ["!editing&&modal.row[\"name\"].as_str().unwrap_or(\"\").trim().is_empty()","고객에게 보낼 메시지에 어떤 이름을 넣을까요?"],
   ].map(([condition,title])=>[contractValues(condition).join(" "),title]));
   const seen=new Map([...expected].map(([name])=>[name,{roots:[],titles:[],sender:0,transferRoots:[]}]));
   const isCall=i=>v[i+1]==="("&&pairs.has(i+1)&&v[i-1]!=="fn";
@@ -3335,6 +3340,11 @@ function auditSettingsSectionContracts(source,file,partial=false){
         const comma=call.indexOf(",");
         const title=interviewQuestions.get(call.slice(0,comma).join(" "));
         titleLiteral=JSON.stringify(title??"");
+        if(title&&![...interviewQuestions.values()].slice(0,3).includes(title)){
+          const header=contractValues(`|ui|{crate::popup::interview_title(ui,${JSON.stringify(title)});`);
+          if(call.slice(comma+1,comma+1+header.length).join(" ")!==header.join(" "))
+            flag(i,"interview question must begin with its approved shared title");
+        }
         const approvedContent={
           "주문을 어디에서 받나요? (여러 개 선택 가능)":'|ui|{show_intake_sources(ui,modal);}',
           "이 경로로 받은 주문은 어떻게 등록하나요? (여러 개 선택 가능)":'|ui|{crate::popup::interview_multi_title(ui,"이 경로로 받은 주문은 어떻게 등록하나요?");show_registration_methods(ui,modal,editing);}',
@@ -3468,18 +3478,18 @@ function auditSettingsSectionContracts(source,file,partial=false){
   return hits;
 }
 function settingsSectionSelfTest(){
-  const valid="fn show_channel_modal(){popup::modal_editor_workspace(ui,title,close,true,|workspace|{\n  settings_layout::editor_sections(workspace,\"channel-editor-body\",height,true,true,&mut modal,|sections,modal|{\n    let editing=original.is_some();\n    let tabs=[\"1  주문 받기\",\"2  가격 및 결제\",\"3  출고 및 배송\"];\n    let tabs=std::array::from_fn::<_,3,_>(|index|{let selected=modal.tab==index;(tabs[index],selected,editing||selected||index<=modal.unlocked_tab)});\n    if let Some(tab)=sections.navigation_tabs(&tabs,None){modal.tab=tab;}\n    if modal.tab==0{\n      sections.interview_question(!editing&&interview_order_type(&modal.row).is_empty(),|ui|{});\n      if !interview_order_type(&modal.row).is_empty()||original.is_some(){\n        sections.interview_question(!editing&&!modal.intake_committed,|ui|{show_intake_sources(ui,modal);});\n      }\n      if modal.intake_committed{\n        sections.interview_question(!editing&&!modal.registration_committed,|ui|{crate::popup::interview_multi_title(ui,\"이 경로로 받은 주문은 어떻게 등록하나요?\");show_registration_methods(ui,modal,editing);});\n      }\n      if let (Some(original),Some(permissions))=(original.as_ref(),permissions.as_ref()){\n        sections.section(\"상세 관리\",|ui|{\n          detail_action=permissions.draw(ui,blocked.then_some(\"현재 변경을 적용하거나 취소한 뒤 진행하세요.\"));\n          if original==&modal.row && !manage_blocked && original[\"active\"]==true{\n      let was_visible=original[\"showInReception\"]==true;\n      let action=if was_visible{\"접수창에서 숨기기\"}else{\"접수창에 표시\"};\n      if crate::button::action(ui,action,ButtonRole::Standard,true).clicked(){\n        modal.row[\"showInReception\"]=json!(!was_visible);\n      }\n    }\n        });\n      }\n    }\n    if modal.tab==1{\n      if channel_current_policy(&modal.row){sections.section(\"상품 가격\",|ui|{});}\n      if (editing||channel_price_ready(modal))&&(!accounts.is_empty()||!field(&modal.row,\"accountId\").is_empty()){sections.section(\"입금 계좌\",|ui|{});}\n    }\n    if modal.tab==2{\n      if channel_current_policy(&modal.row){\n        sections.section(\"상품이 출고되는 장소를 선택합니다. (여러 개 선택 가능)\",|ui|{});\n        if (editing||channel_locations_ready(modal))&&channel_uses_parcel_policy(&modal.row){sections.section(\"택배\",|ui|{});}\n      }\n      if editing||channel_shipping_ready(modal){sections.section(\"고객에게 보낼 메시지에 어떤 이름을 넣을까요?\",|ui|{});}\n    }\n    (None,ink)\n  });\n});}";
+  const valid="fn show_channel_modal(){popup::modal_editor_workspace(ui,title,close,true,|workspace|{\n  settings_layout::editor_sections(workspace,\"channel-editor-body\",height,true,true,&mut modal,|sections,modal|{\n    let editing=original.is_some();\n    let tabs=[\"1  주문 받기\",\"2  가격 및 결제\",\"3  출고 및 배송\"];\n    let tabs=std::array::from_fn::<_,3,_>(|index|{let selected=modal.tab==index;(tabs[index],selected,editing||selected||index<=modal.unlocked_tab)});\n    if let Some(tab)=sections.navigation_tabs(&tabs,None){modal.tab=tab;}\n    if modal.tab==0{\n      sections.interview_question(!editing&&interview_order_type(&modal.row).is_empty(),|ui|{});\n      if !interview_order_type(&modal.row).is_empty()||original.is_some(){\n        sections.interview_question(!editing&&!modal.intake_committed,|ui|{show_intake_sources(ui,modal);});\n      }\n      if modal.intake_committed{\n        sections.interview_question(!editing&&!modal.registration_committed,|ui|{crate::popup::interview_multi_title(ui,\"이 경로로 받은 주문은 어떻게 등록하나요?\");show_registration_methods(ui,modal,editing);});\n      }\n      if let (Some(original),Some(permissions))=(original.as_ref(),permissions.as_ref()){\n        sections.section(\"상세 관리\",|ui|{\n          detail_action=permissions.draw(ui,blocked.then_some(\"현재 변경을 적용하거나 취소한 뒤 진행하세요.\"));\n          if original==&modal.row && !manage_blocked && original[\"active\"]==true{\n      let was_visible=original[\"showInReception\"]==true;\n      let action=if was_visible{\"접수창에서 숨기기\"}else{\"접수창에 표시\"};\n      if crate::button::action(ui,action,ButtonRole::Standard,true).clicked(){\n        modal.row[\"showInReception\"]=json!(!was_visible);\n      }\n    }\n        });\n      }\n    }\n    if modal.tab==1{\n      if channel_current_policy(&modal.row){sections.interview_question(!editing&&!channel_price_ready(modal),|ui|{crate::popup::interview_title(ui,\"상품 가격\");});}\n      if (editing||channel_price_ready(modal))&&(!accounts.is_empty()||!field(&modal.row,\"accountId\").is_empty()){sections.interview_question(!editing&&modal.row[\"accountId\"].as_str().unwrap_or(\"\").is_empty(),|ui|{crate::popup::interview_title(ui,\"입금 계좌\");});}\n    }\n    if modal.tab==2{\n      if channel_current_policy(&modal.row){\n        sections.interview_question(!editing&&!channel_locations_ready(modal),|ui|{crate::popup::interview_title(ui,\"상품이 출고되는 장소를 선택합니다. (여러 개 선택 가능)\");});\n        if (editing||channel_locations_ready(modal))&&channel_uses_parcel_policy(&modal.row){sections.interview_question(!editing&&!channel_shipping_ready(modal),|ui|{crate::popup::interview_title(ui,\"택배\");});}\n      }\n      if editing||channel_shipping_ready(modal){sections.interview_question(!editing&&modal.row[\"name\"].as_str().unwrap_or(\"\").trim().is_empty(),|ui|{crate::popup::interview_title(ui,\"고객에게 보낼 메시지에 어떤 이름을 넣을까요?\");});}\n    }\n    (None,ink)\n  });\n});}";
   const audit=s=>auditSettingsSectionContracts(s,"settings_view.rs",true);
   assert.deepEqual(audit(valid),[]);
   assert.ok(audit(valid.replace("if modal.intake_committed{", "if true{")).length>0);
   assert.ok(audit(valid.replace("editing||selected||index<=modal.unlocked_tab", "true")).length>0);
-  assert.ok(audit(valid.replace('sections.section("상품 가격",|ui|{});',"")).length>0);
+  assert.ok(audit(valid.replace("sections.interview_question(!editing&&!channel_price_ready(modal),|ui|{crate::popup::interview_title(ui,\"상품 가격\");});","")).length>0);
   assert.ok(audit(valid.replace("sections.section","section")).length>0);
   assert.ok(audit(valid.replace("sections.section","card_section")).length>0);
   assert.ok(audit(valid.replace("|ui|{}","|ui|{ui.add_space(4.0);}")).length>0);
   assert.ok(audit(valid.replace("|ui|{}","|ui|{popup::modal_labeled_row_with_width(ui,label,width,draw);}")).length>0);
   assert.ok(audit(valid.replace("settings_layout::editor_sections","fake::editor_sections")).length>0);
-  assert.ok(audit(valid.replace('sections.section("상품 가격",|ui|{});','if false{sections.section("상품 가격",|ui|{});}')).length>0);
+  assert.ok(audit(valid.replace("sections.interview_question(!editing&&!channel_price_ready(modal),|ui|{crate::popup::interview_title(ui,\"상품 가격\");});", "if false{sections.interview_question(!editing&&!channel_price_ready(modal),|ui|{crate::popup::interview_title(ui,\"상품 가격\");});}")).length>0);
   assert.ok(audit(valid.replace("|ui|{}","|ui|{extra_gap(ui);}")+"fn extra_gap(ui:&mut Ui){ui.add_space(gap);}").length>0);
   assert.ok(audit(valid.replace("|ui|{}","|ui|{let f=extra_title;f(ui);}")+"fn extra_title(ui:&mut Ui){ui.label(title);}").length>0);
   assert.ok(audit(valid.replace("|ui|{}","|ui|{card(ui,title,draw);}")).length>0);
@@ -3493,7 +3503,7 @@ function settingsSectionSelfTest(){
       "fn extra_gap(ui:&mut Ui){ui.add_space(gap);}").length>0);
   }
   assert.ok(audit(valid.replace("|ui|{}","|ui|{ui.add(egui::Label::new(title));}")).length>0);
-  assert.ok(audit(valid.replace('sections.section("상품 가격"','if busy{return (None,ink);}sections.section("상품 가격"')).length>0);
+  assert.ok(audit(valid.replace("sections.interview_question(!editing&&!channel_price_ready(modal),|ui|{crate::popup::interview_title(ui,\"상품 가격\");", "if busy{return (None,ink);}sections.interview_question(!editing&&!channel_price_ready(modal),|ui|{crate::popup::interview_title(ui,\"상품 가격\");")).length>0);
   assert.ok(audit(valid.replace("height,true,true","height,true,false")).length>0);
   assert.ok(audit(valid.replace("editing||selected||index<=modal.unlocked_tab","editing")).length>0);
   assert.ok(audit(valid.replace("sections.interview_question(!editing&&!modal.registration_committed","sections.interview_question(!editing&&!modal.intake_committed")).length>0);

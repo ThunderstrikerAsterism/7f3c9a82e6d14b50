@@ -1774,7 +1774,9 @@ pub(crate) mod general_screen_geometry_tests {
             "answered sections must be easier to distinguish than choices within a section: group={group_gap}, choice={choice_gap}");
         click(&mut page,"다음");
         assert_eq!(page.geometry_current_channel_state().1.unwrap().0,1);
-        let (price_question,_)=draw(&mut page,vec![]);
+        let (price_question,price_geometry)=draw(&mut page,vec![]);
+        assert_eq!(price_geometry.iter().filter(|s|s.role=="editor interview question").count(),1);
+        assert!(!price_geometry.iter().any(|s|s.role=="editor section boundary"));
         assert!(!painted_text_rects(&price_question,"어떻게 정하나요?").is_empty());
         assert!(painted_text_rects(&price_question,"주문마다 견적을 내서 정합니다.").is_empty());
         assert!(page.geometry_current_channel_state().1.unwrap().1["policy"]["pricing"].is_null());

@@ -2493,7 +2493,7 @@ impl SettingsView{
                             }
                             if modal.tab==1{
                                 if channel_current_policy(&modal.row){
-                                    sections.section("상품 가격",|ui|{
+                                    sections.interview_question(!editing&&!channel_price_ready(modal),|ui|{crate::popup::interview_title(ui,"상품 가격");
                                         if show_interview_price(ui,&mut modal.row,&self.draft)&&!editing{
                                             modal.product_vat=settings_vat::InterviewAnswers::new(false);
                                         }
@@ -2505,12 +2505,12 @@ impl SettingsView{
                                     });
                                 }
                                 if (editing||channel_price_ready(modal))&&(!accounts.is_empty()||!field(&modal.row,"accountId").is_empty()){
-                                    sections.section("입금 계좌",|ui|show_interview_account(ui,&mut modal.row,accounts));
+                                    sections.interview_question(!editing&&modal.row["accountId"].as_str().unwrap_or("").is_empty(),|ui|{crate::popup::interview_title(ui,"입금 계좌");show_interview_account(ui,&mut modal.row,accounts);});
                                 }
                             }
                             if modal.tab==2{
                                 if channel_current_policy(&modal.row){
-                                    sections.section("상품이 출고되는 장소를 선택합니다. (여러 개 선택 가능)",|ui|{
+                                    sections.interview_question(!editing&&!channel_locations_ready(modal),|ui|{crate::popup::interview_title(ui,"상품이 출고되는 장소를 선택합니다. (여러 개 선택 가능)");
                                         if channel_location_controls(ui,&mut modal.row,&locations,&mut modal.locations_committed,
                                             &mut modal.default_location_answered,editing){
                                             modal.pending_direct_tariff=false;
@@ -2519,7 +2519,7 @@ impl SettingsView{
                                         }
                                     });
                                     if (editing||channel_locations_ready(modal))&&channel_uses_parcel_policy(&modal.row){
-                                        sections.section("택배",|ui|{
+                                        sections.interview_question(!editing&&!channel_shipping_ready(modal),|ui|{crate::popup::interview_title(ui,"택배");
                                     // Existing fixed-price policies are not converted without an explicit change.
                                     if modal.row["policy"]["freight"]["kind"]=="REGISTERED_TARIFF"{
                                         let records=modal.amount_manager.as_ref().and_then(|m|m.amount_policy_records());
@@ -2554,7 +2554,7 @@ impl SettingsView{
                                     }
                                 }
                                 if editing||channel_shipping_ready(modal){
-                                    sections.section("고객에게 보낼 메시지에 어떤 이름을 넣을까요?",|ui|show_interview_names(ui,&mut modal.row));
+                                    sections.interview_question(!editing&&modal.row["name"].as_str().unwrap_or("").trim().is_empty(),|ui|{crate::popup::interview_title(ui,"고객에게 보낼 메시지에 어떤 이름을 넣을까요?");show_interview_names(ui,&mut modal.row);});
                                 }
                             }
                             if before!=modal.row{crate::floating_notice::clear_source(ctx,"settings.channel.apply");}

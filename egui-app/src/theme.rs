@@ -926,6 +926,17 @@ pub(crate) const fn surface_palette(role:SurfaceRole,state:VisualState)->Surface
     SurfacePalette{fill,border}
 }
 
+pub(crate) const fn interview_question_fill(current:bool)->Color32{
+    if current{RAISED}else{MODAL_SECTION_BG}
+}
+
+#[cfg(test)]
+#[test]
+fn interview_question_surfaces_are_neutral_and_gently_layered(){
+    assert_eq!(interview_question_fill(false),Color32::from_gray(30));
+    assert_eq!(interview_question_fill(true),Color32::from_gray(41));
+}
+
 pub(crate) const fn workflow_card_palette(selected:bool,preview:bool)->SurfacePalette{
     if selected{surface_palette(SurfaceRole::WorkflowCard,VisualState::Selected)}
     else if preview{SurfacePalette{fill:BLUE_CARD,border:BLUE_EDGE_QUIET}}

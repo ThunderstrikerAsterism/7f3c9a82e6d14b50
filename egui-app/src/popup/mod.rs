@@ -1027,6 +1027,10 @@ impl ModalSectionFlow{
 
 /// Continuous editor groups reuse the compact form owner. Their rule
 /// belongs between actual groups, not below every heading.
+pub(crate) fn interview_title(ui:&mut Ui,title:&str){
+    ui.label(typography::subsection_heading(title));
+}
+
 pub(crate) fn interview_multi_title(ui:&mut Ui,title:&str){
     ui.horizontal_wrapped(|ui|{
         ui.label(typography::subsection_heading(title));
@@ -1043,8 +1047,7 @@ impl ModalSectionStack<'_>{
         if self.flow.advance(){self.form.ui.add_space(theme::SPACE_24);}
         let width=self.content_width;
         self.form.compact_group(|group|{
-            let palette=theme::workflow_card_palette(false,current);
-            let fill=if current{palette.fill}else{egui::Color32::TRANSPARENT};
+            let fill=theme::interview_question_fill(current);
             let panel=Frame::NONE.inner_margin(egui::Margin::symmetric(10,6))
                 .corner_radius(MODAL_SECTION_RADIUS).fill(fill)
                 .show(group,|body|{
