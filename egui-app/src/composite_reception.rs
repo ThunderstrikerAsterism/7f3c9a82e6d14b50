@@ -95,8 +95,8 @@ pub(crate) fn delivery_contact_row<'a,R>(
     use crate::popup::{worksheet_inline_labeled_control,worksheet_inline_labeled_width,worksheet_labeled_grid_row};
     worksheet_labeled_grid_row(ui,label,theme::RECIPIENT_LABEL_WIDTH,|line|{
         let number_width=theme::RECIPIENT_CONTACT_NUMBER_WIDTH;
-        // The star gutter is stable while either field changes.
-        let required_gutter=if contact_required.is_some(){theme::SPACE_12}else{0.0};
+        // Draft, confirmed and one-touch preview keep the same contact columns.
+        let required_gutter=theme::SPACE_12;
         let mobile_width=theme::RECIPIENT_MOBILE_LABEL_WIDTH+required_gutter;
         let phone_width=theme::RECIPIENT_PHONE_LABEL_WIDTH+required_gutter;
         let contacts=worksheet_inline_labeled_width(mobile_width,number_width)
@@ -108,7 +108,7 @@ pub(crate) fn delivery_contact_row<'a,R>(
             pane.horizontal(|line|{
                 line.spacing_mut().item_spacing.x=theme::RECIPIENT_PHONE_COLUMN_GAP;
                 let name=control(line,0,width-contacts);
-                let contact_label=|caption|crate::ui_primitives::FormLabel::required_if(caption,contact_required)
+                let contact_label=|caption|crate::ui_primitives::FormLabel::required(caption,contact_required==Some(true))
                     .with_required_hint("휴대폰 또는 전화 중 하나를 입력하세요.");
                 let mobile=worksheet_inline_labeled_control(line,contact_label("휴대폰"),mobile_width,
                     |field|control(field,2,number_width));
@@ -142,11 +142,12 @@ pub(crate) fn sender_fields(ui:&mut Ui,value:&mut Party,base:&mut String,parts:&
             delivery_contact_row(body,"sender-contact-row","이름",required,|line,index,width|{
                 let key=match index{0=>"name",2=>"mobile",_=>"phone"};
                 let mut text=value[key].as_str().unwrap_or_default().to_owned();
-                if crate::input::compact_text_field(line,&mut text,width,enabled).changed(){value[key]=Party::String(text);}
+                let response=crate::input::reception_party_text_field(line,&mut text,width,enabled,matches!(index,2|3));
+                if response.changed(){value[key]=Party::String(text);}
             });
             worksheet_labeled_grid_row(body,"기본주소",w,|line|{
                 let bw=theme::SETTINGS_DISPATCH_ADDRESS_SEARCH_WIDTH;
-                crate::input::compact_text_field(line,base,(line.available_width()-gap-bw).max(1.0),false);
+                crate::input::reception_party_text_field(line,base,(line.available_width()-gap-bw).max(1.0),false,false);
                 if crate::button::action_with_min_width(line,"주소 검색",theme::ButtonRole::Standard,enabled&&cfg!(windows),bw).clicked(){
                     search=true;
                 }
@@ -155,7 +156,7 @@ pub(crate) fn sender_fields(ui:&mut Ui,value:&mut Party,base:&mut String,parts:&
                 let mut empty=String::new();
                 let has=parts.is_some();
                 let detail=parts.as_mut().unwrap_or(&mut empty);
-                crate::input::compact_text_field(line,detail,line.available_width(),enabled&&has);
+                crate::input::reception_party_text_field(line,detail,line.available_width(),enabled&&has,false);
             });
             worksheet_labeled_grid_row(body,"적용 기준",w,|line|{
                 line.label(typography::caption(if editing{"현재 건 수정"}else{source}));
@@ -223,7 +224,7 @@ pub(crate) fn reception_recipient_fields_with_search(
         worksheet_labeled_grid_row(fields,"기본주소",label_width,|line|{
             let button_width=theme::SETTINGS_DISPATCH_ADDRESS_SEARCH_WIDTH;
             let width=(line.available_width()-button_width-theme::RECIPIENT_LABEL_GAP).max(1.0);
-            let base_field=crate::input::compact_text_field(line,&mut base,width,false);
+            let base_field=crate::input::reception_party_text_field(line,&mut base,width,false,false);
             // The base text is read-only, but still owns the source link.
             base_hovered=!base.trim().is_empty()&&base_field.contains_pointer();
             if let Some(role)=active.states(1,false).resolve(){
@@ -791,6 +792,7 @@ mod delivery_layout_tests{
     fn delivery_contacts_show_complete_numbers_with_shared_rules(){
         for width in [609.0,615.0,760.0]{
             let ctx=test_context();
+            let mut field_sizes=None;
             for sender in [false,true]{
                 let screen=Rect::from_min_size(egui::Pos2::ZERO,Vec2::new(width,460.0));
                 crate::ui_test_support::begin_component_geometry();
@@ -811,6 +813,12 @@ mod delivery_layout_tests{
                         }
                     });
                 });
+                let sizes=["팔렬고등학교","010-1111-2222","010-3333-4444","가상로 1","2층"].map(|text|
+                    painted_text_rects(&drawn,text)[0].0.size());
+                if let Some(expected)=field_sizes{
+                    assert_eq!(sizes,expected,"sender and recipient field typography differ");
+                }
+                field_sizes=Some(sizes);
                 let traced=crate::ui_test_support::finish_component_geometry(screen);
                 let rules=traced.iter().filter(|x|x.role=="editor grid divider").map(|x|x.rect).collect::<Vec<_>>();
                 let labels=traced.iter().filter(|x|x.role=="form label").map(|x|x.rect).collect::<Vec<_>>();
@@ -824,6 +832,42 @@ mod delivery_layout_tests{
                     assert!(rects.iter().any(|(r,clip)|r.left()>=clip.left()-0.5&&r.right()<=clip.right()+0.5),
                         "{text} is clipped at {width}, sender={sender}: {rects:?}");
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn reception_contacts_fit_the_docked_width_without_moving_between_states(){
+        let ctx=test_context();
+        let screen=Rect::from_min_size(egui::Pos2::ZERO,Vec2::new(1920.0,1080.0));
+        let mut baseline=None;
+        // The 1920px capture leaves about 511pt after the common label column.
+        // Render the same shared fields with and without edit/validation rights.
+        for editable in [false,true,false]{
+            for _ in 0..2{
+                let mut geometry=None;
+                let drawn=ctx.run(RawInput{screen_rect:Some(screen),..Default::default()},|ctx|{
+                    CentralPanel::default().show(ctx,|ui|{
+                        let width=delivery_party_label_width(ui)+theme::MODAL_FORM_GRID_GAP+511.0;
+                        ui.apply_shared_width(crate::ui_layout::geometry::CardWidthPolicy::Fixed,width);
+                        let right=ui.available_rect_before_wrap().right();
+                        let (responses,_,_)=reception_recipient_fields_with_search(
+                            ui,&mut "수취인".into(),&mut "가상로 1".into(),&mut "010-1111-2222".into(),
+                            &mut "010-3333-4444".into(),&mut "배송 메시지".into(),
+                            crate::highlight::FieldHighlights::from([false;5]).with_delivery_contact_requirement(editable),
+                            Some((None,editable)));
+                        let rects=responses.map(|r|r.rect);
+                        assert!(rects[3].right()<=right+0.5,"전화 입력란이 가용 폭을 벗어남: {:?}, {right}",rects[3]);
+                        geometry=Some(rects);
+                    });
+                });
+                for text in ["010-1111-2222","010-3333-4444"]{
+                    let rects=painted_text_rects(&drawn,text);
+                    assert!(rects.iter().any(|(r,clip)|r.left()>=clip.left()-0.5&&r.right()<=clip.right()+0.5&&r.bottom()<=clip.bottom()+0.5),
+                        "{text} is clipped: {rects:?}");
+                }
+                if let Some(expected)=baseline{assert_eq!(geometry,Some(expected));}
+                baseline=geometry;
             }
         }
     }

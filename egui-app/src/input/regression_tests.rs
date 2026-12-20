@@ -481,7 +481,7 @@ mod shared_input_rendering_tests{
     }
     #[test]
     fn shared_recipient_editor_preserves_actual_text_when_linked_or_focused(){
-        for (phone,value) in [(false,"김수취"),(true,"010-1234-5678")]{
+        for (phone,value) in [(false,"김수취"),(true,"010-1234-5678"),(false,"문 앞에 놓아 주세요.")]{
             let ctx=test_context();
             let mut draft=value.to_owned();
             let expected=if phone{

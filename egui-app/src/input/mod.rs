@@ -1099,6 +1099,16 @@ pub(crate) fn reception_recipient_text_edit(
     }else{input}
 }
 
+/// Native sender and address inputs use the same face and placement as the
+/// recipient worksheet, without changing their existing edit permissions.
+pub(crate) fn reception_party_text_field(
+    ui:&mut Ui,value:&mut String,width:f32,enabled:bool,phone_number:bool
+)->Response{
+    let width=width.min(ui.available_width().max(1.0)).max(1.0);
+    let edit=reception_recipient_text_edit(value,width,false,phone_number);
+    allocate_singleline_field(ui,Vec2::new(width,theme::INPUT_HEIGHT),edit,Some(enabled))
+}
+
 /// Place an inline editor in the same exact frame as Ui::place, while
 /// retaining its native galley so the initial pointer position becomes a
 /// real character cursor instead of forcing the end of the text.

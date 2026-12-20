@@ -1889,16 +1889,16 @@ pub(crate) fn worksheet_labeled_grid_row<'a,R>(
 }
 
 /// A secondary label/input pair in an already horizontal worksheet row.
-/// Use the ordinary form label, spacing and divider, without starting a new row.
+/// Keep the shared form label and divider with the compact contact-row spacing.
 pub(crate) fn worksheet_inline_labeled_width(label_width:f32,control_width:f32)->f32{
-    label_width+theme::MODAL_FORM_GRID_GAP+control_width
+    label_width+theme::RECIPIENT_LABEL_GAP+control_width
 }
 
 pub(crate) fn worksheet_inline_labeled_control<'a,R>(
     line:&mut Ui,label:impl Into<crate::ui_primitives::FormLabel<'a>>,label_width:f32,control:impl FnOnce(&mut Ui)->R
 )->R{
     let spacing=line.spacing().item_spacing.x;
-    line.spacing_mut().item_spacing.x=theme::MODAL_FORM_GRID_GAP;
+    line.spacing_mut().item_spacing.x=theme::RECIPIENT_LABEL_GAP;
     let rect=form_field_label_sized(line,label,label_width).rect;
     line.spacing_mut().item_spacing.x=spacing;
     let result=control(line);
