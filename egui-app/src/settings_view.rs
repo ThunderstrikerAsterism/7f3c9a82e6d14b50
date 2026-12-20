@@ -1317,7 +1317,7 @@ fn show_channel_default_location(ui:&mut Ui,row:&mut Value,locations:&[Value],de
         .map(|location|{
             let name=field(location,"name");
             (field(location,"id"),format!("{name}{} 미리 선택합니다.",object_particle(&name)))
-        }).chain(std::iter::once(("per-order".into(),"출고지를 주문마다 고릅니다.".into()))).collect::<Vec<_>>();
+        }).chain(std::iter::once(("per-order".into(),"매 주문마다 출고지를 직접 선택합니다.".into()))).collect::<Vec<_>>();
     let mut answer=if *default_answered{if primary.is_empty(){"per-order".into()}else{primary.clone()}}else{String::new()};
     let old=answer.clone();
     interview_dropdown(ui,"channel-default-location","이 판매 경로로 새 주문을 등록할 때,","어느 출고지를 미리 선택해 둘까요?",&mut answer,&choices,None);
