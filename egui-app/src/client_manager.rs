@@ -69,13 +69,6 @@ fn client_reference_picker(ui:&mut Ui,label:&str,selected:&str,choices:&[(String
 fn client_form_pair(ui:&mut Ui,draft:&mut Value,left:impl FnOnce(&mut Ui,&mut Value),right:impl FnOnce(&mut Ui,&mut Value)){
     crate::popup::modal_form_pair(ui,draft,left,right);
 }
-fn label_edit<'a>(ui:&mut Ui,draft:&mut Value,key:&str,label:impl Into<FormLabel<'a>>) {
-    let mut input=field(draft,key).to_owned();
-    use crate::settings_view::settings_layout::{self,FieldRow,FormTextRole};
-    let role=if matches!(key,"phone"|"mobile"){FormTextRole::FullPhone}else if key=="name"{FormTextRole::ClientName}else{FormTextRole::Full};
-    let response=settings_layout::form_text_controls(ui,label,FieldRow::WidePage,role,&mut input,false);
-    if response.changed(){draft[key]=json!(input);}
-}
 fn client_tier_edit(ui:&mut Ui,draft:&mut Value,settings:&Value,show_required:bool){
     use crate::settings_view::settings_layout::{self,FieldRow,FormSelectionRole};
     let mut tier=field(draft,"tier").to_owned();
@@ -1354,32 +1347,32 @@ mod client_inline_form_tests{
             let ctx=crate::ui_test_support::test_context();
             let screen=egui::Rect::from_min_size(egui::Pos2::ZERO,egui::vec2(width,500.0));
             let mut draft=json!({"name":"합성 거래처","address":"합성 주소","phone":"02-0000-0000","mobile":""});
+            let original=draft.clone();
+            let mut parts=None;
             crate::ui_test_support::begin_component_geometry();
             let output=ctx.run(egui::RawInput{screen_rect:Some(screen),..Default::default()},|ctx|{
                 egui::CentralPanel::default().show(ctx,|ui|{
-                    let labels=["거래처명","주소","전화번호","휴대폰번호"];
-                    let preferred=crate::popup::measured_form_label_width(ui.ctx(),labels,false);
-                    crate::popup::measured_form_grid(ui,preferred,100.0,|form|{
-                        label_edit(form,&mut draft,"name",labels[0]);
-                        label_edit(form,&mut draft,"address",labels[1]);
-                        client_form_pair(form,&mut draft,
-                            |left,draft|label_edit(left,draft,"phone",labels[2]),
-                            |right,draft|label_edit(right,draft,"mobile",labels[3]));
-                    });
+                    assert!(ClientManager::compact_contact_and_address(
+                        ui,&mut draft,&mut parts,false,"client-contact-test","거래처명",true).is_none());
                 });
             });
             let samples=crate::ui_test_support::finish_component_geometry(screen);
             let inputs=samples.iter().filter(|s|s.role=="input").map(|s|s.rect).collect::<Vec<_>>();
-            assert_eq!(inputs.len(),4);
-            for (label,rect) in ["거래처명","주소","전화번호","휴대폰번호"].into_iter().zip(&inputs){
+            assert_eq!(inputs.len(),5,"name, mobile, telephone, base and detail address");
+            let labels=if width==840.0{
+                vec![("거래처명",0),("휴대폰",1),("전화",2),("기본주소",3),("상세주소",4)]
+            }else{vec![("거래처명",0),("기본주소",3),("상세주소",4)]};
+            for (label,index) in labels{
+                let rect=inputs[index];
                 let ink=crate::ui_test_support::painted_text_rects(&output,label)[0].0;
-                assert!(ink.right()<=rect.left());
-                assert!((ink.center().y-rect.center().y).abs()<=3.0);
+                assert!(ink.right()<=rect.left(),"{label}: {ink:?} vs {rect:?}");
+                assert!((ink.center().y-rect.center().y).abs()<=3.0,"{label}: vertical alignment");
             }
-            assert!((inputs[0].left()-inputs[1].left()).abs()<0.5);
-            assert!((inputs[0].left()-inputs[2].left()).abs()<0.5);
-            if width==840.0{assert!((inputs[2].top()-inputs[3].top()).abs()<0.5);}
-            else{assert!(inputs[3].top()>=inputs[2].bottom());}
+            assert!((inputs[0].left()-inputs[3].left()).abs()<0.5);
+            assert!((inputs[0].left()-inputs[4].left()).abs()<0.5);
+            assert!(inputs[..3].windows(2).all(|pair|
+                (pair[0].top()-pair[1].top()).abs()<0.5&&pair[0].right()<=pair[1].left()));
+            assert_eq!(draft,original,"drawing must not edit stored contact data");
         }
     }
 }

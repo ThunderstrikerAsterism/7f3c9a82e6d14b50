@@ -104,20 +104,18 @@ fn directory_field_width(ui:&Ui)->f32{
 
 /// Text roles own the native control, hint and existing width policy.
 #[derive(Clone,Copy)]
-pub(crate) enum FormTextRole{Full,Identity,Date,Operator,ContactText,FullPhone,SubBusinessNumber,ClientName}
+pub(crate) enum FormTextRole{Full,Identity,Date,Operator,ContactText,SubBusinessNumber}
 pub(crate) fn form_text_controls<'a>(ui:&mut Ui,label:impl Into<crate::ui_primitives::FormLabel<'a>>,row:FieldRow,role:FormTextRole,value:&mut String,required:bool)->egui::Response{
     row.render(ui,label,60.0,|line|{
         let preferred=match role{
-            FormTextRole::Full|FormTextRole::FullPhone=>f32::INFINITY,
+            FormTextRole::Full=>f32::INFINITY,
             FormTextRole::Identity|FormTextRole::Date|FormTextRole::SubBusinessNumber=>theme::SETTINGS_BUSINESS_IDENTITY_FIELD_WIDTH,
-            FormTextRole::ClientName=>theme::SETTINGS_CLIENT_NAME_FIELD_WIDTH,
             FormTextRole::Operator=>theme::SETTINGS_OPERATOR_FIELD_WIDTH,
             FormTextRole::ContactText=>theme::RECIPIENT_MOBILE_INPUT_WIDTH,
         };
         let width=preferred.min(line.available_width());
         match role{
             FormTextRole::Date=>crate::input::fixed_hyphen_field(line,value,width,crate::input::FixedHyphenPattern::CalendarDate,required),
-            FormTextRole::FullPhone=>crate::input::phone_field(line,value,width,None),
             FormTextRole::SubBusinessNumber=>crate::input::flexible_text_field_with_required(line,value,width,"해당 시 입력",required),
             _=>crate::input::flexible_text_field_with_required(line,value,width,"",required),
         }

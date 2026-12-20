@@ -1564,7 +1564,7 @@ mod shared_popup_rendered_geometry_tests{
 #[test]
 fn shared_name_and_delete_confirmation_callers(){
     let freight=include_str!("../freight_manager.rs");
-    assert_eq!(freight.matches("crate::popup::show_name_confirmation_with_cancel(").count(),1);
+    assert_eq!(freight.matches("crate::popup::show_name_confirmation_with_fields(").count(),1);
     for (source,expected) in [
         (freight,2),
         (include_str!("../client_manager.rs"),1),
@@ -1599,8 +1599,8 @@ fn shared_confirmation_requires_explicit_action_and_cancel_wins(){
     let area=Rect::from_min_size(egui::Pos2::ZERO,Vec2::new(900.0,600.0));
     let mut value="   ".to_owned();
     let _=ctx.run(egui::RawInput{screen_rect:Some(area),..Default::default()},|ctx|{
-        assert_eq!(show_name_confirmation_with_cancel(ctx,area,"shared-name-test","이름 입력",
-            "이름",&mut value,"이름 입력","등록",true,true),ConfirmDecision::Pending);
+        assert_eq!(show_name_confirmation_with_fields(ctx,area,"shared-name-test","이름 입력",
+            "이름",&mut value,"이름 입력","등록",true,true,&[],|_|{}),ConfirmDecision::Pending);
     });
     assert_eq!(value,"   ");
 }
@@ -1847,8 +1847,8 @@ fn actual_common_popup_families_keep_geometry_during_feedback_and_permissions(){
                                 });
                             }
                             3=>{
-                                show_name_confirmation_with_cancel(ctx,area,"common-family-name","이름 편집","이름",
-                                    &mut value,"입력","저장",enabled,enabled);
+                                show_name_confirmation_with_fields(ctx,area,"common-family-name","이름 편집","이름",
+                                    &mut value,"입력","저장",enabled,enabled,&[],|_|{});
                             }
                             4|5=>{
                                 show_delete_confirmation(ctx,area,"common-family-delete","삭제 확인","삭제",

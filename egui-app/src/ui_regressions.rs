@@ -2091,13 +2091,24 @@ pub(crate) mod general_screen_geometry_tests {
                     let interview_groups=groups.iter().filter(|s|s.role=="editor interview question").count();
                     let rules=samples.iter().filter(|s|s.role=="editor section boundary").collect::<Vec<_>>();
                     let stacks=samples.iter().filter(|s|s.role=="editor section stack").collect::<Vec<_>>();
-                    let expected:usize=match kind{0|7|2|3=>4,4|5=>3,1=>2,6=>6,_=>0};
+                    // The existing direct-order route renders transaction, intake kind,
+                    // contact sources and registration as four separate question panels.
+                    // Its management actions stay in one non-question section after them.
+                    let expected:usize=match kind{0|7|2=>4,3=>5,4|5=>3,1=>2,6=>6,_=>0};
                     let statuses=samples.iter().filter(|s|s.role=="settings editor status").collect::<Vec<_>>();
                     assert_eq!(statuses.len(),if needs_status{1}else{0},"settings form {kind}: status owner");
                     assert_eq!(groups.len(),expected,"settings form {kind}: section groups");
                     let accents=samples.iter().filter(|s|s.role=="section title accent").collect::<Vec<_>>();
                     let titles=samples.iter().filter(|s|s.role=="section title text").collect::<Vec<_>>();
-                    assert_eq!(interview_groups,if kind==3{3}else{0},"interview uses independent questions");
+                    assert_eq!(interview_groups,if kind==3{4}else{0},"interview uses independent questions");
+                    if kind==3{
+                        let (management,questions)=groups.split_last().expect("route editor groups");
+                        assert_eq!(management.role,"editor section group","route management is not a question");
+                        assert!(questions.iter().all(|question|question.role=="editor interview question"),
+                            "route management must follow the four interview questions");
+                        assert!(groups.windows(2).all(|pair|pair[0].rect.bottom()<=pair[1].rect.top()+0.5),
+                            "route editor panels must not overlap");
+                    }
                     assert_eq!(accents.len(),expected-interview_groups,"one accent per non-interview section");
                     assert_eq!(titles.len(),expected-interview_groups,"one title per non-interview section");
                     for (accent,title) in accents.iter().zip(&titles){

@@ -1540,13 +1540,6 @@ fn confirmation_result(cancelled:bool,confirmed:bool)->ConfirmDecision{
     else{ConfirmDecision::Pending}
 }
 
-/// Separate editing permission from escape from a blocked or stale draft.
-pub(crate) fn show_name_confirmation_with_cancel(
-    ctx:&egui::Context,area:Rect,id:&'static str,title:&str,
-    label:&str,value:&mut String,hint:&str,action_label:&str,can_cancel:bool,enabled:bool
-)->ConfirmDecision{
-    show_name_confirmation_with_fields(ctx,area,id,title,label,value,hint,action_label,can_cancel,enabled,&[],|_|{})
-}
 pub(crate) fn show_name_confirmation_with_fields(
     ctx:&egui::Context,area:Rect,id:&'static str,title:&str,
     label:&str,value:&mut String,hint:&str,action_label:&str,can_cancel:bool,enabled:bool,

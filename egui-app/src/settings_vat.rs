@@ -1,7 +1,7 @@
 //! Sales-channel VAT sentences and non-persistent calculation preview.
-use crate::{button, input, popup, table, theme, typography};
+use crate::{button, input, table, theme, typography};
 #[cfg(test)]
-use crate::dropdown;
+use crate::{dropdown, popup};
 use crate::ui_layout::geometry::{CardWidthPolicy, UiWidthPolicyExt};
 use eframe::egui::{self, Ui};
 use serde_json::{json, Value};
