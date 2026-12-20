@@ -879,7 +879,7 @@ const rejectedUiCopy=[
 ];
 const approvedUiCopy=new Map([
   ['ui_layout.rs:interview_multiselect_footer:caption:"선택을 완료했습니다."',1],
-  ['settings_view.rs:show_channel_free_parcel_controls:body:"이상이면 고객에게 택배비를 청구하지 않습니다."',1],
+  ['settings_view.rs:show_channel_free_parcel_minimum:body:"이상이면 고객에게 택배비를 청구하지 않습니다."',1],
   ["freight_manager.rs:show_basis_management:body:\"전체 운임 기준을 변경하면 기존 운임의 자동 추천을 중단합니다. \\\n                 변경 후 그룹별, 상품별 운임을 다시 확인하여 등록해야 합니다.\"",1],
   // Existing copy, with only the forbidden punctuation removed.
   ['category_manager.rs:show_folder_confirmation:body:"하위 분류 {}개 / 연결 상품 {}개"',1],
@@ -3159,7 +3159,7 @@ function auditSettingsSectionContracts(source,file,partial=false){
       expect(body,"ModalSectionFlow::rule(",1);expect(body,"section_divider(",0);
       expect(body,"apply_shared_width(",3);
       expect(body,"if self.flow.advance(){self.form.ui.add_space(theme::SPACE_24);}let width=self.content_width;");
-      expect(body,'pub(crate) fn interview_next(&mut self,enabled:bool)->bool{if !enabled||!self.form.ui.is_enabled(){return false;}self.form.ui.add_space(theme::SPACE_8);self.form.ui.allocate_ui_with_layout(egui::vec2(self.content_width,theme::ACTION_STANDARD_HEIGHT),egui::Layout::right_to_left(egui::Align::Center),|ui|{crate::button::action(ui,"다음",theme::ButtonRole::Progression,true).clicked()}).inner}');
+      expect(body,'pub(crate) fn interview_next(&mut self,enabled:bool)->bool{if !enabled||!self.form.ui.is_enabled(){return false;}self.form.ui.add_space(theme::SPACE_8);self.form.ui.shared_allocate_ui_with_layout(egui::vec2(self.content_width,theme::ACTION_STANDARD_HEIGHT),egui::Layout::right_to_left(egui::Align::Center),|ui|{crate::button::action(ui,"다음",theme::ButtonRole::Progression,true).clicked()}).inner}');
       expect(body,"body.apply_shared_width(crate::ui_layout::geometry::CardWidthPolicy::Fixed,(width-20.0).max(1.0));contents(body)");
       expect(body,".corner_radius(MODAL_SECTION_RADIUS).fill(fill)");
       for(const forbidden of ["restrict_shared_clip","set_clip_rect","shrink2","set_width"])
@@ -3277,18 +3277,25 @@ function auditSettingsSectionContracts(source,file,partial=false){
   const expected=new Map([
     ["show_dispatch_modal",{role:"dispatch",titles:["입출고지 정보","상세 관리"],sender:0}],
     ["show_business_modal",{role:"business",titles:["사업자 정보","추가 정보","기본 업무 설정","상세 관리"],sender:0}],
-    ["show_channel_modal",{role:"channel",titles:["거래 형태", "주문을 어디에서 받나요? (여러 개 선택 가능)", "이 경로로 받은 주문은 어떻게 등록하나요? (여러 개 선택 가능)", "상세 관리", "상품 가격", "입금 계좌", "상품이 출고되는 장소를 선택합니다. (여러 개 선택 가능)", "택배", "고객에게 보낼 메시지에 어떤 이름을 넣을까요?", "route name"],sender:0}],
+    ["show_channel_modal",{role:"channel",titles:["거래 형태", "order source kind", "주문을 어디에서 받나요? (여러 개 선택 가능)", "이 경로로 받은 주문은 어떻게 등록하나요? (여러 개 선택 가능)", "상세 관리", "상품 가격", "product VAT basis", "product VAT charge", "입금 계좌", "상품이 출고되는 장소를 선택합니다. (여러 개 선택 가능)", "default dispatch location", "택배", "free parcel minimum", "freight VAT basis", "freight VAT charge", "고객에게 보낼 메시지에 어떤 이름을 넣을까요?", "route name"],sender:0}],
     ["sender_fields",{role:null,titles:["기본 정보","주소 정보","연락처 정보"],sender:0}],
     ["show_sender_modal",{role:"sender",titles:["상세 관리"],sender:2}]
   ]);
   const interviewQuestions=new Map([
     ["!editing&&interview_order_type(&modal.row).is_empty()","거래 형태"],
+    ["!editing&&modal.intake_kind.is_empty()","order source kind"],
     ["!editing&&!modal.intake_committed","주문을 어디에서 받나요? (여러 개 선택 가능)"],
     ["!editing&&!modal.registration_committed","이 경로로 받은 주문은 어떻게 등록하나요? (여러 개 선택 가능)"],
-    ["!editing&&!channel_price_ready(modal)","상품 가격"],
+    ["!editing&&modal.row[\"policy\"][\"pricing\"].is_null()","상품 가격"],
+    ["!editing&&!modal.product_vat.input_answered()","product VAT basis"],
+    ["!editing&&!modal.product_vat.ready()","product VAT charge"],
     ["!editing&&modal.row[\"accountId\"].as_str().unwrap_or(\"\").is_empty()","입금 계좌"],
-    ["!editing&&!channel_locations_ready(modal)","상품이 출고되는 장소를 선택합니다. (여러 개 선택 가능)"],
-    ["!editing&&!channel_shipping_ready(modal)","택배"],
+    ["!editing&&!modal.locations_committed","상품이 출고되는 장소를 선택합니다. (여러 개 선택 가능)"],
+    ["!editing&&!modal.default_location_answered","default dispatch location"],
+    ["!editing&&!modal.free_parcel_answered","택배"],
+    ["!editing&&!channel_free_parcel_ready(modal)","free parcel minimum"],
+    ["!editing&&!modal.freight_vat.input_answered()","freight VAT basis"],
+    ["!editing&&!modal.freight_vat.ready()","freight VAT charge"],
     ["awaiting_customer_name","고객에게 보낼 메시지에 어떤 이름을 넣을까요?"],
     ['!editing&&field(&modal.row,"name").trim().is_empty()',"route name"],
   ].map(([condition,title])=>[contractValues(condition).join(" "),title]));
@@ -3341,14 +3348,17 @@ function auditSettingsSectionContracts(source,file,partial=false){
         const comma=call.findIndex((token,index)=>token===","&&parents[i+2+index]===i+1);
         const title=interviewQuestions.get(call.slice(0,comma).join(" "));
         titleLiteral=JSON.stringify(title??"");
-        if(title&&![...interviewQuestions.values()].slice(0,3).includes(title)&&title!=="route name"){
+        const inlineTitles=["거래 형태","order source kind","주문을 어디에서 받나요? (여러 개 선택 가능)","이 경로로 받은 주문은 어떻게 등록하나요? (여러 개 선택 가능)",
+          "product VAT basis","product VAT charge","default dispatch location","free parcel minimum","freight VAT basis","freight VAT charge","route name"];
+        if(title&&!inlineTitles.includes(title)){
           const header=contractValues(`|ui|{crate::popup::interview_title(ui,${JSON.stringify(title)});`);
           if(call.slice(comma+1,comma+1+header.length).join(" ")!==header.join(" "))
             flag(i,"interview question must begin with its approved shared title");
         }
         const approvedContent={
           "route name":'|ui|{show_interview_route_name(ui,&mut modal.row);}',
-          "주문을 어디에서 받나요? (여러 개 선택 가능)":'|ui|{show_intake_sources(ui,modal);}',
+          "order source kind":'|ui|show_intake_kind(ui,modal)',
+          "주문을 어디에서 받나요? (여러 개 선택 가능)":'|ui|{show_intake_sources(ui,modal,&kind);}',
           "이 경로로 받은 주문은 어떻게 등록하나요? (여러 개 선택 가능)":'|ui|{crate::popup::interview_multi_title(ui,"이 경로로 받은 주문은 어떻게 등록하나요?");show_registration_methods(ui,modal,editing);}',
         };
         if(approvedContent[title]&&call.slice(comma+1).join(" ")!==contractValues(approvedContent[title]).join(" "))
@@ -3377,14 +3387,25 @@ function auditSettingsSectionContracts(source,file,partial=false){
         // applicable, the same dependency condition as the native form.
         const tabs=[0,1,2].map(tab=>"if modal.tab=="+tab+"{");
         const policy="if channel_current_policy(&modal.row){";
+        const parcel="if (editing||channel_locations_ready(modal))&&channel_uses_parcel_policy(&modal.row){";
+        const freightReady="if editing||channel_free_parcel_ready(modal){";
+        const priced='if !modal.row["policy"]["pricing"].is_null()&&modal.row["policy"]["pricing"]!="MANUAL_QUOTE"{';
+        const orderTyped="if !interview_order_type(&modal.row).is_empty()||original.is_some(){";
         const conditions={
           "거래 형태":[tabs[0]],
-          "주문을 어디에서 받나요? (여러 개 선택 가능)":["if !interview_order_type(&modal.row).is_empty()||original.is_some(){",tabs[0]],
+          "order source kind":[orderTyped,tabs[0]],
+          "주문을 어디에서 받나요? (여러 개 선택 가능)":["if !kind.is_empty(){",orderTyped,tabs[0]],
           "이 경로로 받은 주문은 어떻게 등록하나요? (여러 개 선택 가능)":["if modal.intake_committed{",tabs[0]],
           "상품 가격":[policy,tabs[1]],
+          "product VAT basis":[priced,policy,tabs[1]],
+          "product VAT charge":["if modal.product_vat.input_answered(){",priced,policy,tabs[1]],
           "입금 계좌":['if (editing||channel_price_ready(modal))&&(!accounts.is_empty()||!field(&modal.row,"accountId").is_empty()){',tabs[1]],
           "상품이 출고되는 장소를 선택합니다. (여러 개 선택 가능)":[policy,tabs[2]],
-          "택배":["if (editing||channel_locations_ready(modal))&&channel_uses_parcel_policy(&modal.row){",policy,tabs[2]],
+          "default dispatch location":["if channel_offers_default_location(modal,editing){",policy,tabs[2]],
+          "택배":[parcel,policy,tabs[2]],
+          "free parcel minimum":["if channel_asks_free_parcel_minimum(modal){",parcel,policy,tabs[2]],
+          "freight VAT basis":[freightReady,parcel,policy,tabs[2]],
+          "freight VAT charge":["if modal.freight_vat.input_answered(){",freightReady,parcel,policy,tabs[2]],
           "고객에게 보낼 메시지에 어떤 이름을 넣을까요?":["if editing||channel_shipping_ready(modal){",tabs[2]],
           "route name":['if editing||!field(&modal.row,"customerDisplayName").trim().is_empty(){',"if editing||channel_shipping_ready(modal){",tabs[2]]
         };
@@ -3481,19 +3502,19 @@ function auditSettingsSectionContracts(source,file,partial=false){
   return hits;
 }
 function settingsSectionSelfTest(){
-  const valid="fn show_channel_modal(){popup::modal_editor_workspace(ui,title,close,true,|workspace|{\n  settings_layout::editor_sections(workspace,\"channel-editor-body\",height,true,true,&mut modal,|sections,modal|{\n    let editing=original.is_some();\n    let tabs=[\"1  주문 받기\",\"2  가격 및 결제\",\"3  출고 및 배송\"];\n    let tabs=std::array::from_fn::<_,3,_>(|index|{let selected=modal.tab==index;(tabs[index],selected,editing||selected||index<=modal.unlocked_tab)});\n    if let Some(tab)=sections.navigation_tabs(&tabs,None){modal.tab=tab;}\n    if modal.tab==0{\n      sections.interview_question(!editing&&interview_order_type(&modal.row).is_empty(),|ui|{});\n      if !interview_order_type(&modal.row).is_empty()||original.is_some(){\n        sections.interview_question(!editing&&!modal.intake_committed,|ui|{show_intake_sources(ui,modal);});\n      }\n      if modal.intake_committed{\n        sections.interview_question(!editing&&!modal.registration_committed,|ui|{crate::popup::interview_multi_title(ui,\"이 경로로 받은 주문은 어떻게 등록하나요?\");show_registration_methods(ui,modal,editing);});\n      }\n      if let (Some(original),Some(permissions))=(original.as_ref(),permissions.as_ref()){\n        sections.section(\"상세 관리\",|ui|{\n          detail_action=permissions.draw(ui,blocked.then_some(\"현재 변경을 적용하거나 취소한 뒤 진행하세요.\"));\n          if original==&modal.row && !manage_blocked && original[\"active\"]==true{\n      let was_visible=original[\"showInReception\"]==true;\n      let action=if was_visible{\"접수창에서 숨기기\"}else{\"접수창에 표시\"};\n      if crate::button::action(ui,action,ButtonRole::Standard,true).clicked(){\n        modal.row[\"showInReception\"]=json!(!was_visible);\n      }\n    }\n        });\n      }\n    }\n    if modal.tab==1{\n      if channel_current_policy(&modal.row){sections.interview_question(!editing&&!channel_price_ready(modal),|ui|{crate::popup::interview_title(ui,\"상품 가격\");});}\n      if (editing||channel_price_ready(modal))&&(!accounts.is_empty()||!field(&modal.row,\"accountId\").is_empty()){sections.interview_question(!editing&&modal.row[\"accountId\"].as_str().unwrap_or(\"\").is_empty(),|ui|{crate::popup::interview_title(ui,\"입금 계좌\");});}\n    }\n    if modal.tab==2{\n      if channel_current_policy(&modal.row){\n        sections.interview_question(!editing&&!channel_locations_ready(modal),|ui|{crate::popup::interview_title(ui,\"상품이 출고되는 장소를 선택합니다. (여러 개 선택 가능)\");});\n        if (editing||channel_locations_ready(modal))&&channel_uses_parcel_policy(&modal.row){sections.interview_question(!editing&&!channel_shipping_ready(modal),|ui|{crate::popup::interview_title(ui,\"택배\");});}\n      }\n      if editing||channel_shipping_ready(modal){\n        let awaiting_customer_name=!editing&&field(&modal.row,\"customerDisplayName\").trim().is_empty();\n        sections.interview_question(awaiting_customer_name,|ui|{crate::popup::interview_title(ui,\"고객에게 보낼 메시지에 어떤 이름을 넣을까요?\");});\n        if editing||!field(&modal.row,\"customerDisplayName\").trim().is_empty(){sections.interview_question(!editing&&field(&modal.row,\"name\").trim().is_empty(),|ui|{show_interview_route_name(ui,&mut modal.row);});}\n      }\n    }\n    (None,ink)\n  });\n});}";
+  const valid="fn show_channel_modal(){popup::modal_editor_workspace(ui,title,close,true,|workspace|{\n  settings_layout::editor_sections(workspace,\"channel-editor-body\",height,true,true,&mut modal,|sections,modal|{\n    let editing=original.is_some();\n    let tabs=[\"1  주문 받기\",\"2  가격 및 결제\",\"3  출고 및 배송\"];\n    let tabs=std::array::from_fn::<_,3,_>(|index|{let selected=modal.tab==index;(tabs[index],selected,editing||selected||index<=modal.unlocked_tab)});\n    if let Some(tab)=sections.navigation_tabs(&tabs,None){modal.tab=tab;}\n    if modal.tab==0{\n      sections.interview_question(!editing&&interview_order_type(&modal.row).is_empty(),|ui|{});\n      if !interview_order_type(&modal.row).is_empty()||original.is_some(){\n        let kind=sections.interview_question(!editing&&modal.intake_kind.is_empty(),|ui|show_intake_kind(ui,modal));\n        if !kind.is_empty(){sections.interview_question(!editing&&!modal.intake_committed,|ui|{show_intake_sources(ui,modal,&kind);});}\n      }\n      if modal.intake_committed{\n        sections.interview_question(!editing&&!modal.registration_committed,|ui|{crate::popup::interview_multi_title(ui,\"이 경로로 받은 주문은 어떻게 등록하나요?\");show_registration_methods(ui,modal,editing);});\n      }\n      if let (Some(original),Some(permissions))=(original.as_ref(),permissions.as_ref()){\n        sections.section(\"상세 관리\",|ui|{\n          detail_action=permissions.draw(ui,blocked.then_some(\"현재 변경을 적용하거나 취소한 뒤 진행하세요.\"));\n          if original==&modal.row && !manage_blocked && original[\"active\"]==true{\n      let was_visible=original[\"showInReception\"]==true;\n      let action=if was_visible{\"접수창에서 숨기기\"}else{\"접수창에 표시\"};\n      if crate::button::action(ui,action,ButtonRole::Standard,true).clicked(){\n        modal.row[\"showInReception\"]=json!(!was_visible);\n      }\n    }\n        });\n      }\n    }\n    if modal.tab==1{\n      if channel_current_policy(&modal.row){sections.interview_question(!editing&&modal.row[\"policy\"][\"pricing\"].is_null(),|ui|{crate::popup::interview_title(ui,\"상품 가격\");}); if !modal.row[\"policy\"][\"pricing\"].is_null()&&modal.row[\"policy\"][\"pricing\"]!=\"MANUAL_QUOTE\"{sections.interview_question(!editing&&!modal.product_vat.input_answered(),|ui|{});if modal.product_vat.input_answered(){sections.interview_question(!editing&&!modal.product_vat.ready(),|ui|{});}}}\n      if (editing||channel_price_ready(modal))&&(!accounts.is_empty()||!field(&modal.row,\"accountId\").is_empty()){sections.interview_question(!editing&&modal.row[\"accountId\"].as_str().unwrap_or(\"\").is_empty(),|ui|{crate::popup::interview_title(ui,\"입금 계좌\");});}\n    }\n    if modal.tab==2{\n      if channel_current_policy(&modal.row){\n        sections.interview_question(!editing&&!modal.locations_committed,|ui|{crate::popup::interview_title(ui,\"상품이 출고되는 장소를 선택합니다. (여러 개 선택 가능)\");});\n        if channel_offers_default_location(modal,editing){sections.interview_question(!editing&&!modal.default_location_answered,|ui|{});}\n        if (editing||channel_locations_ready(modal))&&channel_uses_parcel_policy(&modal.row){sections.interview_question(!editing&&!modal.free_parcel_answered,|ui|{crate::popup::interview_title(ui,\"택배\");}); if channel_asks_free_parcel_minimum(modal){sections.interview_question(!editing&&!channel_free_parcel_ready(modal),|ui|{});} if editing||channel_free_parcel_ready(modal){sections.interview_question(!editing&&!modal.freight_vat.input_answered(),|ui|{});if modal.freight_vat.input_answered(){sections.interview_question(!editing&&!modal.freight_vat.ready(),|ui|{});}}}\n      }\n      if editing||channel_shipping_ready(modal){\n        let awaiting_customer_name=!editing&&field(&modal.row,\"customerDisplayName\").trim().is_empty();\n        sections.interview_question(awaiting_customer_name,|ui|{crate::popup::interview_title(ui,\"고객에게 보낼 메시지에 어떤 이름을 넣을까요?\");});\n        if editing||!field(&modal.row,\"customerDisplayName\").trim().is_empty(){sections.interview_question(!editing&&field(&modal.row,\"name\").trim().is_empty(),|ui|{show_interview_route_name(ui,&mut modal.row);});}\n      }\n    }\n    (None,ink)\n  });\n});}";
   const audit=s=>auditSettingsSectionContracts(s,"settings_view.rs",true);
   assert.deepEqual(audit(valid),[]);
   assert.ok(audit(valid.replace("if modal.intake_committed{", "if true{")).length>0);
   assert.ok(audit(valid.replace('if editing||!field(&modal.row,"customerDisplayName").trim().is_empty(){', "if true{")).length>0);
   assert.ok(audit(valid.replace("editing||selected||index<=modal.unlocked_tab", "true")).length>0);
-  assert.ok(audit(valid.replace("sections.interview_question(!editing&&!channel_price_ready(modal),|ui|{crate::popup::interview_title(ui,\"상품 가격\");});","")).length>0);
+  assert.ok(audit(valid.replace("sections.interview_question(!editing&&modal.row[\"policy\"][\"pricing\"].is_null(),|ui|{crate::popup::interview_title(ui,\"상품 가격\");});","")).length>0);
   assert.ok(audit(valid.replace("sections.section","section")).length>0);
   assert.ok(audit(valid.replace("sections.section","card_section")).length>0);
   assert.ok(audit(valid.replace("|ui|{}","|ui|{ui.add_space(4.0);}")).length>0);
   assert.ok(audit(valid.replace("|ui|{}","|ui|{popup::modal_labeled_row_with_width(ui,label,width,draw);}")).length>0);
   assert.ok(audit(valid.replace("settings_layout::editor_sections","fake::editor_sections")).length>0);
-  assert.ok(audit(valid.replace("sections.interview_question(!editing&&!channel_price_ready(modal),|ui|{crate::popup::interview_title(ui,\"상품 가격\");});", "if false{sections.interview_question(!editing&&!channel_price_ready(modal),|ui|{crate::popup::interview_title(ui,\"상품 가격\");});}")).length>0);
+  assert.ok(audit(valid.replace("sections.interview_question(!editing&&modal.row[\"policy\"][\"pricing\"].is_null(),|ui|{crate::popup::interview_title(ui,\"상품 가격\");});", "if false{sections.interview_question(!editing&&modal.row[\"policy\"][\"pricing\"].is_null(),|ui|{crate::popup::interview_title(ui,\"상품 가격\");});}")).length>0);
   assert.ok(audit(valid.replace("|ui|{}","|ui|{extra_gap(ui);}")+"fn extra_gap(ui:&mut Ui){ui.add_space(gap);}").length>0);
   assert.ok(audit(valid.replace("|ui|{}","|ui|{let f=extra_title;f(ui);}")+"fn extra_title(ui:&mut Ui){ui.label(title);}").length>0);
   assert.ok(audit(valid.replace("|ui|{}","|ui|{card(ui,title,draw);}")).length>0);
@@ -3507,7 +3528,7 @@ function settingsSectionSelfTest(){
       "fn extra_gap(ui:&mut Ui){ui.add_space(gap);}").length>0);
   }
   assert.ok(audit(valid.replace("|ui|{}","|ui|{ui.add(egui::Label::new(title));}")).length>0);
-  assert.ok(audit(valid.replace("sections.interview_question(!editing&&!channel_price_ready(modal),|ui|{crate::popup::interview_title(ui,\"상품 가격\");", "if busy{return (None,ink);}sections.interview_question(!editing&&!channel_price_ready(modal),|ui|{crate::popup::interview_title(ui,\"상품 가격\");")).length>0);
+  assert.ok(audit(valid.replace("sections.interview_question(!editing&&modal.row[\"policy\"][\"pricing\"].is_null(),|ui|{crate::popup::interview_title(ui,\"상품 가격\");", "if busy{return (None,ink);}sections.interview_question(!editing&&modal.row[\"policy\"][\"pricing\"].is_null(),|ui|{crate::popup::interview_title(ui,\"상품 가격\");")).length>0);
   assert.ok(audit(valid.replace("height,true,true","height,true,false")).length>0);
   assert.ok(audit(valid.replace("editing||selected||index<=modal.unlocked_tab","editing")).length>0);
   assert.ok(audit(valid.replace("sections.interview_question(!editing&&!modal.registration_committed","sections.interview_question(!editing&&!modal.intake_committed")).length>0);
@@ -3524,7 +3545,7 @@ function settingsSectionSelfTest(){
         self.form.compact_group(|group|{Frame::NONE.corner_radius(MODAL_SECTION_RADIUS).fill(fill).show(group,|body|{
           body.apply_shared_width(crate::ui_layout::geometry::CardWidthPolicy::Fixed,(width-20.0).max(1.0));contents(body)
         }).inner})}
-    pub(crate) fn interview_next(&mut self,enabled:bool)->bool{if !enabled||!self.form.ui.is_enabled(){return false;}self.form.ui.add_space(theme::SPACE_8);self.form.ui.allocate_ui_with_layout(egui::vec2(self.content_width,theme::ACTION_STANDARD_HEIGHT),egui::Layout::right_to_left(egui::Align::Center),|ui|{crate::button::action(ui,"다음",theme::ButtonRole::Progression,true).clicked()}).inner}
+    pub(crate) fn interview_next(&mut self,enabled:bool)->bool{if !enabled||!self.form.ui.is_enabled(){return false;}self.form.ui.add_space(theme::SPACE_8);self.form.ui.shared_allocate_ui_with_layout(egui::vec2(self.content_width,theme::ACTION_STANDARD_HEIGHT),egui::Layout::right_to_left(egui::Align::Center),|ui|{crate::button::action(ui,"다음",theme::ButtonRole::Progression,true).clicked()}).inner}
     pub(crate) fn navigation_tabs(&mut self,labels:&[(&str,bool,bool)],reveal:Option<f32>)->Option<usize>{let tabs=self.form.ui.scope(|ui|crate::button::management_tabs(ui,labels,reveal));#[cfg(test)] crate::ui_test_support::record_component_geometry("modal navigation tabs",tabs.response.rect,self.form.ui.clip_rect(),None);self.form.ui.add_space(theme::MODAL_MASTER_WORKSPACE_GAP);tabs.inner}
     pub(crate) fn section<R>(&mut self,title:&str,contents:impl FnOnce(&mut Ui)->R)->R{
       let content_width=self.content_width;
@@ -4699,10 +4720,10 @@ function auditRegistryInputContracts(sources,onlyFile=null){
     ['crate::floating_notice::clear_source(ctx,"settings.channel.apply")',5],
     ["modal.error=Some(error)",0],
     [".navigation_tabs(&tabs,None)",1],
-    ["interview_dropdown(ui,",1],["show_intake_sources(ui,modal)",1],
+    ["interview_dropdown(ui,",1],["show_intake_kind(ui,modal)",1],["show_intake_sources(ui,modal,&kind)",1],
     ["show_interview_price(ui,",1],["show_interview_account(ui,",1],
     ["channel_location_controls(ui,&mut modal.row,&locations,&mut modal.locations_committed,&mut modal.default_location_answered,editing)",1],["show_interview_customer_name(ui,",1],["show_interview_route_name(ui,",1],
-    ["settings_vat::interview_product(",1],["settings_vat::interview_freight(",1],['settings_vat::interview_preview(ui,&modal.row["policy"],&mut modal.vat_example,false)',1],['settings_vat::interview_preview(ui,&modal.row["policy"],&mut modal.freight_example,true)',1],
+    ["settings_vat::interview_input(",2],["settings_vat::interview_charge(",2],["show_channel_default_location(",1],["show_channel_free_parcel_minimum(",1],['settings_vat::interview_preview(ui,&modal.row["policy"],&mut modal.vat_example,false)',1],['settings_vat::interview_preview(ui,&modal.row["policy"],&mut modal.freight_example,true)',1],
     ["settings_layout::form_selection_controls(",0],["crate::dropdown::management_dropdown(",0],
     ["settings_layout::form_binary_switch(",0],["settings_vat::controls(",0],
     ['directory_picker(ui,&mut modal.row,"businessId",',0],["dispatch_default_sender_controls(",0]

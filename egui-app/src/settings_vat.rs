@@ -108,6 +108,7 @@ fn controls(ui: &mut Ui, policy: &mut Value, preview: &mut VatExampleDisclosure)
 pub(super) struct InterviewAnswers{input:bool,charge:bool}
 impl InterviewAnswers{
     pub(super) fn new(answered:bool)->Self{Self{input:answered,charge:answered}}
+    pub(super) fn input_answered(self)->bool{self.input}
     pub(super) fn ready(self)->bool{self.input&&self.charge}
 }
 
@@ -116,44 +117,48 @@ fn interview_boolean(ui:&mut Ui,id:&str,prefix:&str,question:&str,current:Option
     super::interview_dropdown(ui,id,prefix,question,&mut value,&[("no".into(),labels[0].clone()),("yes".into(),labels[1].clone())],None);
     match value.as_str(){"no"=>Some(false),"yes"=>Some(true),_=>None}
 }
-fn interview_controls(ui:&mut Ui,policy:&mut Value,preview:&mut VatExampleDisclosure,answers:&mut InterviewAnswers,freight:bool,editing:bool){
+pub(super) fn interview_input(ui:&mut Ui,policy:&mut Value,preview:&mut VatExampleDisclosure,answers:&mut InterviewAnswers,freight:bool,editing:bool){
     let mut choices=VatChoices::from_policy(policy);
-    popup::modal_form_row_spacing(ui);
-    let (input_key,charge_key,table,subject,input,charge)=if freight{
-        ("vat-freight-input","vat-freight-charge","운임표","운임은",&mut choices.freight_input_included,&mut choices.freight_default_included)
+    let (key,table,input)=if freight{
+        ("vat-freight-input","운임표",&mut choices.freight_input_included)
     }else{
-        ("vat-product-input","vat-product-charge","가격표","상품값은",&mut choices.item_input_included,&mut choices.item_default_included)
+        ("vat-product-input","가격표",&mut choices.item_input_included)
     };
-    let input_current=answers.input.then_some(*input);
-    let picked=interview_boolean(ui,input_key,&format!("{table}에 적힌 금액은"),if freight{"부가세가 포함된 금액인가요?"}else{"부가세가 포함된 가격인가요?"},input_current,
+    let current=answers.input.then_some(*input);
+    let picked=interview_boolean(ui,key,&format!("{table}에 적힌 금액은"),if freight{"부가세가 포함된 금액인가요?"}else{"부가세가 포함된 가격인가요?"},current,
         ["부가세 별도 가격입니다.".into(),"부가세가 포함된 가격입니다.".into()]);
-    let mut changed=picked!=input_current;
-    if let Some(picked)=picked{
-        if changed&&!editing{answers.charge=false;}
+    if let Some(picked)=picked.filter(|picked|Some(*picked)!=current){
+        if !editing{answers.charge=false;}
         *input=picked;
         answers.input=true;
-        let rate=policy["vat"]["rateBps"].as_i64().unwrap_or(1000) as f64/100.0;
-        let charge_labels=if picked{
-            [format!("{table}에서 부가세를 뺀 금액으로 청구합니다."),format!("{table} 금액 그대로 청구합니다.")]
-        }else{
-            [format!("{table} 금액만 청구합니다."),format!("{table} 금액 + 부가세 {rate}%를 청구합니다.")]
-        };
-        let current=answers.charge.then_some(*charge);
-        let picked_charge=interview_boolean(ui,charge_key,&format!("거래처와 따로 정한 조건이 없으면 {subject}"),"어떻게 청구하나요?",current,charge_labels);
-        if let Some(picked_charge)=picked_charge{*charge=picked_charge;answers.charge=true;}
-        changed|=picked_charge!=current;
-    }
-    if changed{
-        choices.write(policy);
-        policy["vat"]["lineRules"]["chargeByTradeMode"]=json!(true);
-        preview.example=None;
+        write_interview_choices(policy,preview,choices);
     }
 }
-pub(super) fn interview_product(ui:&mut Ui,policy:&mut Value,preview:&mut VatExampleDisclosure,answers:&mut InterviewAnswers,editing:bool){
-    interview_controls(ui,policy,preview,answers,false,editing);
+pub(super) fn interview_charge(ui:&mut Ui,policy:&mut Value,preview:&mut VatExampleDisclosure,answers:&mut InterviewAnswers,freight:bool){
+    let mut choices=VatChoices::from_policy(policy);
+    let (key,table,subject,input,charge)=if freight{
+        ("vat-freight-charge","운임표","운임은",choices.freight_input_included,&mut choices.freight_default_included)
+    }else{
+        ("vat-product-charge","가격표","상품값은",choices.item_input_included,&mut choices.item_default_included)
+    };
+    let rate=policy["vat"]["rateBps"].as_i64().unwrap_or(1000) as f64/100.0;
+    let labels=if input{
+        [format!("{table}에서 부가세를 뺀 금액으로 청구합니다."),format!("{table} 금액 그대로 청구합니다.")]
+    }else{
+        [format!("{table} 금액만 청구합니다."),format!("{table} 금액 + 부가세 {rate}%를 청구합니다.")]
+    };
+    let current=answers.charge.then_some(*charge);
+    let picked=interview_boolean(ui,key,&format!("거래처와 따로 정한 조건이 없으면 {subject}"),"어떻게 청구하나요?",current,labels);
+    if let Some(picked)=picked.filter(|picked|Some(*picked)!=current){
+        *charge=picked;
+        answers.charge=true;
+        write_interview_choices(policy,preview,choices);
+    }
 }
-pub(super) fn interview_freight(ui:&mut Ui,policy:&mut Value,preview:&mut VatExampleDisclosure,answers:&mut InterviewAnswers,editing:bool){
-    interview_controls(ui,policy,preview,answers,true,editing);
+fn write_interview_choices(policy:&mut Value,preview:&mut VatExampleDisclosure,choices:VatChoices){
+    choices.write(policy);
+    policy["vat"]["lineRules"]["chargeByTradeMode"]=json!(true);
+    preview.example=None;
 }
 pub(super) fn interview_preview(ui:&mut Ui,policy:&Value,preview:&mut VatExampleDisclosure,freight:bool) {
     ui.add_space(theme::SPACE_8);
@@ -432,7 +437,7 @@ mod tests {
                 let mut answers=InterviewAnswers::new(true);
                 let output=ctx.run(egui::RawInput{screen_rect:Some(screen),..Default::default()},|ctx|{
                     egui::CentralPanel::default().show(ctx,|ui|{
-                        interview_controls(ui,&mut policy,&mut preview,&mut answers,freight,true);
+                        interview_charge(ui,&mut policy,&mut preview,&mut answers,freight);
                     });
                 });
                 assert!(painted_labels(&output,screen).iter().any(|l|l.text==expected), "{expected}");

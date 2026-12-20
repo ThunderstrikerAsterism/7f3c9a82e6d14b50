@@ -1081,7 +1081,7 @@ impl ModalSectionStack<'_>{
     pub(crate) fn interview_next(&mut self,enabled:bool)->bool{
         if !enabled||!self.form.ui.is_enabled(){return false;}
         self.form.ui.add_space(theme::SPACE_8);
-        self.form.ui.allocate_ui_with_layout(egui::vec2(self.content_width,theme::ACTION_STANDARD_HEIGHT),egui::Layout::right_to_left(egui::Align::Center),|ui|{
+        self.form.ui.shared_allocate_ui_with_layout(egui::vec2(self.content_width,theme::ACTION_STANDARD_HEIGHT),egui::Layout::right_to_left(egui::Align::Center),|ui|{
             crate::button::action(ui,"다음",theme::ButtonRole::Progression,true).clicked()
         }).inner
     }

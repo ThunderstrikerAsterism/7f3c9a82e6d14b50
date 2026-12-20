@@ -1686,6 +1686,13 @@ pub(crate) mod general_screen_geometry_tests {
             });
             (output,finish_component_geometry(screen))
         };
+        let assert_blocks=|samples:&[crate::ui_test_support::ComponentGeometry],count|{
+            let blocks=samples.iter().filter(|s|s.role=="editor interview question").collect::<Vec<_>>();
+            assert_eq!(blocks.len(),count);
+            for pair in blocks.windows(2){
+                assert!(pair[1].rect.top()-pair[0].rect.bottom()>=crate::theme::SPACE_24);
+            }
+        };
         let click=|page:&mut crate::settings_view::SettingsView,label:&str|{
             let (output,_)=draw(page,vec![]);
             let pos=painted_text_rects(&output,label).into_iter()
@@ -1729,7 +1736,8 @@ pub(crate) mod general_screen_geometry_tests {
         assert!(painted_text_rects(&unavailable,"주문 파일을 불러옵니다.").is_empty());
         assert!(!painted_text_rects(&unavailable,"거래처나 고객에게 직접 받습니다.").is_empty(),"disabled row neither selects nor closes the menu");
         click(&mut page,"거래처나 고객에게 직접 받습니다.");
-        let (direct,_)=draw(&mut page,vec![]);
+        let (direct,direct_geometry)=draw(&mut page,vec![]);
+        assert_blocks(&direct_geometry,3);
         assert_persistent(&direct);
         let text_rect=|label:&str|painted_text_rects(&direct,label)[0].0;
         let first=text_rect("카카오톡으로 받습니다.");
@@ -1749,7 +1757,7 @@ pub(crate) mod general_screen_geometry_tests {
         assert_eq!(page.geometry_current_channel_state().1.unwrap().0,0);
         let (registration,question_geometry)=draw(&mut page,vec![]);
         let question_groups=question_geometry.iter().filter(|s|s.role=="editor interview question").collect::<Vec<_>>();
-        assert_eq!(question_groups.len(),3);
+        assert_eq!(question_groups.len(),4);
         for groups in question_groups.windows(2){
             let gap=groups[1].rect.top()-groups[0].rect.bottom();
             assert!(gap>=crate::theme::SPACE_24,"separate question groups need a visible gap: {gap}");
@@ -1764,11 +1772,11 @@ pub(crate) mod general_screen_geometry_tests {
         click(&mut page,"선택 완료");
         let (answered,answered_geometry)=draw(&mut page,vec![]);
         let answered_groups=answered_geometry.iter().filter(|s|s.role=="editor interview question").collect::<Vec<_>>();
-        assert_eq!(answered_groups.len(),3);
+        assert_eq!(answered_groups.len(),4);
         let (next_button,_)=painted_text_rects(&answered,"다음")[0];
-        let next_gap=next_button.top()-answered_groups[2].rect.bottom();
+        let next_gap=next_button.top()-answered_groups[3].rect.bottom();
         assert!((0.0..=24.0).contains(&next_gap)&&next_button.bottom()<apply_button.top(),"next must sit directly underneath the last question: {next_gap}");
-        let group_gap=answered_groups[2].rect.top()-answered_groups[1].rect.bottom();
+        let group_gap=answered_groups[3].rect.top()-answered_groups[2].rect.bottom();
         let choice_gap=painted_text_rects(&answered,"주문 파일을 불러옵니다.")[0].0.top()
             -painted_text_rects(&answered,"주문 내용을 복사하거나 화면을 캡처합니다.")[0].0.bottom();
         assert!(group_gap>=crate::theme::SPACE_24&&group_gap>=choice_gap+crate::theme::SPACE_12,
@@ -1787,12 +1795,14 @@ pub(crate) mod general_screen_geometry_tests {
         assert!(painted_text_rects(&price_question,"계산 예시 보기").is_empty());
         click(&mut page,"어떻게 정하나요?");
         click(&mut page,"소매 가격표를 따릅니다.");
-        let (price_basis,_)=draw(&mut page,vec![]);
+        let (price_basis,price_basis_geometry)=draw(&mut page,vec![]);
+        assert_blocks(&price_basis_geometry,2);
         assert!(!painted_text_rects(&price_basis,"부가세가 포함된 가격인가요?").is_empty());
         assert!(painted_text_rects(&price_basis,"어떻게 청구하나요?").is_empty());
         click(&mut page,"부가세가 포함된 가격인가요?");
         click(&mut page,"부가세가 포함된 가격입니다.");
-        let (vat_basis,_)=draw(&mut page,vec![]);
+        let (vat_basis,vat_basis_geometry)=draw(&mut page,vec![]);
+        assert_blocks(&vat_basis_geometry,3);
         assert!(!painted_text_rects(&vat_basis,"어떻게 청구하나요?").is_empty());
         assert!(painted_text_rects(&vat_basis,"계산 예시 보기").is_empty());
         click(&mut page,"어떻게 청구하나요?");
