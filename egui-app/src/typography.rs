@@ -198,11 +198,11 @@ pub fn data_value_text_with_state(
 /// Keep this shared: date-basis, product-filter and freight-group selectors
 /// must not acquire separate screen-local Y corrections.
 pub const MANAGEMENT_DROPDOWN_TEXT_OPTICAL_Y: f32 = 2.0;
-/// Optical adjustment for the text_ink(TextRole::Value,TextState::Normal) INSIDE compact dropdown popup options.
-/// The option's 28pt background, hitbox, hover and selected outline stay put.
-const MANAGEMENT_DROPDOWN_OPTION_TEXT_OPTICAL_Y: f32 = -1.0;
-pub fn management_dropdown_option_text_y(row_height:f32,text_height:f32)->f32 {
-    (row_height-text_height)*0.5+MANAGEMENT_DROPDOWN_OPTION_TEXT_OPTICAL_Y
+/// Center the actual ink in the option row without moving its hitbox or highlight.
+pub fn management_dropdown_option_text_y(row_height:f32,galley:&egui::Galley)->f32 {
+    let bounds=galley.mesh_bounds;
+    let center=if bounds.is_positive(){bounds.center().y}else{galley.size().y*0.5};
+    row_height*0.5-center
 }
 /// Date TextEdit optical centering: the original ink appeared too low, while
 /// the full -2pt correction appeared too high in subsequent Windows captures.
@@ -1006,9 +1006,7 @@ pub fn install(ctx: &egui::Context) {
 mod dropdown_option_text_geometry_tests {
     use super::*;
     #[test]
-    fn only_popup_option_text_moves_up_one_point(){
-        assert_eq!(MANAGEMENT_DROPDOWN_OPTION_TEXT_OPTICAL_Y,-1.0);
-        assert_eq!(management_dropdown_option_text_y(28.0,18.0),4.0);
+    fn trigger_caption_retains_its_existing_offset(){
         assert_eq!(MANAGEMENT_DROPDOWN_TEXT_OPTICAL_Y,2.0);
     }
 }

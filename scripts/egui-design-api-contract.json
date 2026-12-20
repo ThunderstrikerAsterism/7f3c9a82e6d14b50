@@ -398,7 +398,7 @@
     "module | pub fn install ( ctx : & egui :: Context ) {",
     "module | pub fn management_control_text_galley ( ui : & egui :: Ui , text : & str , color : Color32 ) -> std :: sync :: Arc < egui :: Galley > {",
     "module | pub fn management_date_text_margin ( ) -> egui :: Margin {",
-    "module | pub fn management_dropdown_option_text_y ( row_height : f32 , text_height : f32 ) -> f32 {",
+    "module | pub fn management_dropdown_option_text_y ( row_height : f32 , galley : & egui :: Galley ) -> f32 {",
     "module | pub fn management_table_cell_color_with_state ( role : ManagementTableCellRole , state : TextState ) -> Color32 {",
     "module | pub fn management_table_cell_galley ( ui : & egui :: Ui , text : & str , role : ManagementTableCellRole ) -> std :: sync :: Arc < egui :: Galley > {",
     "module | pub fn management_table_cell_galley_with_state ( ui : & egui :: Ui , text : & str , role : ManagementTableCellRole , state : TextState ) -> std :: sync :: Arc < egui :: Galley > {",

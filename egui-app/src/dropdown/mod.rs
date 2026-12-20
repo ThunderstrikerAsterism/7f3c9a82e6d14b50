@@ -517,7 +517,7 @@ fn management_dropdown_option_inner<T:PartialEq>(
     painter.galley(
         egui::pos2(
             x,row.top()+typography::management_dropdown_option_text_y(
-                row.height(),galley.size().y
+                row.height(),&galley
             ),
         ),
         galley,caption_ink,

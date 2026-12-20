@@ -272,7 +272,7 @@ mod management_dropdown_unification_tests {
     }
 
     #[test]
-    fn long_and_compact_options_share_the_glyph_baseline_without_resizing_rows(){
+    fn long_and_compact_options_center_visible_glyphs_without_resizing_rows(){
         let ctx=egui::Context::default();
         let mut normal=Rect::NOTHING;
         let mut compact=Rect::NOTHING;
@@ -297,9 +297,19 @@ mod management_dropdown_unification_tests {
         assert_eq!(compact.height(),crate::dropdown::MANAGEMENT_DROPDOWN_OPTION_HEIGHT);
         assert_eq!(compact.width(),90.0);
         assert!(normal.width()>compact.width());
-        assert_eq!(
-            typography::management_dropdown_option_text_y(28.0,18.0),4.0
-        );
+        let mut centers=Vec::new();
+        let _=ctx.run(egui::RawInput::default(),|ctx|{
+            egui::CentralPanel::default().show(ctx,|ui|{
+                for label in ["거래처가 주문하고, 상품은 거래처 주소로 납품합니다.","소비자가 주문하고, 소비자에게 상품을 보냅니다.","A-123 desc"]{
+                    let galley=typography::management_control_text_galley(ui,label,egui::Color32::WHITE);
+                    assert!(galley.mesh_bounds.is_positive());
+                    centers.push(galley.mesh_bounds.center().y+
+                        typography::management_dropdown_option_text_y(28.0,&galley));
+                }
+            });
+        });
+        assert_eq!(centers.len(),3);
+        assert!(centers.iter().all(|center|(*center-14.0).abs()<0.01));
     }
 
     #[test]
@@ -342,6 +352,8 @@ mod management_dropdown_unification_tests {
                         theme::management_option_fill(theme::ManagementOptionState::Hovered));
                     assert_eq!(popup.visuals().widgets.active.weak_bg_fill,
                         theme::management_option_fill(theme::ManagementOptionState::Hovered));
+                    assert_eq!(popup.visuals().widgets.hovered.expansion,0.0);
+                    assert_eq!(popup.visuals().widgets.active.expansion,0.0);
                 });
                 assert_eq!(ui.visuals().selection.bg_fill,original_selection);
                 assert_eq!(ui.visuals().widgets.hovered.weak_bg_fill,original_hover);

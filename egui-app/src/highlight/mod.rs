@@ -329,6 +329,9 @@ pub(crate) fn dropdown_options(ui:&mut Ui){
     visuals.widgets.hovered.fg_stroke=Stroke::new(1.5_f32,theme::text_ink(theme::TextRole::Value,theme::TextState::Normal));
     visuals.widgets.active.bg_fill=fill;
     visuals.widgets.active.weak_bg_fill=fill;
+    // Keep the colored frame inside the row even on hover and keyboard focus.
+    visuals.widgets.hovered.expansion=0.0;
+    visuals.widgets.active.expansion=0.0;
 }
 pub(crate) fn checked_checkbox(ui:&mut Ui){
     let widgets=&mut ui.visuals_mut().widgets;

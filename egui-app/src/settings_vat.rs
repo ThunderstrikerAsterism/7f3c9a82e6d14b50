@@ -2,7 +2,6 @@
 use crate::{button, input, popup, table, theme, typography};
 #[cfg(test)]
 use crate::dropdown;
-#[cfg(test)]
 use crate::ui_layout::geometry::{CardWidthPolicy, UiWidthPolicyExt};
 use eframe::egui::{self, Align, Layout, Ui};
 use serde_json::{json, Value};
@@ -162,8 +161,16 @@ fn write_interview_choices(policy:&mut Value,preview:&mut VatExampleDisclosure,c
 }
 pub(super) fn interview_preview(ui:&mut Ui,policy:&Value,preview:&mut VatExampleDisclosure,freight:bool) {
     ui.add_space(theme::SPACE_8);
-    preview.show(ui,VatChoices::from_policy(policy),policy["vat"]["rateBps"].as_i64().unwrap_or(1000),
-        policy["vat"]["lineRules"]["chargeByTradeMode"]==true,if freight{ExampleScope::Freight}else{ExampleScope::Product});
+    let scope=if freight{ExampleScope::Both}else{ExampleScope::Product};
+    let trigger=button::action(ui,"계산 예시 보기",crate::theme::ButtonRole::Standard,true);
+    crate::overlay::show_menu(&trigger,None,|popup|{
+        let width=(popup.ctx().content_rect().width()-theme::SPACE_24).clamp(1.0,620.0);
+        popup.apply_shared_width(CardWidthPolicy::Fixed,width);
+        preview.example.get_or_insert_with(||VatExample::configured(
+            VatChoices::from_policy(policy),policy["vat"]["rateBps"].as_i64().unwrap_or(1000),
+            policy["vat"]["lineRules"]["chargeByTradeMode"]==true
+        )).show_table_scope(popup,scope);
+    });
 }
 struct ExampleRow {
     input: String,
@@ -192,17 +199,19 @@ impl ExampleRow {
 /// Preview state is scoped to the channel editor and never saved into its policy.
 #[derive(Default)]
 pub(super) struct VatExampleDisclosure {
+    #[cfg(test)]
     initialized: bool,
     example: Option<VatExample>,
 }
 
 #[derive(Clone,Copy,Hash)]
-enum ExampleScope{Product,Freight,#[cfg(test)] Both}
+enum ExampleScope{Product,Both}
 impl ExampleScope{
     fn indices(self)->&'static [usize]{
-        match self{Self::Product=>&[0],Self::Freight=>&[1],#[cfg(test)] Self::Both=>&[0,1]}
+        match self{Self::Product=>&[0],Self::Both=>&[0,1]}
     }
 }
+#[cfg(test)]
 impl VatExampleDisclosure {
     fn show(&mut self, ui: &mut Ui, choices: VatChoices, rate: i64,charge_by_trade_mode:bool,scope:ExampleScope) {
         let salt = ("channel-vat-example-disclosure",scope);
@@ -600,20 +609,48 @@ mod tests {
     }
 
     #[test]
-    fn interview_calculation_examples_show_only_the_current_steps_line() {
-        use crate::ui_test_support::{painted_text_rects,test_context};
-        for (scope,visible,hidden) in [(ExampleScope::Product,"상품","운임"),(ExampleScope::Freight,"운임","상품")]{
+    fn interview_calculation_examples_show_product_or_both_without_moving_the_form() {
+        use crate::ui_test_support::{assert_rect_geometry,painted_text_rects,test_context};
+        for freight in [false,true]{
             let ctx=test_context();
-            let mut example=VatExample::configured(VatChoices::from_policy(&json!({})),1000,true);
-            example.rows[0].input="10000".into();
-            example.rows[1].input="3000".into();
-            let output=ctx.run(egui::RawInput{screen_rect:Some(egui::Rect::from_min_size(egui::Pos2::ZERO,
-                egui::vec2(1920.0,1080.0))),..Default::default()},|ctx|{
-                egui::CentralPanel::default().show(ctx,|ui|example.show_table_scope(ui,scope));
-            });
-            assert!(!painted_text_rects(&output,visible).is_empty(),"missing {visible}");
-            assert!(painted_text_rects(&output,hidden).is_empty(),"unexpected {hidden}");
-            assert!(painted_text_rects(&output,"13,000원").is_empty(),"total must not include the other step");
+            let screen=egui::Rect::from_min_size(egui::Pos2::ZERO,egui::vec2(1920.0,1080.0));
+            let mut preview=VatExampleDisclosure::default();
+            let policy=json!({"transactionType":"B2B","vat":{"rateBps":1000,"lineRules":{
+                "itemInputIncluded":true,"itemDefaultIncluded":true,
+                "freightInputIncluded":false,"freightDefaultIncluded":true,"chargeByTradeMode":true
+            }}});
+            let mut time=0.0;
+            let mut render=|events|{
+                time+=0.05;
+                ctx.run(egui::RawInput{screen_rect:Some(screen),time:Some(time),events,..Default::default()},|ctx|{
+                    egui::CentralPanel::default().show(ctx,|ui|{
+                        ui.label("앞 질문");
+                        interview_preview(ui,&policy,&mut preview,freight);
+                        ui.label("다음 질문");
+                    });
+                })
+            };
+            let closed=render(vec![]);
+            assert!(painted_text_rects(&closed,"거래 방식").is_empty());
+            let button=painted_text_rects(&closed,"계산 예시 보기")[0].0.center();
+            let click=|pos,pressed|egui::Event::PointerButton{pos,button:egui::PointerButton::Primary,
+                pressed,modifiers:egui::Modifiers::NONE};
+            let _=render(vec![egui::Event::PointerMoved(button),click(button,true)]);
+            let _=render(vec![click(button,false)]);
+            let mut open=render(vec![]);
+            for _ in 0..4{open=render(vec![]);}
+            for label in ["앞 질문","다음 질문","계산 예시 보기"]{
+                assert_rect_geometry(label,painted_text_rects(&closed,label)[0].0,
+                    painted_text_rects(&open,label)[0].0,0.5);
+            }
+            assert!(!painted_text_rects(&open,"상품").is_empty());
+            assert_eq!(!painted_text_rects(&open,"운임").is_empty(),freight);
+            assert!(!painted_text_rects(&open,if freight{"6,300원"}else{"3,000원"}).is_empty());
+            let outside=egui::pos2(950.0,420.0);
+            let _=render(vec![egui::Event::PointerMoved(outside),click(outside,true)]);
+            let _=render(vec![click(outside,false)]);
+            for _ in 0..4{open=render(vec![]);}
+            assert!(painted_text_rects(&open,"거래 방식").is_empty());
         }
     }
 

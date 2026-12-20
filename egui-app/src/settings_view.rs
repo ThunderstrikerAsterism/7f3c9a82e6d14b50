@@ -2546,47 +2546,50 @@ impl SettingsView{
                                         });
                                     }
                                     if (editing||channel_locations_ready(modal))&&channel_uses_parcel_policy(&modal.row){
-                                        sections.interview_question(!editing&&!modal.free_parcel_answered,|ui|{crate::popup::interview_title(ui,"택배");
-                                    // Existing fixed-price policies are not converted without an explicit change.
-                                    if modal.row["policy"]["freight"]["kind"]=="REGISTERED_TARIFF"{
-                                        let records=modal.amount_manager.as_ref().and_then(|m|m.amount_policy_records());
-                                        let mut choices=vec![("group".to_owned(),"출고지 택배비 사용".to_owned())];
-                                        for record in records.and_then(Value::as_array).into_iter().flatten().filter(|r|r["active"]!=false){
-                                            choices.push((format!("tariff:{}",field(record,"id")),field(record,"name")));
-                                        }
-                                        let mut selected=if modal.row["policy"]["freight"]=="DELIVERY_GROUP"{"group".into()}
-                                            else{format!("tariff:{}",field(&modal.row["policy"]["freight"],"tariffId"))};
-                                        let caption=choices.iter().find(|(id,_)|id==&selected).map(|(_,name)|name.clone())
-                                            .unwrap_or_else(||"기존 정책 선택".into());
-                                        let previous=selected.clone();
-                                        let manage=settings_layout::managed_directory_controls(ui,FormLabel::required("기존 금액별 운임 정책", selected=="tariff:"||(records.is_some()&&!choices.iter().any(|(id,_)|id==&selected))),&caption,&mut selected,choices);
-                                        if selected!=previous{
-                                            modal.pending_direct_tariff=false;
-                                            if selected=="group"{modal.row["policy"]["freight"]=json!("DELIVERY_GROUP");}
-                                            else if let Some(id)=selected.strip_prefix("tariff:"){modal.row["policy"]["freight"]=json!({"kind":"REGISTERED_TARIFF","tariffId":id});}
-                                        }
-                                        if manage{modal.amount_management_open=true;}
-                                    }else if !modal.pending_direct_tariff{
-                                        show_channel_free_parcel_controls(ui,&mut modal.row,&mut modal.free_parcel_answered);
-                                    }
+                                        sections.interview_question(!editing&&!modal.freight_vat.input_answered(),|ui|{
+                                            crate::popup::interview_title(ui,"택배");
+                                            settings_vat::interview_input(ui,&mut modal.row["policy"],&mut modal.freight_example,&mut modal.freight_vat,true,editing);
                                         });
-                                        if channel_asks_free_parcel_minimum(modal){
-                                            sections.interview_question(!editing&&!channel_free_parcel_ready(modal),|ui|{
-                                                show_channel_free_parcel_minimum(ui,&mut modal.row);
-                                            });
-                                        }
-                                        if editing||channel_free_parcel_ready(modal){
-                                            sections.interview_question(!editing&&!modal.freight_vat.input_answered(),|ui|{
-                                                settings_vat::interview_input(ui,&mut modal.row["policy"],&mut modal.freight_example,&mut modal.freight_vat,true,editing);
-                                            });
-                                            if modal.freight_vat.input_answered(){
-                                                sections.interview_question(!editing&&!modal.freight_vat.ready(),|ui|{
-                                                    settings_vat::interview_charge(ui,&mut modal.row["policy"],&mut modal.freight_example,&mut modal.freight_vat,true);
-                                                    if editing&&modal.freight_vat.ready(){
-                                                        settings_vat::interview_preview(ui,&modal.row["policy"],&mut modal.freight_example,true);
+                                        if modal.freight_vat.input_answered(){
+                                            sections.interview_question(!editing&&!modal.freight_vat.ready(),|ui|{
+                                                settings_vat::interview_charge(ui,&mut modal.row["policy"],&mut modal.freight_example,&mut modal.freight_vat,true);
+                                                if modal.freight_vat.ready(){
+                                                    settings_vat::interview_preview(ui,&modal.row["policy"],&mut modal.freight_example,true);
+                                                    if editing{
                                                         show_channel_freight_reference(ui,&modal.row,&locations,
                                                             modal.amount_manager.as_ref().and_then(|manager|manager.channel_shipping_snapshot()));
                                                     }
+                                                }
+                                            });
+                                        }
+                                        if editing||modal.freight_vat.ready(){
+                                            sections.interview_question(!editing&&!modal.free_parcel_answered,|ui|{
+                                                // Existing fixed-price policies are not converted without an explicit change.
+                                                if modal.row["policy"]["freight"]["kind"]=="REGISTERED_TARIFF"{
+                                                    let records=modal.amount_manager.as_ref().and_then(|m|m.amount_policy_records());
+                                                    let mut choices=vec![("group".to_owned(),"출고지 택배비 사용".to_owned())];
+                                                    for record in records.and_then(Value::as_array).into_iter().flatten().filter(|r|r["active"]!=false){
+                                                        choices.push((format!("tariff:{}",field(record,"id")),field(record,"name")));
+                                                    }
+                                                    let mut selected=if modal.row["policy"]["freight"]=="DELIVERY_GROUP"{"group".into()}
+                                                        else{format!("tariff:{}",field(&modal.row["policy"]["freight"],"tariffId"))};
+                                                    let caption=choices.iter().find(|(id,_)|id==&selected).map(|(_,name)|name.clone())
+                                                        .unwrap_or_else(||"기존 정책 선택".into());
+                                                    let previous=selected.clone();
+                                                    let manage=settings_layout::managed_directory_controls(ui,FormLabel::required("기존 금액별 운임 정책", selected=="tariff:"||(records.is_some()&&!choices.iter().any(|(id,_)|id==&selected))),&caption,&mut selected,choices);
+                                                    if selected!=previous{
+                                                        modal.pending_direct_tariff=false;
+                                                        if selected=="group"{modal.row["policy"]["freight"]=json!("DELIVERY_GROUP");}
+                                                        else if let Some(id)=selected.strip_prefix("tariff:"){modal.row["policy"]["freight"]=json!({"kind":"REGISTERED_TARIFF","tariffId":id});}
+                                                    }
+                                                    if manage{modal.amount_management_open=true;}
+                                                }else if !modal.pending_direct_tariff{
+                                                    show_channel_free_parcel_controls(ui,&mut modal.row,&mut modal.free_parcel_answered);
+                                                }
+                                            });
+                                            if channel_asks_free_parcel_minimum(modal){
+                                                sections.interview_question(!editing&&!channel_free_parcel_ready(modal),|ui|{
+                                                    show_channel_free_parcel_minimum(ui,&mut modal.row);
                                                 });
                                             }
                                         }
