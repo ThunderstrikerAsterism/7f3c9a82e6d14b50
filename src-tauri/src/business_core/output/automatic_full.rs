@@ -279,22 +279,32 @@ pub(crate) fn format_automatic_greeting(channel:Option<&str>,common:Option<&str>
         .or_else(||business_name.map(|name|format!("안녕하세요 {name}입니다.")))
         .unwrap_or_else(||"안녕하세요.".to_owned())
 }
+/// Format editor previews and real customer-facing output identically.
+pub(crate) fn format_automatic_greeting_for_display(
+    channel:Option<&str>,display_name:Option<&str>,common:Option<&str>,business_name:Option<&str>
+)->String{
+    let configured=display_name.map(str::trim).filter(|name|!name.is_empty())
+        .map(|name|format!("안녕하세요 {name}입니다."));
+    format_automatic_greeting(channel.filter(|text|!text.trim().is_empty()).or(configured.as_deref()),
+        common,business_name)
+}
+
 pub(crate) fn resolve_automatic_greeting(state:&Value,view:&Value,client:&Value)->String{
     let settings=&state["settings"];
     let channel_id=string(view,"salesChannelId");
-    let business_id=string(view,"businessId");
     let confirmed=view.get("confirmedAt").is_some_and(|v|!v.is_null());
     let channel=if channel_id.is_empty(){None}else{
         by_id(rows(settings,"salesChannels"),channel_id)
-            .filter(|c|!string(c,"businessId").is_empty()&&
-                (business_id.is_empty()||string(c,"businessId")==business_id)&&
-                (confirmed||c["active"]!=false)&&
-                (confirmed||by_id(rows(settings,"businessProfiles"),string(c,"businessId"))
-                    .is_some_and(|b|b["active"]!=false)))
-            .and_then(|c|c["greeting"].as_str())
+            .filter(|c|confirmed||c["active"]!=false)
     };
-    super::format_automatic_greeting(channel,settings["automaticMessageTemplates"]["paymentGreeting"].as_str(),
-        rules::directory_business_name(state,view,client))
+    let greeting=channel.and_then(|c|c["greeting"].as_str());
+    let display_name=channel.and_then(|c|c["customerDisplayName"].as_str());
+    let historical_name=if channel_id.is_empty()||confirmed&&!string(view,"businessId").is_empty()
+        &&!is_true(view,"directoryAccountIndependent"){
+        rules::directory_business_name(state,view,client)
+    }else{None};
+    format_automatic_greeting_for_display(greeting,display_name,
+        settings["automaticMessageTemplates"]["paymentGreeting"].as_str(),historical_name)
 }
 fn business_message_settings(state:&Value,view:&Value,client:&Value)->Value{
     // Payment rendering consumes templates only, never the other settings.
@@ -684,5 +694,29 @@ mod automatic_preview_cache_tests{
         p["includeLinks"]=json!(true);
         assert_eq!(cache.preview(&p).unwrap(),execute(&p).unwrap());
         assert_eq!(cache.renders,5);
+    }
+}
+
+#[cfg(test)]
+mod v4_display_name_tests{
+    use super::*;
+
+    #[test]
+    fn path_display_name_does_not_use_tax_name_and_custom_template_wins(){
+        let mut state=json!({"settings":{
+            "salesChannels":[{"id":"c","businessId":"b","customerDisplayName":"  별무리상사  "}],
+            "businessProfiles":[{"id":"b","name":"세금계산서 이름"}],
+            "automaticMessageTemplates":{"paymentGreeting":"공통 인사"}
+        }});
+        let view=json!({"salesChannelId":"c","businessId":"b","directoryAccountIndependent":true,
+            "confirmedAt":"2026-12-20"});
+        assert_eq!(resolve_automatic_greeting(&state,&view,&Value::Null),"안녕하세요 별무리상사입니다.");
+        state["settings"]["salesChannels"][0]["greeting"]=json!("기존 인사말 전문");
+        assert_eq!(resolve_automatic_greeting(&state,&view,&Value::Null),"기존 인사말 전문");
+        state["settings"]["salesChannels"][0]["greeting"]=json!("");
+        state["settings"]["salesChannels"][0]["customerDisplayName"]=json!(" ");
+        assert_eq!(resolve_automatic_greeting(&state,&view,&Value::Null),"공통 인사");
+        state["settings"]["automaticMessageTemplates"]["paymentGreeting"]=json!("");
+        assert_eq!(resolve_automatic_greeting(&state,&view,&Value::Null),"안녕하세요.");
     }
 }

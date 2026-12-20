@@ -13,7 +13,7 @@ pub const LEGACY_DIRECT_ROUTE: &str = "DIRECT_SHIPMENT_V1";
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WorkflowPolicy { ClientOrder, DirectShipment }
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum PricingPolicy { ClientTier, RetailPrice, RegisteredTier(String) }
+pub enum PricingPolicy { ClientTier, RetailPrice, RegisteredTier(String), ManualQuote }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PaymentPolicy { ClientTerms, DirectSettlement }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -46,24 +46,32 @@ pub struct LineVatRules {
     pub freight_input_included: bool,
     pub item_default_included: bool,
     pub freight_default_included: bool,
+    pub charge_by_trade_mode: bool,
 }
 impl LineVatRules {
     pub(super) fn parse(value:&Value)->Result<Self,String>{
-        exact_keys(value,&["itemInputIncluded","freightInputIncluded",
-            "itemDefaultIncluded","freightDefaultIncluded"])?;
+        let mut keys=vec!["itemInputIncluded","freightInputIncluded",
+            "itemDefaultIncluded","freightDefaultIncluded"];
+        if value.get("chargeByTradeMode").is_some(){keys.push("chargeByTradeMode");}
+        exact_keys(value,&keys)?;
         let flag=|key:&str| value[key].as_bool().ok_or_else(||"부가세 포함 여부를 확인해 주세요.".to_owned());
         Ok(Self{
             item_input_included:flag("itemInputIncluded")?,
             freight_input_included:flag("freightInputIncluded")?,
             item_default_included:flag("itemDefaultIncluded")?,
             freight_default_included:flag("freightDefaultIncluded")?,
+            charge_by_trade_mode:if value.get("chargeByTradeMode").is_some(){
+                flag("chargeByTradeMode")?
+            }else{false},
         })
     }
     pub(super) fn to_value(self)->Value{
-        json!({"itemInputIncluded":self.item_input_included,
+        let mut value=json!({"itemInputIncluded":self.item_input_included,
             "freightInputIncluded":self.freight_input_included,
             "itemDefaultIncluded":self.item_default_included,
-            "freightDefaultIncluded":self.freight_default_included})
+            "freightDefaultIncluded":self.freight_default_included});
+        if self.charge_by_trade_mode{value["chargeByTradeMode"]=json!(true);}
+        value
     }
 }
 impl VatPolicy {
@@ -96,13 +104,21 @@ fn reference_id(value: &Value) -> Result<&str, String> {
         .ok_or_else(|| "판매 경로 정책 연결 ID를 확인하세요.".into())
 }
 
-fn parse_pricing(value:&Value)->Result<PricingPolicy,String>{
+fn parse_pricing(value:&Value,current:bool)->Result<PricingPolicy,String>{
         let pricing = match value["pricing"].as_str() {
             Some("CLIENT_TIER") => PricingPolicy::ClientTier,
             Some("RETAIL_PRICE") => PricingPolicy::RetailPrice,
+            Some("MANUAL_QUOTE") if current => PricingPolicy::ManualQuote,
             _ if value["pricing"].is_object() => {
                 let option = &value["pricing"];
-                exact_keys(option, &["kind", "tierId"])?;
+                let mut keys=vec!["kind","tierId"];
+                if current&&option.get("respectClientSpecialPrices").is_some(){
+                    keys.push("respectClientSpecialPrices");
+                    if !option["respectClientSpecialPrices"].is_boolean(){
+                        return Err("거래처별 가격 설정을 확인하세요.".into());
+                    }
+                }
+                exact_keys(option,&keys)?;
                 if option["kind"] != "REGISTERED_TIER" {
                     return Err("가격 기준을 확인하세요.".into());
                 }
@@ -152,6 +168,7 @@ fn pricing_value(pricing:&PricingPolicy)->Value{
     match pricing {
         PricingPolicy::ClientTier=>json!("CLIENT_TIER"),
         PricingPolicy::RetailPrice=>json!("RETAIL_PRICE"),
+        PricingPolicy::ManualQuote=>json!("MANUAL_QUOTE"),
         PricingPolicy::RegisteredTier(id)=>json!({"kind":"REGISTERED_TIER","tierId":id}),
     }
 }
@@ -179,7 +196,7 @@ impl SalesChannelPolicy {
             Some("DIRECT_SHIPMENT") => WorkflowPolicy::DirectShipment,
             _ => return Err("업무 처리 방식을 확인하세요.".into()),
         };
-        let pricing = parse_pricing(value)?;
+        let pricing = parse_pricing(value,false)?;
         let payment = match value["payment"].as_str() {
             Some("CLIENT_TERMS") => PaymentPolicy::ClientTerms,
             Some("DIRECT_SETTLEMENT") => PaymentPolicy::DirectSettlement,
@@ -307,6 +324,19 @@ pub fn channel_allows_location(channel:&Value,id:&str)->bool{
 
 /// An explicit route has one representative and at least one active location
 /// with registered capabilities. Preserve legacy rows that have no list.
+pub const INTERVIEW_INTAKE_SOURCES:&[&str]=&[
+    "kakao","sms","phone","in_person","paper","email","order_document","offline",
+    "cafe24","smartstore","coupang","other","online",
+];
+
+pub fn uses_interview_intake(channel:&Value)->bool{
+    let Some(sources)=channel["intakeSources"].as_array()else{return false;};
+    if sources.is_empty(){return false;}
+    let mut seen=std::collections::HashSet::new();
+    sources.iter().all(|source|source.as_str().is_some_and(|key|
+        INTERVIEW_INTAKE_SOURCES.contains(&key)&&seen.insert(key)))
+}
+
 pub fn channel_location_methods(channel:&Value,locations:&[Value])->Result<Option<Vec<String>>,String>{
     let Some(value)=channel.get("dispatchLocationIds")else{return Ok(None);};
     let ids=value.as_array().filter(|ids|!ids.is_empty()).ok_or("사용할 출고지를 하나 이상 선택하세요.")?;
@@ -321,7 +351,8 @@ pub fn channel_location_methods(channel:&Value,locations:&[Value])->Result<Optio
         }
         selected.push(row);
     }
-    if !channel["defaultDispatchLocationId"].as_str().is_some_and(|id|seen.contains(id)){
+    let no_default=uses_interview_intake(channel)&&seen.len()>1&&channel["defaultDispatchLocationId"]=="";
+    if !no_default&&!channel["defaultDispatchLocationId"].as_str().is_some_and(|id|seen.contains(id)){
         return Err("사용할 출고지 중에서 대표 출고지를 선택하세요.".into());
     }
     Ok(Some(FULFILLMENT_METHODS.iter().filter(|(method,_)|
@@ -439,15 +470,18 @@ impl FulfillmentMethods{
 #[derive(Clone,Debug,PartialEq,Eq)]
 pub struct CurrentSalesChannelPolicy{
     pub transaction_type:TransactionType,
+    pub explicit_order_type:Option<&'static str>,
 
     pub fulfillment_methods:FulfillmentMethods,
     pub pricing:PricingPolicy,
+    pub respect_client_special_prices:bool,
     pub sender:Option<SenderPolicy>,
     pub freight:Option<FreightPolicy>,
     pub vat:VatPolicy,
 }
 impl CurrentSalesChannelPolicy{
     pub fn reception_order_type(&self)->&'static str{
+        if let Some(order_type)=self.explicit_order_type{return order_type;}
         match (self.transaction_type,self.sender){
             (TransactionType::B2C,_)=>"RETAIL",
             (_,Some(SenderPolicy::RecognizedClient))=>"AGENCY",
@@ -459,11 +493,21 @@ impl CurrentSalesChannelPolicy{
         let mut keys=vec!["version","transactionType",method_key,"pricing","sender","freight","vat"];
         // Read older rows without applying or writing the retired override.
         if value.get("b2bIntakeKind").is_some(){keys.push("b2bIntakeKind");}
+        if value.get("orderType").is_some(){keys.push("orderType");}
         exact_keys(value,&keys)?;
         if value["version"].as_u64()!=Some(CURRENT_VERSION){return Err("지원하지 않는 판매 경로 정책 버전입니다.".into());}
         let transaction_type=match value["transactionType"].as_str(){
             Some("B2B")=>TransactionType::B2B,Some("B2C")=>TransactionType::B2C,
             _=>return Err("거래 유형을 선택하세요.".into()),
+        };
+        let explicit_order_type=match value.get("orderType"){
+            None=>None,
+            Some(value)=>Some(match value.as_str(){
+                Some("RETAIL") if transaction_type==TransactionType::B2C=>"RETAIL",
+                Some("AGENCY") if transaction_type==TransactionType::B2B=>"AGENCY",
+                Some("DEALER") if transaction_type==TransactionType::B2B=>"DEALER",
+                _=>return Err("주문 유형과 거래 유형을 확인하세요.".into()),
+            }),
         };
         let fulfillment_methods=FulfillmentMethods::parse(value)?;
         let sender=match value["sender"].as_str(){
@@ -473,13 +517,23 @@ impl CurrentSalesChannelPolicy{
             _=>return Err("송하인을 선택하세요.".into()),
         };
         let freight=if value["freight"].is_null(){None}else{Some(parse_freight(value)?)};
-        let policy=Self{transaction_type,fulfillment_methods,pricing:parse_pricing(value)?,
+        let policy=Self{transaction_type,explicit_order_type,fulfillment_methods,pricing:parse_pricing(value,true)?,
+            respect_client_special_prices:value["pricing"]["respectClientSpecialPrices"]==true,
             sender,freight,vat:parse_vat(value)?};
         policy.validate()?;
         Ok(policy)
     }
     pub fn validate(&self)->Result<(),String>{
         self.fulfillment_methods.validate()?;
+        if let Some(order_type)=self.explicit_order_type{
+            let compatible=matches!((order_type,self.transaction_type),
+                ("RETAIL",TransactionType::B2C)|("AGENCY"|"DEALER",TransactionType::B2B));
+            let expected_sender=if order_type=="AGENCY"{SenderPolicy::RecognizedClient}
+                else{SenderPolicy::RegisteredSender};
+            if !compatible||(self.fulfillment_methods.has("PARCEL")&&self.sender!=Some(expected_sender)){
+                return Err("주문 유형과 송하인 설정을 확인하세요.".into());
+            }
+        }
         if self.transaction_type==TransactionType::B2C&&
             (self.pricing==PricingPolicy::ClientTier||self.sender==Some(SenderPolicy::RecognizedClient)){
             return Err("소비자 판매에는 거래처 기준 정책을 적용할 수 없습니다.".into());
@@ -494,6 +548,9 @@ impl CurrentSalesChannelPolicy{
         }
         if self.vat.rate_bps>10_000{return Err("부가세율이 허용 범위를 벗어났습니다.".into());}
         if let PricingPolicy::RegisteredTier(id)=&self.pricing{reference_id(&json!(id))?;}
+        else if self.respect_client_special_prices{
+            return Err("거래처별 가격 설정을 확인하세요.".into());
+        }
         if let Some(freight)=&self.freight{freight.validate()?;}
         Ok(())
     }
@@ -511,6 +568,8 @@ impl CurrentSalesChannelPolicy{
             "freight":self.freight.as_ref().map(freight_value).unwrap_or(Value::Null),
             "vat":self.vat.to_value()});
         self.fulfillment_methods.write_to(&mut value);
+        if let Some(order_type)=self.explicit_order_type{value["orderType"]=json!(order_type);}
+        if self.respect_client_special_prices{value["pricing"]["respectClientSpecialPrices"]=json!(true);}
 
         Ok(value)
     }
@@ -594,6 +653,10 @@ pub fn compatible_legacy_intake_route<'a>(channel:&'a Value,policy:&CurrentSales
 pub fn read_channel_policy(channel:&Value)->Result<Option<ChannelPolicy>,String>{
     if !channel.is_object(){return Err("판매 경로 형식 오류".into());}
     legacy_intake_route(channel)?;
+    let interview=uses_interview_intake(channel);
+    if channel.get("intakeSources").is_some()&&(!interview||channel["policy"]["version"].as_u64()!=Some(CURRENT_VERSION)){
+        return Err("주문을 받는 곳과 주문 유형을 확인하세요.".into());
+    }
     let Some(value)=channel.get("policy")else{return Ok(None);};
     let policy=match value["version"].as_u64(){
         Some(VERSION)=>ChannelPolicy::Legacy(SalesChannelPolicy::parse(value)?),
@@ -602,6 +665,8 @@ pub fn read_channel_policy(channel:&Value)->Result<Option<ChannelPolicy>,String>
     };
     let sender=match &policy{ChannelPolicy::Legacy(p)=>Some(p.sender),ChannelPolicy::Current(p)=>p.sender};
     match (sender,channel.get("senderId")){
+        (Some(SenderPolicy::RegisteredSender),None) if interview=>{}
+        (Some(SenderPolicy::RegisteredSender),Some(id)) if interview&&id==""=>{}
         (Some(SenderPolicy::RegisteredSender),Some(id))=>{reference_id(id)?;}
         (Some(SenderPolicy::RegisteredSender),None)=>return Err("등록 송하인을 선택하세요.".into()),
         (_,None)=>{}
@@ -709,8 +774,10 @@ pub fn current_legacy_template_policy(key:&str)->Result<CurrentSalesChannelPolic
             WorkflowPolicy::DirectShipment=>TransactionType::B2C,
         },
 
+        explicit_order_type:None,
         fulfillment_methods:FulfillmentMethods::legacy_intake_default(key),
         pricing:template.pricing,
+        respect_client_special_prices:false,
         sender:Some(if key=="AGENCY"{SenderPolicy::RecognizedClient}else{SenderPolicy::RegisteredSender}),
         freight:Some(template.freight),vat:template.vat,
     })
@@ -953,4 +1020,76 @@ fn multiple_fulfillment_capabilities_preserve_legacy_and_reject_invalid_choices(
     let parsed=CurrentSalesChannelPolicy::parse(&legacy).unwrap();
     assert_eq!(parsed.to_value().unwrap(),legacy);
     assert_eq!(parsed.fulfillment_methods.actual(&json!({"quickDelivery":true})).unwrap(),"QUICK");
+}
+
+#[cfg(test)]
+mod interview_policy_tests{
+    use super::*;
+
+    #[test]
+    fn stored_interview_policy_round_trips_manual_quote_and_vat_opt_in(){
+        let mut row=json!({"intakeSources":["kakao","sms"],"policy":{
+            "version":2,"transactionType":"B2B","orderType":"AGENCY","fulfillmentMethods":["QUICK"],
+            "pricing":"MANUAL_QUOTE","sender":null,"freight":null,"vat":{"enabled":true,"rateBps":1000,
+                "lineRules":{"itemInputIncluded":false,"freightInputIncluded":false,
+                    "itemDefaultIncluded":false,"freightDefaultIncluded":true,"chargeByTradeMode":true}}
+        }});
+        let parsed=read_channel_policy(&row).unwrap().unwrap();
+        assert_eq!(parsed.pricing(),&PricingPolicy::ManualQuote);
+        assert_eq!(parsed.to_value().unwrap(),row["policy"]);
+        let ChannelPolicy::Current(policy)=parsed else{panic!("expected current policy")};
+        assert_eq!(policy.reception_order_type(),"AGENCY");
+        assert!(policy.vat.line_rules.unwrap().charge_by_trade_mode);
+        row["policy"]["orderType"]=json!("RETAIL");
+        assert!(read_channel_policy(&row).is_err());
+        row["policy"]["orderType"]=json!("AGENCY");
+        row["policy"]["vat"]["lineRules"]["chargeByTradeMode"]=json!("true");
+        assert!(read_channel_policy(&row).is_err());
+    }
+
+    #[test]
+    fn interview_registered_tier_preserves_optional_client_prices_only(){
+        let mut policy=json!({"version":2,"transactionType":"B2B","orderType":"DEALER",
+            "fulfillmentMethods":["QUICK"],"pricing":{"kind":"REGISTERED_TIER","tierId":"wholesale",
+            "respectClientSpecialPrices":true},"sender":null,"freight":null,
+            "vat":{"enabled":false,"rateBps":1000}});
+        let parsed=CurrentSalesChannelPolicy::parse(&policy).unwrap();
+        assert!(parsed.respect_client_special_prices);
+        assert_eq!(parsed.to_value().unwrap(),policy);
+        policy["pricing"]["respectClientSpecialPrices"]=json!("yes");
+        assert!(CurrentSalesChannelPolicy::parse(&policy).is_err());
+        policy["pricing"].as_object_mut().unwrap().remove("respectClientSpecialPrices");
+        let parsed=CurrentSalesChannelPolicy::parse(&policy).unwrap();
+        assert!(!parsed.respect_client_special_prices);
+        assert_eq!(parsed.to_value().unwrap(),policy);
+    }
+
+    #[test]
+    fn interview_multiple_origins_may_leave_default_explicitly_blank(){
+        let locations=vec![json!({"id":"STORE","fulfillmentMethods":["PARCEL"]}),
+            json!({"id":"FACTORY","fulfillmentMethods":["QUICK"]})];
+        let mut row=json!({"intakeSources":["sms"],"dispatchLocationIds":["STORE","FACTORY"],
+            "defaultDispatchLocationId":""});
+        assert_eq!(channel_location_methods(&row,&locations).unwrap().unwrap(),
+            vec!["PARCEL".to_owned(),"QUICK".to_owned()]);
+        row.as_object_mut().unwrap().remove("intakeSources");
+        assert!(channel_location_methods(&row,&locations).is_err());
+        row["intakeSources"]=json!(["sms"]);
+        row["dispatchLocationIds"]=json!(["STORE"]);
+        assert!(channel_location_methods(&row,&locations).is_err());
+        row["defaultDispatchLocationId"]=json!("STORE");
+        assert!(channel_location_methods(&row,&locations).is_ok());
+    }
+
+    #[test]
+    fn interview_registered_sender_can_be_chosen_on_order_only(){
+        let mut row=json!({"intakeSources":["cafe24"],"senderId":"","policy":{
+            "version":2,"transactionType":"B2C","orderType":"RETAIL","fulfillmentMethods":["PARCEL"],
+            "pricing":"RETAIL_PRICE","sender":"REGISTERED_SENDER","freight":"DELIVERY_GROUP",
+            "vat":{"enabled":true,"rateBps":1000}
+        }});
+        assert!(read_channel_policy(&row).is_ok());
+        row.as_object_mut().unwrap().remove("intakeSources");
+        assert!(read_channel_policy(&row).is_err());
+    }
 }

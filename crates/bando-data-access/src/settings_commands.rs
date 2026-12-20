@@ -34,8 +34,11 @@ pub fn reconcile_sender_address_metadata(settings:&mut Value,changes:&Map<String
 
 
 pub fn sender_reference_counts(settings:&Value,id:&str)->[usize;3]{
-    ["businessProfiles","salesChannels","dispatchLocations"].map(|key|
-        settings[key].as_array().into_iter().flatten().filter(|row|row["senderId"].as_str()==Some(id)).count())
+    let count=|key:&str|settings[key].as_array().into_iter().flatten()
+        .filter(|row|row["senderId"].as_str()==Some(id)).count();
+    // Retain the six/three-slot compatibility shapes used by existing clients;
+    // historical outlet sender fields are not live assignments.
+    [count("businessProfiles"),count("salesChannels"),0]
 }
 pub use crate::rules::sender_profile::{legacy_sender,project_legacy_sender};
 /// The before-image is authoritative. An explicit order selection is not a
@@ -69,7 +72,7 @@ pub fn validate_sender_transition(before:&Value,after:&Value,orders:&Value)->Res
         let disabled=old["active"]!=false&&replacement.is_some_and(|row|row["active"]==false);
         if !removed&&!disabled{continue;}
         if sender_reference_counts(after,id).iter().any(|n|*n>0){
-            return Err("사업자, 판매 경로, 출고지에서 사용하는 송하인은 삭제하거나 사용 중지할 수 없습니다.".into());
+            return Err("사업자 또는 판매 경로에서 사용 중인 송하인은 삭제하거나 사용을 중지할 수 없습니다.".into());
         }
         let explicit=|row:&Value|row["senderId"].as_str()==Some(id);
         if orders.as_array().into_iter().flatten().any(|order|explicit(order)||
@@ -110,20 +113,24 @@ pub use crate::rules::sales_channel_policy::dispatch_supports_fulfillment;
 /// without these keys are valid; no legacy company identity is inferred.
 /// SC-05: a configured channel must resolve its selected master records.
 pub fn validate_channel_policy_refs(settings:&Value,row:&Value)->Result<(),String>{
-    use crate::rules::sales_channel_policy::{read_channel_policy,ChannelPolicy,SenderPolicy,PricingPolicy,WorkflowPolicy};
+    use crate::rules::sales_channel_policy::{read_channel_policy,uses_interview_intake,ChannelPolicy,SenderPolicy,PricingPolicy,WorkflowPolicy};
     let Some(policy)=read_channel_policy(row)?else{return Ok(());};
     crate::rules::sales_channel_policy::channel_location_methods(row,&dispatch_rows(settings))?;
     let business=dispatch_text(row,"businessId");
     let business=dispatch_list(&settings["businessProfiles"]).iter().find(|r|
-        !business.is_empty()&&dispatch_text(r,"id")==business&&r["active"]!=false)
-        .ok_or("사용 중인 사업자를 선택하세요.")?;
+        !business.is_empty()&&dispatch_text(r,"id")==business&&r["active"]!=false);
+    if matches!(&policy,ChannelPolicy::Legacy(_))&&business.is_none(){
+        return Err("사용 중인 사업자를 선택하세요.".into());
+    }
     let sender=match &policy{
         ChannelPolicy::Legacy(p)=>match p.sender{
             SenderPolicy::RecognizedClient=>None,
-            SenderPolicy::BusinessDefault=>Some(dispatch_text(business,"senderId")),
+            SenderPolicy::BusinessDefault=>business.map(|row|dispatch_text(row,"senderId")),
             SenderPolicy::RegisteredSender=>Some(dispatch_text(row,"senderId")),
         },
         ChannelPolicy::Current(p)=>match p.sender{
+            Some(SenderPolicy::RegisteredSender) if uses_interview_intake(row)&&
+                dispatch_text(row,"senderId").is_empty()=>None,
             Some(SenderPolicy::RegisteredSender)=>Some(dispatch_text(row,"senderId")),
             _=>None,
         },
@@ -139,19 +146,15 @@ pub fn validate_channel_policy_refs(settings:&Value,row:&Value)->Result<(),Strin
             !crate::rules::sender_profile::sender_complete(sender){
             return Err("등록 송하인의 이름, 주소 및 연락처를 확인하세요.".into());
         }
-        let origin=dispatch_text(row,"defaultDispatchLocationId");
-        if let Some(location)=dispatch_rows(settings).iter().find(|r|matches!(&policy,ChannelPolicy::Legacy(_))&&dispatch_text(r,"id")==origin){
-            let previous=dispatch_text(location,"senderId");
-            if !previous.is_empty()&&previous!=id{
-                return Err("기본 출고지의 기존 송하인 연결을 먼저 확인하세요.".into());
-            }
-        }
+
     }
     if let PricingPolicy::RegisteredTier(id)=policy.pricing(){
         if !crate::price_tiers::active(settings,id){return Err("등록된 가격 단계를 선택하세요.".into());}
     }
     let platform=sales_channel_platform_key(row);
-    if platform.is_empty(){return Err("플랫폼을 선택하세요.".into());}
+    if platform.is_empty()&&!uses_interview_intake(row){
+        return Err("플랫폼을 선택하세요.".into());
+    }
     match &policy{
         ChannelPolicy::Legacy(p) if (platform=="b2b")!=(p.workflow==WorkflowPolicy::ClientOrder)=>
             return Err("기존 업무 경로와 플랫폼의 접수 유형이 일치하지 않습니다.".into()),
@@ -946,7 +949,6 @@ pub fn validate_business_directory(settings:&Value)->Result<(),String>{
                 return Err("출고 방식을 선택하세요.".into());
             }
             validate_dispatch_fulfillment(row,false)?;
-            check(row,"senderId","senderProfiles","출고지 송하인")?;
         }
     }
     check(settings,"defaultBusinessId","businessProfiles","기본 사업자")?;
@@ -959,6 +961,11 @@ pub fn validate_business_directory(settings:&Value)->Result<(),String>{
                 // forcing retired masters to be reactivated.
                 let _=crate::rules::sales_channel_policy::read_channel_policy(row)?;
                 if row["active"]!=false{validate_channel_policy_refs(settings,row)?;}
+                if let Some(display_name)=row.get("customerDisplayName"){
+                    if display_name.as_str().is_none_or(|text|text.chars().any(char::is_control)||text.encode_utf16().count()>200){
+                        return Err("고객에게 보일 이름을 200자 이내로 입력하세요.".into());
+                    }
+                }
                 if let Some(greeting)=row.get("greeting"){
                     if greeting.as_str().is_none_or(|text|text.encode_utf16().count()>2000){
                         return Err("판매 경로 인사말은 1자 이상, 2000자 이하로 입력하세요.".into());
@@ -1158,9 +1165,10 @@ fn account_references(state:&Value,id:&str)->[usize;3]{
     let count=|key:&str|settings[key].as_array().into_iter().flatten()
         .filter(|r|r["accountId"].as_str()==Some(id)).count();
     let clients=state["clients"].as_array().into_iter().flatten().filter(|r|
-        r["deletedAt"].is_null()&&(r["preferredAccountId"].as_str()==Some(id)||
-            r["businessAccountIds"].as_object().is_some_and(|m|m.values().any(|v|v.as_str()==Some(id))))).count();
-    [count("businessProfiles"),count("salesChannels"),clients]
+        r["deletedAt"].is_null()&&r["preferredAccountId"].as_str()==Some(id)).count();
+    // Keep the first slot for protocol compatibility; tax identities and
+    // historical business-bound account references are not transfer targets.
+    [0,count("salesChannels"),clients]
 }
 pub fn preview_account_transfer(state:&Value,revision:u64,source:&str)->Result<Value,String>{
     if state["revision"].as_u64()!=Some(revision){return Err("설정이 변경되었습니다. 다시 불러온 후 이전하세요.".into());}
@@ -1172,6 +1180,21 @@ pub fn preview_account_transfer(state:&Value,revision:u64,source:&str)->Result<V
     if counts.iter().all(|n|*n==0){return Err("이전할 계좌 연결이 없습니다.".into());}
     Ok(serde_json::json!({"revision":revision,"counts":counts}))
 }
+#[cfg(test)]
+#[test]
+fn account_transfer_excludes_historical_business_identities(){
+    let state=serde_json::json!({"revision":1,"settings":{
+        "accounts":[{"id":"old"},{"id":"new"}],
+        "businessProfiles":[{"id":"tax","accountId":"old"}],
+        "salesChannels":[{"id":"route","accountId":"old"}]},
+        "clients":[{"id":"legacy","businessAccountIds":{"tax":"old"}},
+            {"id":"direct","preferredAccountId":"old"}]});
+    assert_eq!(preview_account_transfer(&state,1,"old").unwrap()["counts"],serde_json::json!([0,1,1]));
+    let request=serde_json::json!({"sourceId":"old","existingId":"new","revision":1,
+        "counts":[0,1,1],"selected":[true,false,false]});
+    assert!(apply_account_transfer(&state,true,&request).is_err());
+}
+
 pub fn apply_account_transfer(state:&Value,is_test:bool,request:&Value)->Result<Value,String>{
     let revision=request["revision"].as_u64().ok_or("이전 기준 revision 누락")?;
     let source=request["sourceId"].as_str().ok_or("선택한 계좌 누락")?;
@@ -1210,26 +1233,19 @@ pub fn apply_account_transfer(state:&Value,is_test:bool,request:&Value)->Result<
         id.to_owned()
     };
     let mut next=state.clone();
-    for (i,key) in ["businessProfiles","salesChannels"].into_iter().enumerate(){
-        if selected[i]{
-            for row in settings[key].as_array_mut().into_iter().flatten(){
-                if row["accountId"].as_str()==Some(source){row["accountId"]=serde_json::json!(target);}
-            }
+    if selected[1]{
+        for row in settings["salesChannels"].as_array_mut().into_iter().flatten(){
+            if row["accountId"].as_str()==Some(source){row["accountId"]=serde_json::json!(target);}
         }
     }
     if selected[2]{
         for row in next["clients"].as_array_mut().into_iter().flatten(){
             if !row["deletedAt"].is_null(){continue;}
             if row["preferredAccountId"].as_str()==Some(source){row["preferredAccountId"]=serde_json::json!(target);}
-            if let Some(map)=row["businessAccountIds"].as_object_mut(){
-                for value in map.values_mut(){
-                    if value.as_str()==Some(source){*value=serde_json::json!(target);}
-                }
-            }
         }
     }
     let mut changes=Map::new();let mut expected=Map::new();
-    for key in ["accounts","businessProfiles","salesChannels"]{
+    for key in ["accounts","salesChannels"]{
         if settings[key]!=original[key]{changes.insert(key.into(),settings[key].clone());expected.insert(key.into(),original[key].clone());}
     }
     let next=apply_settings_changes(next,is_test,&Value::Object(changes),&Value::Object(expected))?;
@@ -1306,7 +1322,7 @@ fn dispatch_counts(state:&Value,catalog:&DispatchCatalogRefs<'_>,location:&Value
         +groups.iter().filter(|g|dispatch_history_reference(&g["history"],id)).count()
         +["orders","queue","exports","workflow","factoryReplies","sourceLinks"].iter()
             .filter(|key|dispatch_history_reference(&state[**key],id)).count();
-    [product_count,rule_count,group_count,usize::from(!dispatch_text(location,"senderId").is_empty()),
+    [product_count,rule_count,group_count,0,
         channel_dispatch_reference_count(&state["settings"],id),historical]
 }
 pub fn dispatch_location_usage(state:&Value,revision:u64)->Result<Value,String>{
@@ -1325,6 +1341,10 @@ pub fn validate_dispatch_location_transition(state:&Value,updated:&Value)->Resul
         let id=dispatch_text(row,"id");
         let name=dispatch_name(row);
         let previous=old.iter().find(|r|dispatch_text(r,"id")==id);
+        if row.get("senderId").is_some_and(|v|!v.is_null()&&v!="")&&
+            previous.and_then(|old|old.get("senderId"))!=row.get("senderId"){
+            return Err("입출고지에 기본 송하인을 지정할 수 없습니다.".into());
+        }
         // New locations must declare capabilities; existing unconfigured
         // locations may remain missing, but configured ones cannot erase them.
         validate_dispatch_fulfillment(row,previous.is_none_or(|r|r.get("fulfillmentMethods").is_some()))?;
@@ -1348,7 +1368,7 @@ pub fn validate_dispatch_location_transition(state:&Value,updated:&Value)->Resul
     }
     Ok(())
 }
-// Only current catalog, tariff, sender and sales-channel assignments may be transferred. Existing
+// Only current catalog, tariff and sales-channel assignments may be transferred. Existing
 // orders, queues, exports, combinations, archived products and rate history stay intact.
 pub fn apply_dispatch_transfer(state:&Value,request:&Value)->Result<Value,String>{
     let revision=request["revision"].as_u64().ok_or("이전 기준 revision 누락")?;
@@ -1359,7 +1379,7 @@ pub fn apply_dispatch_transfer(state:&Value,request:&Value)->Result<Value,String
     if usage["locations"][source]!=request["counts"]{return Err("이전 대상이 변경되었습니다. 다시 확인하세요.".into());}
     let selected:[bool;5]=serde_json::from_value(request["selected"].clone()).map_err(|_|"이전 대상 선택 오류")?;
     if !selected.iter().any(|v|*v)||selected.iter().zip(counts).any(|(s,n)|*s&&n==0){return Err("이전할 대상을 선택하세요.".into());}
-    let mut locations=dispatch_rows(&state["settings"]);
+    let locations=dispatch_rows(&state["settings"]);
     let source_index=locations.iter().position(|r|dispatch_text(r,"id")==source).ok_or("선택한 출고지 누락")?;
     let target_index=locations.iter().position(|r|dispatch_text(r,"id")==target&&r["active"]!=false).ok_or("사용 중인 이전 대상 입출고지를 선택하세요.")?;
     if source_index==target_index{return Err("동일한 출고지로 이전할 수 없습니다.".into());}
@@ -1447,25 +1467,23 @@ pub fn apply_dispatch_transfer(state:&Value,request:&Value)->Result<Value,String
             return Err("이전 대상 출고지에서 사용할 운임 기준이 없는 상품이 있습니다.".into());
         }
     }
-    if selected[3]{
-        let sender=dispatch_text(&locations[source_index],"senderId").to_owned();
-        let owner=dispatch_text(&locations[target_index],"senderId");
-        if !owner.is_empty()&&owner!=sender{return Err("이전 대상 입출고지에 다른 기본 송하인이 연결되어 있습니다.".into());}
-        locations[target_index]["senderId"]=serde_json::json!(sender);
-        locations[source_index]["senderId"]=serde_json::json!("");
-    }
     if selected[4]{
         let channels=next["settings"]["salesChannels"].as_array_mut().ok_or("판매 경로 목록 오류")?;
         for channel in channels{
             if dispatch_text(channel,"defaultDispatchLocationId")==source{
                 channel["defaultDispatchLocationId"]=serde_json::json!(target);
             }
-            if let Some(ids)=channel.get_mut("dispatchLocationIds").and_then(Value::as_array_mut){
+            let allow_no_default=crate::rules::sales_channel_policy::uses_interview_intake(channel);
+            let only=channel.get_mut("dispatchLocationIds").and_then(Value::as_array_mut).and_then(|ids|{
                 let mut seen=std::collections::HashSet::new();
                 ids.retain_mut(|id|{
                     if id.as_str()==Some(source){*id=serde_json::json!(target);}
                     id.as_str().is_some_and(|id|seen.insert(id.to_owned()))
                 });
+                if allow_no_default&&ids.len()==1{ids.first().cloned()}else{None}
+            });
+            if let Some(id)=only{
+                if channel["defaultDispatchLocationId"]==""{channel["defaultDispatchLocationId"]=id;}
             }
         }
     }
@@ -1875,8 +1893,13 @@ pub fn business_profile_usage_with_working_refs(state:&Value,working_refs:&[Valu
 }
 
 pub use crate::rules::settings_accounts::sales_channel_platform_key;
+fn channel_uses_cafe24(row:&Value)->bool{
+    row["intakeSources"].as_array().map_or_else(||sales_channel_platform_key(row)=="cafe24",
+        |sources|sources.iter().any(|source|source=="cafe24"))
+}
+
 fn channel_mall_key(row:&Value)->Option<(String,String)>{
-    if sales_channel_platform_key(row)!="cafe24"{return None;}
+    if !channel_uses_cafe24(row){return None;}
     let mall=dispatch_text(row,"mallId").trim().to_ascii_lowercase();
     if mall.is_empty(){return None;}
     let shop=dispatch_text(row,"shopNo").trim();
@@ -1892,10 +1915,18 @@ pub fn sales_channel_error(settings:&Value,rows:&[Value],row:&Value)->Option<&'s
         return Some("동일한 판매 경로 명칭이 등록되어 있습니다.");
     }
     let platform=sales_channel_platform_key(row);
-    if platform.is_empty()&&old.is_none_or(|r|sales_channel_platform_key(r)!=platform){return Some("플랫폼을 선택하세요.");}
+    let interview=crate::rules::sales_channel_policy::uses_interview_intake(row);
+    if row.get("intakeSources").is_some()&&!interview{
+        return Some("주문을 받는 곳을 확인하세요.");
+    }
+    if !interview&&platform.is_empty()&&old.is_none_or(|r|sales_channel_platform_key(r)!=platform){
+        return Some("플랫폼을 선택하세요.");
+    }
     // Existing raw platform values are preserved; validate new combinations
     // at the Rust save boundary, including custom platform text aliases.
-    if row["policy"]["version"].as_u64()==Some(crate::rules::sales_channel_policy::CURRENT_VERSION)&&
+    let current=row["policy"]["version"].as_u64()==Some(crate::rules::sales_channel_policy::CURRENT_VERSION);
+    if interview&&!current{return Some("주문 유형을 확인하세요.");}
+    if current&&!interview&&
         old.is_none_or(|r|r["policy"]["version"]!=row["policy"]["version"]||
             r["policy"]["transactionType"]!=row["policy"]["transactionType"]||r["platform"]!=row["platform"]||
             (r["active"]==false&&row["active"]!=false)){
@@ -1907,14 +1938,15 @@ pub fn sales_channel_error(settings:&Value,rows:&[Value],row:&Value)->Option<&'s
     }
     let business=dispatch_text(row,"businessId");
     if row["active"]!=false&&old.is_none_or(|r|r["businessId"]!=row["businessId"]||r["active"]==false)&&
-        (business.is_empty()||!dispatch_list(&settings["businessProfiles"]).iter().any(|r|dispatch_text(r,"id")==business&&r["active"]!=false)){
+        ((!current&&business.is_empty())||(!business.is_empty()&&
+            !dispatch_list(&settings["businessProfiles"]).iter().any(|r|dispatch_text(r,"id")==business&&r["active"]!=false))){
         return Some("사용 중인 사업자를 선택하세요.");
     }
     let origin=dispatch_text(row,"defaultDispatchLocationId");
     if !origin.is_empty()&&!dispatch_rows(settings).iter().any(|r|dispatch_text(r,"id")==origin&&r["active"]!=false){
         return Some("사용 중인 기본 출고지를 선택하세요.");
     }
-    if platform=="cafe24"&&old.is_none_or(|r|sales_channel_platform_key(r)!=platform||r["mallId"]!=row["mallId"]||r["shopNo"]!=row["shopNo"]){
+    if channel_uses_cafe24(row)&&old.is_none_or(|r|!channel_uses_cafe24(r)||r["mallId"]!=row["mallId"]||r["shopNo"]!=row["shopNo"]){
         let shop=dispatch_text(row,"shopNo").trim();
         if !shop.is_empty()&&shop.parse::<u64>().ok().is_none_or(|n|n==0){return Some("멀티쇼핑몰 번호를 확인하세요.");}
         if let Some(key)=channel_mall_key(row){
@@ -2253,4 +2285,51 @@ fn current_channel_policy_stages_activates_and_edits_independent_platform(){
     next["salesChannels"].as_array_mut().unwrap().push(duplicate);
     assert!(validate_sales_channel_transition(&saved,&next).is_err());
     assert!(validate_business_directory(&next).is_err());
+}
+
+#[cfg(test)]
+#[test]
+fn interview_channel_validates_multiple_intake_sources_and_businessless_existing_accounts(){
+    use serde_json::json;
+    let state=json!({"settings":{"accounts":[{"id":"a","bank":"bank","number":"1234","holder":"owner"}],
+        "salesChannels":[]},"orders":[],"shipping":{}});
+    let mut next=state["settings"].clone();
+    next["salesChannels"]=json!([{"id":"c","name":"Route","active":true,"showInReception":true,
+        "accountId":"a","intakeSources":["sms","cafe24"],"mallId":"test-mall","shopNo":"7",
+        "customerDisplayName":"Example store","policy":{"version":2,"transactionType":"B2C","orderType":"RETAIL",
+        "fulfillmentMethods":["PARCEL"],"pricing":"MANUAL_QUOTE","sender":"REGISTERED_SENDER",
+        "freight":"DELIVERY_GROUP","vat":{"enabled":false,"rateBps":1000}}}]);
+    assert_eq!(validate_sales_channel_transition(&state,&next),Ok(()));
+    let saved=apply_settings_changes(state.clone(),true,&json!({"salesChannels":next["salesChannels"]}),
+        &json!({"salesChannels":state["settings"]["salesChannels"]})).unwrap();
+    assert_eq!(saved["settings"]["salesChannels"],next["salesChannels"]);
+    next["salesChannels"][0]["name"]=json!("Route renamed");
+    assert_eq!(validate_sales_channel_transition(&saved,&next),Ok(()));
+    next["salesChannels"][0]["intakeSources"]=json!(["sms","sms"]);
+    assert!(validate_sales_channel_transition(&saved,&next).is_err());
+    next=saved["settings"].clone();
+    let mut duplicate=next["salesChannels"][0].clone();
+    duplicate["id"]=json!("duplicate");
+    duplicate["name"]=json!("Duplicate route");
+    duplicate["intakeSources"]=json!(["cafe24"]);
+    next["salesChannels"].as_array_mut().unwrap().push(duplicate);
+    assert!(validate_sales_channel_transition(&saved,&next).is_err());
+}
+
+#[cfg(test)]
+#[test]
+fn retired_location_sender_is_not_a_live_reference_or_transfer_choice(){
+    use serde_json::json;
+    let settings=json!({"dispatchLocations":[{"id":"STORE","senderId":"s","name":"Store","mode":"DIRECT",
+        "fulfillmentMethods":["PARCEL"]}],"senderProfiles":[{"id":"s","name":"old sender"}]});
+    let state=json!({"settings":settings.clone(),"revision":1});
+    assert_eq!(sender_reference_counts(&settings,"s"),[0,0,0]);
+    assert_eq!(dispatch_location_usage(&state,1).unwrap()["locations"]["STORE"][3],0);
+    let keep=settings["dispatchLocations"].clone();
+    assert!(validate_dispatch_location_transition(&state,&keep).is_ok());
+    let mut invalid=keep.clone();
+    invalid[0]["senderId"]=json!("new");
+    assert!(validate_dispatch_location_transition(&state,&invalid).is_err());
+    invalid[0].as_object_mut().unwrap().remove("senderId");
+    assert!(validate_dispatch_location_transition(&state,&invalid).is_ok());
 }

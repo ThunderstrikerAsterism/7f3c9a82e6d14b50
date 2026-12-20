@@ -226,7 +226,7 @@ fn intake_routes(directory:&serde_json::Value)->Vec<IntakeRoute>{
         if c["active"]!=true||c["showInReception"]!=true{return None;}
         let Some(ChannelPolicy::Current(policy))=read_channel_policy(c).ok().flatten()else{return None;};
         let id=c["id"].as_str().filter(|id|!id.trim().is_empty())?;
-        let business=c["businessId"].as_str().filter(|id|!id.trim().is_empty())?;
+        let business=c["businessId"].as_str().filter(|id|!id.trim().is_empty()).unwrap_or("");
         let label=c["name"].as_str().filter(|name|!name.trim().is_empty())?;
         // New receipts follow the existing transaction and sender policy.
         let kind=OrderType::parse(policy.reception_order_type()).ok()?;
@@ -5890,7 +5890,7 @@ fn vat_recipient_list_height(count:usize,work_area_height:f32)->f32{
     fn folder_route_label(&self)->Option<String>{
         let row=self.active_id.as_deref().and_then(|id|self.drafts.iter().find(|row|row.id==id))?;
         intake_routes(&self.business_directory).into_iter().find(|route|
-            route.kind==self.order_type&&row.business_id.as_deref()==Some(route.directory.0.as_str())
+            route.kind==self.order_type&&row.business_id.as_deref().unwrap_or("")==route.directory.0.as_str()
                 &&row.sales_channel_id.as_deref()==Some(route.directory.1.as_str()))
             .map(|route|route.label)
     }
@@ -6001,7 +6001,7 @@ fn vat_recipient_list_height(count:usize,work_area_height:f32)->f32{
         let Some(row)=self.active_id.as_deref().and_then(|id|self.drafts.iter_mut().find(|row|row.id==id))
             .filter(|row|row.raw.trim().is_empty()&&row.manual_model.is_none())else{return false;};
         let (business,channel)=route.directory.clone();
-        row.business_id=Some(business);
+        row.business_id=(!business.is_empty()).then_some(business);
         row.sales_channel_id=Some(channel);
         row.pricing_preview=None;
         row.working_synced=false;
@@ -15072,6 +15072,23 @@ mod sc08_intake_routes_tests{
         assert!(intake_routes(&project(&settings)).is_empty());
         settings["businessProfiles"][0]["legacyCatalogKey"]=serde_json::json!("BANDOSTAND");
         assert_eq!(intake_routes(&project(&settings)).len(),0);
+    }
+    #[test]
+    fn detached_interview_sources_share_one_route_and_keep_order_kind() {
+        let row=serde_json::json!({"id":"bando-qa-route","name":"테스트 경로","active":true,
+            "showInReception":true,"intakeSources":["kakao","sms"],"defaultDispatchLocationId":"",
+            "policy":{"version":2,"orderType":"AGENCY","transactionType":"B2B",
+                "fulfillmentMethods":["QUICK"],"pricing":"MANUAL_QUOTE","sender":null,
+                "freight":null,"vat":{"enabled":false,"rateBps":1000}}});
+        let mut unrelated=row.clone();
+        unrelated["id"]=serde_json::json!("another-id");
+        let settings=serde_json::json!({"salesChannels":[row.clone(),row,unrelated]});
+        let projected=serde_json::json!({"settings":gateway::directory_metadata(&settings)});
+        let routes=intake_routes(&projected);
+        assert_eq!(routes.len(),2);
+        assert!(routes.iter().all(|route|route.kind==OrderType::Agency&&route.directory.0.is_empty()));
+        assert_eq!(routes[0].directory.1,"bando-qa-route");
+        assert_eq!(routes[1].directory.1,"another-id");
     }
     #[test]
     fn retired_intake_setting_cannot_override_the_sender_or_block_existing_order_types(){

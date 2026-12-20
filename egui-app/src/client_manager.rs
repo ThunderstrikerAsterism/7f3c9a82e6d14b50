@@ -663,14 +663,8 @@ impl ClientManager {
     }
 
     fn editor_fields(&mut self,ui:&mut Ui,draft:&mut Value,show_required:bool) {
-        let labels=self.state.pointer("/settings/businessProfiles").and_then(Value::as_array)
-            .into_iter().flatten().filter(|business|{
-                let id=field(business,"id");
-                !id.is_empty()&&(business["active"].as_bool()!=Some(false)
-                    ||draft["businessAccountIds"].get(id).is_some())
-            }).map(|business|field(business,"name"));
         let preferred=crate::popup::measured_form_label_width(ui.ctx(),
-            CLIENT_EDITOR_LABELS.iter().copied().chain(labels),true);
+            CLIENT_EDITOR_LABELS.iter().copied(),true);
         crate::popup::measured_form_grid(ui,preferred,100.0,|form|
             self.editor_fields_in_grid(form,draft,show_required));
     }
@@ -730,24 +724,6 @@ impl ClientManager {
             let selected=field(draft,"defaultBusinessId");
             let next=client_reference_picker(ui,"주 거래 사업자",selected,&business_choices);
             if next!=selected{draft["defaultBusinessId"]=json!(next);}
-            sections.begin(ui);
-            crate::ui_primitives::section_title(ui,"사업자별 추천 계좌");
-            let mut overrides=draft["businessAccountIds"].as_object().cloned().unwrap_or_default();
-            for business in &businesses{
-                let id=field(business,"id");
-                if id.is_empty(){continue;}
-                if business["active"].as_bool()==Some(false)&&!overrides.contains_key(id){continue;}
-                let selected=overrides.get(id).and_then(Value::as_str).unwrap_or("");
-                let next=ui.push_id(("business-account",id),|ui|
-                    client_reference_picker(ui,field(business,"name"),selected,&choices)).inner;
-                if next!=selected{
-                    if next.is_empty(){overrides.remove(id);}
-                    else{overrides.insert(id.to_owned(),json!(next));}
-                }
-            }
-            if draft["businessAccountIds"].is_object()||!overrides.is_empty(){
-                draft["businessAccountIds"]=Value::Object(overrides);
-            }
         }
         client_vat_default_edit(ui,draft);
         client_form_row(ui,"",|value|{

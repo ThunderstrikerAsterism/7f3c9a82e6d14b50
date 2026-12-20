@@ -878,7 +878,7 @@ const rejectedUiCopy=[
   "사업자번호만 입력하면 상태를 조회합니다. 상호명, 대표자, 개업일자까지 입력하면 등록정보를 확인합니다."
 ];
 const approvedUiCopy=new Map([
-  ['settings_view.rs:show_channel_free_parcel_controls:body:"이상이면 택배비를 별도로 청구하지 않습니다."',1],
+  ['settings_view.rs:show_channel_free_parcel_controls:body:"이상이면 고객에게 택배비를 청구하지 않습니다."',1],
   ["freight_manager.rs:show_basis_management:body:\"전체 운임 기준을 변경하면 기존 운임의 자동 추천을 중단합니다. \\\n                 변경 후 그룹별, 상품별 운임을 다시 확인하여 등록해야 합니다.\"",1],
   // Existing copy, with only the forbidden punctuation removed.
   ['category_manager.rs:show_folder_confirmation:body:"하위 분류 {}개 / 연결 상품 {}개"',1],
@@ -1521,7 +1521,7 @@ const compositeContracts = {
   "settings_layout.rs:editor_sections":{".fixed_form_region":1,"editor_control_min":1,"editor_label_width":1,"popup::measured_form_grid":1,"popup::modal_section_stack":1,"ui_layout::fixed_status_slot":1},
   "settings_layout.rs:transfer_dialog":{".fixed_form_region":1,"popup::fixed_form_editor_window":1,".footer":1},
   "settings_view.rs:show_business_modal":{"settings_layout::business_lookup_controls":1,".draw":1,"popup::fixed_form_editor_window":1,"settings_layout::editor_sections":1},
-  "settings_view.rs:show_channel_modal":reviewedComposition({".draw":1,"popup::fixed_form_editor_window":1,"settings_layout::editor_sections":1,"settings_layout::managed_directory_controls":1,"settings_layout::channel_sender_sentence":1,".show_sender_registry_dialog":1},"modal"),
+  "settings_view.rs:show_channel_modal":reviewedComposition({".draw":1,"popup::fixed_form_editor_window":1,"settings_layout::editor_sections":1,"settings_layout::managed_directory_controls":1},"modal"),
   "settings_layout.rs:address_search_controls":{"input_action_controls":1,"input::flexible_text_field_with_required":1},
   "settings_layout.rs:postcode_search_controls":{"input_action_controls":1,"input::flexible_text_field":1},
   "settings_view.rs:address_search_field_with_required":{"settings_layout::address_search_controls":1},
@@ -1550,7 +1550,6 @@ const compositeContracts = {
   "settings_view.rs:show_channel_registry":{"settings_registry::show":1,"settings_registry::detail_rows":1},
   "settings_view.rs:show_sender_registry":{"settings_registry::show":1,".sender_registry_rows":1},
   "settings_view.rs:sender_registry_rows":{"settings_registry::detail_rows":1},
-  "settings_view.rs:show_sender_registry_dialog":reviewedComposition({"popup::bounded_modal_window":1,"popup::modal_flow_workspace":1,".header_with_status_actions":1,".toolbar_body_region":1,".sender_registry_rows":1},"modal"),
   "settings_layout.rs:managed_directory_controls":{"input_action_controls":1,"dropdown::management_dropdown":1},
   "settings_view.rs:show_accounts":{"settings_registry::show":1,".show_account_rows":1},
   "settings_view.rs:show_account_rows":{"settings_registry::rows":1,"settings_registry::actions":1,"account_fields::edit_registry_cell":1,".delete":1,".transfer":1},
@@ -1746,10 +1745,7 @@ export function auditComposite(source,file,requireCalls=false,review=null,contex
     // A new settings editor must declare its reviewed body role rather than
     // silently reusing the old generic viewport. Existing list/viewer roles
     // outside settings are not reclassified by this rule.
-    const reviewedSenderList=scope==="settings_view.rs:show_sender_registry_dialog"&&
-      match(i,"popup::modal_flow_workspace")&&
-      compositeContracts[scope]?.[compositionStrict]==="modal"&&compositeContracts[scope][".toolbar_body_region"]===1;
-    if(file==="settings_view.rs"&&!fixedFormScopes.has(scope)&&!reviewedSenderList
+    if(file==="settings_view.rs"&&!fixedFormScopes.has(scope)
       &&["fixed_form_editor_window","modal_editor_workspace","modal_flow_workspace","modal_flow_workspace_measured"].some(name=>match(i,"popup::"+name)))
       flag(i,"new settings modal requires an explicit reviewed body role: "+scope);
     if(v[i]==="fixed_form_viewport"&&!["scrollbar/mod.rs","popup/mod.rs"].includes(file)&&!testOnlyUiFile(file))
@@ -1769,7 +1765,7 @@ export function auditComposite(source,file,requireCalls=false,review=null,contex
       "settings_view.rs:show_dispatch_locations":'["입출고지 명칭","주소","출고 처리 방식","상품 인계 방식"]',
       "settings_view.rs:show_business_registry":'["상호명","사업자등록번호","대표자"]',
       "settings_view.rs:sender_registry_rows":'["송하인","주소","연락처","상태"]',
-      "settings_view.rs:show_channel_registry":'["판매 경로 명칭","플랫폼","연결 사업자","대표 출고지","접수창"]',
+      "settings_view.rs:show_channel_registry":'["판매 경로 명칭","주문을 받는 곳","거래 형태","기본 출고지","접수창"]',
     };
     if(detailHeadings[scope]&&match(i,"settings_registry::detail_rows")){
       const code=tokens.map(t=>t.literal??t.v);
@@ -1884,11 +1880,6 @@ export function auditComposite(source,file,requireCalls=false,review=null,contex
       ["let height=target.min((budget-chrome).floor().max(1.0));",1],
       ["Vec2::new(width,chrome+height)",1],
       ["registry_table_inner(body,id,labels,columns,height,true,true,count,count,reveal,tone,draw)",1]
-    ],
-    "settings_view.rs:show_sender_registry_dialog":[
-      ["workspace.toolbar_body_region(area.height(),|ui,body_budget|",1],
-      ["self.sender_registry_rows(ui,&rows,editable,&mut open,Some(body_budget))",1],
-      [".toolbar_list_region(",0]
     ],
     "settings_view.rs:show_sender_registry":[
       ["self.sender_registry_rows(form,&rows,editable,&mut open,None)",1]
@@ -3264,7 +3255,7 @@ function auditSettingsSectionContracts(source,file,partial=false){
   if(!partial){expect(code,"ModalSectionStack",1);expect(code,"modal_section_stack",0);
     expect(code,"let height=settings_layout::dispatch_editor_body_height(ctx,area,width,original.is_some());");
     expect(code,"let height=settings_layout::business_editor_body_height(ctx,area,width,original.is_some());");
-    expect(code,"let height=settings_layout::channel_editor_body_height(ctx,area,width,original.is_some(),current_policy);");
+    expect(code,"let height=settings_layout::channel_editor_body_height(ctx,area,width,original.is_some(),true);");
     expect(code,"let height=settings_layout::sender_editor_body_height(ctx,area,width,original.is_some());");
     expect(code,"modal_editor_body_max_height(",0);
   }
@@ -3281,7 +3272,7 @@ function auditSettingsSectionContracts(source,file,partial=false){
   const expected=new Map([
     ["show_dispatch_modal",{role:"dispatch",titles:["입출고지 정보","상세 관리"],sender:0}],
     ["show_business_modal",{role:"business",titles:["사업자 정보","추가 정보","기본 업무 설정","상세 관리"],sender:0}],
-    ["show_channel_modal",{role:"channel",titles:["판매 경로 정보","접수 설정","기본 업무 설정","부가세 설정","상품 인계 설정","배송 설정","상세 관리"],sender:0}],
+    ["show_channel_modal",{role:"channel",titles:["거래 형태", "주문을 어디에서 받나요? (여러 개 선택 가능)", "상세 관리", "상품 가격", "입금 계좌", "상품은 어디에서 출고하나요? (여러 개 선택 가능)", "택배", "고객에게 보낼 메시지에 어떤 이름을 넣을까요?"],sender:0}],
     ["sender_fields",{role:null,titles:["기본 정보","주소 정보","연락처 정보"],sender:0}],
     ["show_sender_modal",{role:"sender",titles:["상세 관리"],sender:2}]
   ]);
@@ -3326,9 +3317,7 @@ function auditSettingsSectionContracts(source,file,partial=false){
       if(v[i-2]!=="sections"||v[i-1]!==".")flag(i,"section must use private stack");
       const marker=contractValues('FormLabel::required_if("연락처 정보",show_required.then_some(');
       const markedContact=scope==="sender_fields"&&code.slice(i+2,i+2+marker.length).join(" ")===marker.join(" ");
-      const channelLocation=contractValues('FormLabel::required("상품 인계 설정",missing_primary),');
-      const markedLocation=scope==="show_channel_modal"&&code.slice(i+2,i+2+channelLocation.length).join(" ")===channelLocation.join(" ");
-      const titleLiteral=markedContact?JSON.stringify("연락처 정보"):markedLocation?JSON.stringify("상품 인계 설정"):tokens[i+2]?.literal??"";
+      const titleLiteral=markedContact?JSON.stringify("연락처 정보"):tokens[i+2]?.literal??"";
       record.titles.push(titleLiteral);
       sectionBodies.push([i+1,pairs.get(i+1)]);
       const root=scope==="sender_fields"?fnBodies.get(scope):record.roots[0],parent=parents[i];
@@ -3336,26 +3325,39 @@ function auditSettingsSectionContracts(source,file,partial=false){
         const prefix=contractValues("if let (Some(original),Some(permissions))=(original.as_ref(),permissions.as_ref()){");
         const outer=parents[parent];
         const direct=scope==="show_channel_modal"?parents[outer]===root&&
-          code.slice(outer-contractValues("if !current_policy||modal.tab==0{").length+1,outer+1).join(" ")===contractValues("if !current_policy||modal.tab==0{").join(" "):outer===root;
+          code.slice(outer-contractValues("if modal.tab==0{").length+1,outer+1).join(" ")===contractValues("if modal.tab==0{").join(" "):outer===root;
         if(!direct||code.slice(parent-prefix.length+1,parent+1).join(" ")!==prefix.join(" "))
           flag(i,"detail group is allowed only for an existing record");
         const group=code.slice(i+2,pairs.get(i+1));
-        if(contractCount(group,'detail_action=permissions.draw(ui,blocked.then_some("편집 내용을 적용하거나 취소한 후 실행하세요."))')!==1||
-           group.filter(token=>token==="ui").length!==2)
+        const command=scope==="show_channel_modal"?"detail_action=permissions.draw(ui,blocked.then_some(\"현재 변경을 적용하거나 취소한 뒤 진행하세요.\"))":'detail_action=permissions.draw(ui,blocked.then_some("편집 내용을 적용하거나 취소한 후 실행하세요."))';
+        if(contractCount(group,command)!==1||
+           group.filter(token=>token==="ui").length!==(scope==="show_channel_modal"?3:2)||
+           scope==="show_channel_modal"&&contractCount(group,"if original==&modal.row && !manage_blocked && original[\"active\"]==true{\n      let was_visible=original[\"showInReception\"]==true;\n      let action=if was_visible{\"접수창에서 숨기기\"}else{\"접수창에 표시\"};\n      if crate::button::action(ui,action,ButtonRole::Standard,true).clicked(){\n        modal.row[\"showInReception\"]=json!(!was_visible);\n      }\n    }")!==1)
           flag(i,"detail group must use the closed command owner");
       }else if(scope==="show_channel_modal"){
+
+        // Each v4 section must sit inside its declared ordered tab and, where
+        // applicable, the same dependency condition as the native form.
+        const tabs=[0,1,2].map(tab=>"if modal.tab=="+tab+"{");
+        const policy="if channel_current_policy(&modal.row){";
         const conditions={
-          "판매 경로 정보":"if !current_policy||modal.tab==0{",
-          "접수 설정":"if current_policy&&modal.tab==0{",
-          "기본 업무 설정":"if !current_policy||modal.tab==1{",
-          "부가세 설정":"if current_policy&&modal.tab==1{",
-          "상품 인계 설정":"if current_policy&&modal.tab==2{",
-          "배송 설정":"if current_policy&&modal.tab==2&&channel_uses_parcel_policy(&modal.row){"
+          "거래 형태":[tabs[0]],
+          "주문을 어디에서 받나요? (여러 개 선택 가능)":["if !interview_order_type(&modal.row).is_empty()||original.is_some(){",tabs[0]],
+          "상품 가격":[policy,tabs[1]],
+          "입금 계좌":['if !accounts.is_empty()||!field(&modal.row,"accountId").is_empty(){',tabs[1]],
+          "상품은 어디에서 출고하나요? (여러 개 선택 가능)":[policy,tabs[2]],
+          "택배":["if channel_uses_parcel_policy(&modal.row){",policy,tabs[2]],
+          "고객에게 보낼 메시지에 어떤 이름을 넣을까요?":[tabs[2]]
         };
-        const condition=conditions[JSON.parse(titleLiteral||'""')];
-        const prefix=condition?contractValues(condition):[];
-        if(!condition||parents[parent]!==root||code.slice(parent-prefix.length+1,parent+1).join(" ")!==prefix.join(" "))
-          flag(i,"channel section requires its approved tab and parcel condition");
+        const chain=conditions[JSON.parse(titleLiteral||'""')];
+        let current=parent,approved=Boolean(chain);
+        for(const condition of chain??[]){
+          const prefix=contractValues(condition);
+          approved&&=code.slice(current-prefix.length+1,current+1).join(" ")===prefix.join(" ");
+          current=parents[current];
+        }
+        if(!approved||current!==root)
+          flag(i,"channel section requires its approved tab and dependency conditions");
       }else if(scope==="show_sender_modal"){
         const prefix=contractValues("if let (Some(locations),Some(selected))=(locations.as_ref(),modal.location_selection.as_mut()){");
         if(parents[parent]!==root||code.slice(parent-prefix.length+1,parent+1).join(" ")!==prefix.join(" "))
@@ -3427,7 +3429,7 @@ function auditSettingsSectionContracts(source,file,partial=false){
   const channel=seen.get("show_channel_modal");
   if(channel.roots.length){
     const root=channel.roots[0],group=code.slice(root+1,pairs.get(root));
-    if(contractCount(group,'if current_policy{let tab_count=if matches!(modal.row["policy"]["transactionType"].as_str(),Some("B2B"|"B2C")){3}else{1};if modal.tab>=tab_count{modal.tab=0;}let reveal=if tab_count==3{modal.tab_reveal_started.and_then(|started|channel_tab_reveal_progress(started,ctx.input(|input|input.time)))}else{None};if reveal.is_some(){ctx.request_repaint();}else{modal.tab_reveal_started=None;}let ready=reveal.is_none();let tabs=[("기본 정보",modal.tab==0,true),("판매 설정",modal.tab==1,ready),("배송 설정",modal.tab==2,ready)];if let Some(tab)=sections.navigation_tabs(&tabs[..tab_count],reveal){modal.tab=tab;}}')!==1)
+    if(contractCount(group,"let initially_ready=original.is_some()||!interview_order_type(&modal.row).is_empty()&&modal.intake_committed;\n    let tabs=[(\"주문 받기\",modal.tab==0,true),(\"가격 및 결제\",modal.tab==1,initially_ready),(\"출고 및 배송\",modal.tab==2,initially_ready),];\n    if let Some(tab)=sections.navigation_tabs(&tabs,None){modal.tab=tab;}")!==1)
       flag(0,"channel tabs must use the shared navigation strip and retain the draft");
   }
   const business=seen.get("show_business_modal");
@@ -3440,16 +3442,16 @@ function auditSettingsSectionContracts(source,file,partial=false){
   return hits;
 }
 function settingsSectionSelfTest(){
-  const valid='fn show_channel_modal(){popup::modal_editor_workspace(ui,title,close,true,|workspace|{settings_layout::editor_sections(workspace,"channel-editor-body",height,true,true,&mut modal,|sections,modal|{if current_policy{let tab_count=if matches!(modal.row["policy"]["transactionType"].as_str(),Some("B2B"|"B2C")){3}else{1};if modal.tab>=tab_count{modal.tab=0;}let reveal=if tab_count==3{modal.tab_reveal_started.and_then(|started|channel_tab_reveal_progress(started,ctx.input(|input|input.time)))}else{None};if reveal.is_some(){ctx.request_repaint();}else{modal.tab_reveal_started=None;}let ready=reveal.is_none();let tabs=[("기본 정보",modal.tab==0,true),("판매 설정",modal.tab==1,ready),("배송 설정",modal.tab==2,ready)];if let Some(tab)=sections.navigation_tabs(&tabs[..tab_count],reveal){modal.tab=tab;}}if !current_policy||modal.tab==0{sections.section("판매 경로 정보",|ui|{});}if current_policy&&modal.tab==0{sections.section("접수 설정",|ui|{});}if !current_policy||modal.tab==1{sections.section("기본 업무 설정",|ui|{});}if current_policy&&modal.tab==1{sections.section("부가세 설정",|ui|{});}if current_policy&&modal.tab==2{let missing_primary=field(&modal.row,"defaultDispatchLocationId").is_empty();sections.section(FormLabel::required("상품 인계 설정",missing_primary),|ui|{});}if current_policy&&modal.tab==2&&channel_uses_parcel_policy(&modal.row){sections.section("배송 설정",|ui|{});}if !current_policy||modal.tab==0{if let (Some(original),Some(permissions))=(original.as_ref(),permissions.as_ref()){sections.section("상세 관리",|ui|{detail_action=permissions.draw(ui,blocked.then_some("편집 내용을 적용하거나 취소한 후 실행하세요."));});}}(None,ink)});});}';
+  const valid="fn show_channel_modal(){popup::modal_editor_workspace(ui,title,close,true,|workspace|{\n  settings_layout::editor_sections(workspace,\"channel-editor-body\",height,true,true,&mut modal,|sections,modal|{\n    let initially_ready=original.is_some()||!interview_order_type(&modal.row).is_empty()&&modal.intake_committed;\n    let tabs=[(\"주문 받기\",modal.tab==0,true),(\"가격 및 결제\",modal.tab==1,initially_ready),(\"출고 및 배송\",modal.tab==2,initially_ready),];\n    if let Some(tab)=sections.navigation_tabs(&tabs,None){modal.tab=tab;}\n    if modal.tab==0{\n      sections.section(\"거래 형태\",|ui|{});\n      if !interview_order_type(&modal.row).is_empty()||original.is_some(){\n        sections.section(\"주문을 어디에서 받나요? (여러 개 선택 가능)\",|ui|{});\n      }\n      if let (Some(original),Some(permissions))=(original.as_ref(),permissions.as_ref()){\n        sections.section(\"상세 관리\",|ui|{\n          detail_action=permissions.draw(ui,blocked.then_some(\"현재 변경을 적용하거나 취소한 뒤 진행하세요.\"));\n          if original==&modal.row && !manage_blocked && original[\"active\"]==true{\n      let was_visible=original[\"showInReception\"]==true;\n      let action=if was_visible{\"접수창에서 숨기기\"}else{\"접수창에 표시\"};\n      if crate::button::action(ui,action,ButtonRole::Standard,true).clicked(){\n        modal.row[\"showInReception\"]=json!(!was_visible);\n      }\n    }\n        });\n      }\n    }\n    if modal.tab==1{\n      if channel_current_policy(&modal.row){sections.section(\"상품 가격\",|ui|{});}\n      if !accounts.is_empty()||!field(&modal.row,\"accountId\").is_empty(){sections.section(\"입금 계좌\",|ui|{});}\n    }\n    if modal.tab==2{\n      if channel_current_policy(&modal.row){\n        sections.section(\"상품은 어디에서 출고하나요? (여러 개 선택 가능)\",|ui|{});\n        if channel_uses_parcel_policy(&modal.row){sections.section(\"택배\",|ui|{});}\n      }\n      sections.section(\"고객에게 보낼 메시지에 어떤 이름을 넣을까요?\",|ui|{});\n    }\n    (None,ink)\n  });\n});}";
   const audit=s=>auditSettingsSectionContracts(s,"settings_view.rs",true);
-  assert.equal(audit(valid).length,0);
-  assert.ok(audit(valid.replace('sections.section("기본 업무 설정",|ui|{});',"")).length>0);
+  assert.deepEqual(audit(valid),[]);
+  assert.ok(audit(valid.replace('sections.section("상품 가격",|ui|{});',"")).length>0);
   assert.ok(audit(valid.replace("sections.section","section")).length>0);
   assert.ok(audit(valid.replace("sections.section","card_section")).length>0);
   assert.ok(audit(valid.replace("|ui|{}","|ui|{ui.add_space(4.0);}")).length>0);
   assert.ok(audit(valid.replace("|ui|{}","|ui|{popup::modal_labeled_row_with_width(ui,label,width,draw);}")).length>0);
   assert.ok(audit(valid.replace("settings_layout::editor_sections","fake::editor_sections")).length>0);
-  assert.ok(audit(valid.replace('sections.section("기본 업무 설정",|ui|{});','if false{sections.section("기본 업무 설정",|ui|{});}')).length>0);
+  assert.ok(audit(valid.replace('sections.section("상품 가격",|ui|{});','if false{sections.section("상품 가격",|ui|{});}')).length>0);
   assert.ok(audit(valid.replace("|ui|{}","|ui|{extra_gap(ui);}")+"fn extra_gap(ui:&mut Ui){ui.add_space(gap);}").length>0);
   assert.ok(audit(valid.replace("|ui|{}","|ui|{let f=extra_title;f(ui);}")+"fn extra_title(ui:&mut Ui){ui.label(title);}").length>0);
   assert.ok(audit(valid.replace("|ui|{}","|ui|{card(ui,title,draw);}")).length>0);
@@ -3463,8 +3465,11 @@ function settingsSectionSelfTest(){
       "fn extra_gap(ui:&mut Ui){ui.add_space(gap);}").length>0);
   }
   assert.ok(audit(valid.replace("|ui|{}","|ui|{ui.add(egui::Label::new(title));}")).length>0);
-  assert.ok(audit(valid.replace('sections.section("기본 업무 설정"','if busy{return (None,ink);}sections.section("기본 업무 설정"')).length>0);
+  assert.ok(audit(valid.replace('sections.section("상품 가격"','if busy{return (None,ink);}sections.section("상품 가격"')).length>0);
   assert.ok(audit(valid.replace("height,true,true","height,true,false")).length>0);
+  assert.ok(audit(valid.replace("&&modal.intake_committed","")).length>0);
+  assert.ok(audit(valid.replace("if channel_uses_parcel_policy(&modal.row){","if true{")).length>0);
+  assert.ok(audit(valid.replace('modal.row["showInReception"]=json!(!was_visible);','extra(ui);')).length>0);
   const dispatch='fn show_dispatch_modal(){popup::modal_editor_workspace(ui,title,close,true,|workspace|{settings_layout::editor_sections(workspace,"dispatch-editor-body",height,!busy,true,&mut modal,|sections,modal|{sections.section("입출고지 정보",|ui|{});if let Some(original)=original{sections.section("상세 관리",|ui|{detail_action=settings_layout::detail_actions(ui,active,Some(transfer_reason),toggle_reason,delete_reason);});}(None,ink)});});}';
   assert.equal(audit(dispatch).length,0);
   assert.ok(audit(dispatch.replace("detail_action=settings_layout","button::action(ui,caption,role,true);detail_action=settings_layout")).length>0);
@@ -3551,8 +3556,8 @@ function auditMaximumFormHeight(source,file){
   if(file==="settings_view.rs"){
     for(const role of roles){
       const body=scope("show_"+role+"_modal");
-      expect(body,"let width=crate::popup::modal_bounded_content_width(area.width(),"+(role==="channel"?"if current_policy{672.0}else{560.0}":"560.0")+");");
-      expect(body,"let height=settings_layout::"+role+"_editor_body_height(ctx,area,width,original.is_some()"+(role==="channel"?",current_policy":"")+");");
+      expect(body,"let width=crate::popup::modal_bounded_content_width(area.width(),"+(role==="channel"?"724.0":"560.0")+");");
+      expect(body,"let height=settings_layout::"+role+"_editor_body_height(ctx,area,width,original.is_some()"+(role==="channel"?",true":"")+");");
       const enabled=role==="channel"?"true":"!busy";
       expect(body,'crate::popup::fixed_form_editor_window(ctx,title,"'+role+'-editor",area,width,height,'+enabled+',|workspace|{');
       expect(body,'settings_layout::editor_sections(workspace,"'+role+'-editor-body",height,');
@@ -3606,7 +3611,7 @@ function auditMaximumFormHeight(source,file){
     exact("fulfillment_choice_height","{let labels=fulfillment_display_labels();crate::checkbox::compact_choice_layout(ctx,&ctx.style(),value_width,&labels).2.max(theme::INPUT_HEIGHT)}");
     exact("fulfillment_choices","{\n    let labels=fulfillment_display_labels();\n    let mut display_selected=FULFILLMENT_DISPLAY_ORDER.map(|index|selected[index]);\n    crate::popup::modal_grid_row(ui,label,|line|{\n        crate::checkbox::compact_choice_group(line,\"dispatch-fulfillment\",&mut display_selected,&labels,true);\n    });\n    for (index,checked) in FULFILLMENT_DISPLAY_ORDER.into_iter().zip(display_selected){\n        selected[index]=checked;\n    }\n}");
     exact("business_editor_body_height","{ crate :: popup :: maximum_fixed_form_body_height ( area , width , FORM_STATUS_LINE_HEIGHT , | body_width | { let ( value_width , address_width , lookup_width ) = measured_editor_value_widths ( ctx , body_width , \"business-editor-body\" ) ; let lookup_extra = input_action_extra_height ( value_width , lookup_width ) ; let address_extra = input_action_extra_height ( value_width , address_width ) ; [ ( 9 , 9.0 * theme :: INPUT_HEIGHT + lookup_extra ) , ( 7 , 7.0 * theme :: INPUT_HEIGHT + address_extra ) , field_rows ( 2 ) , detail_rows ( editing , 2 ) , ] } ) }");
-    exact("channel_editor_body_height","{\n    let budget=|tab:usize|crate::popup::maximum_fixed_form_body_height(area,width,\n        FORM_STATUS_LINE_HEIGHT+if current{crate::button::management_tabs_height()+theme::MODAL_MASTER_WORKSPACE_GAP}else{0.0},|body_width|{\n        let (value_width,_,_)=measured_editor_value_widths(ctx,body_width,\"channel-editor-body\");\n        let manage_width=InputAction::Manage.button_width_at(ctx,&ctx.style());\n        let managed=(2,2.0*(theme::INPUT_HEIGHT+input_action_extra_height(value_width,manage_width)));\n        match tab{\n            0=>[field_rows(6),field_rows(1),detail_rows(editing,2),(0,0.0)],\n            1=>[field_rows(2),(7,7.0*theme::INPUT_HEIGHT+2.0*theme::SPACE_8+4.0*theme::SPACE_12),(0,0.0),(0,0.0)],\n            2=>[(1,CHANNEL_LOCATION_LIST_HEIGHT),managed,field_rows(2),(0,0.0)],\n            _=>[field_rows(3),field_rows(4),managed,detail_rows(editing,2)],\n        }\n    });\n    if current{budget(0).max(budget(1)).max(budget(2))}else{budget(3)}\n}");
+    exact("channel_editor_body_height","{\n    let budget=|tab:usize|crate::popup::maximum_fixed_form_body_height(area,width,\n        FORM_STATUS_LINE_HEIGHT+if current{crate::button::management_tabs_height()+theme::MODAL_MASTER_WORKSPACE_GAP}else{0.0},|body_width|{\n        let (value_width,_,_)=measured_editor_value_widths(ctx,body_width,\"channel-editor-body\");\n        let manage_width=InputAction::Manage.button_width_at(ctx,&ctx.style());\n        let managed=(2,2.0*(theme::INPUT_HEIGHT+input_action_extra_height(value_width,manage_width)));\n        let narrow=body_width<450.0;\n        match tab{\n            0=>[field_rows(if narrow{14}else{6}),field_rows(1),detail_rows(editing,2),(0,0.0)],\n            1=>[field_rows(2),(7,7.0*theme::INPUT_HEIGHT+2.0*theme::SPACE_8+4.0*theme::SPACE_12),(0,0.0),(0,0.0)],\n            2=>[(1,CHANNEL_LOCATION_LIST_HEIGHT),managed,field_rows(2),(0,0.0)],\n            _=>[field_rows(3),field_rows(4),managed,detail_rows(editing,2)],\n        }\n    });\n    if current{budget(0).max(budget(1)).max(budget(2))}else{budget(3)}\n}");
     exact("sender_field_sections","{ let ( minimum , address_width , _ ) = editor_control_widths ( ctx , & ctx . style ( ) ) ; let ( _ , value_width ) = crate :: popup :: measured_form_grid_geometry ( body_width , minimum , preferred ) ; [ field_rows ( 2 ) , ( 3 , 3.0 * theme :: INPUT_HEIGHT + input_action_extra_height ( value_width , address_width ) ) , field_rows ( 2 ) ] }");
     exact("sender_editor_body_height","{ crate :: popup :: maximum_fixed_form_body_height ( area , width , FORM_STATUS_LINE_HEIGHT , | body_width | { let [ identity , address , contact ] = sender_field_sections ( ctx , body_width , editor_label_width ( ctx , \"sender-editor-body\" ) ) ; [ identity , address , contact , detail_rows ( editing , 3 ) ] } ) }");
     exact("mode_labels","{ match self { Self::Account=>Some([\"등록된 계좌 선택\",\"신규 계좌 등록\"]), Self::Sender=>Some([\"등록된 송하인 선택\",\"신규 송하인 등록\"]), Self::Dispatch=>None, } }");
@@ -3666,15 +3671,16 @@ function maximumFormHeightSelfTest(root){
   const sources=new Map(files.map(file=>[file,readFileSync(resolve(root,"egui-app/src",file),"utf8").replace(/\r\n/g,"\n")]));
   for(const [file,source] of sources)assert.deepEqual(auditMaximumFormHeight(source,file),[],file);
   const mutations=[
+    ["settings_view.rs","modal_bounded_content_width(area.width(),724.0)","modal_bounded_content_width(area.width(),if modal.tab==0{724.0}else{664.0})"],
     ["settings_view.rs","dispatch_editor_body_height(ctx,area,width,original.is_some());","dispatch_editor_body_height(ctx,area,width,original.is_some()).min(460.0);"],
-    ["settings_view.rs","channel_editor_body_height(ctx,area,width,original.is_some(),current_policy);","channel_editor_body_height(ctx,area,width,original.is_some(),current_policy);let height=570.0;"],
+    ["settings_view.rs","channel_editor_body_height(ctx,area,width,original.is_some(),true);","channel_editor_body_height(ctx,area,width,original.is_some(),true);let height=570.0;"],
     ["settings_view.rs",'ctx,title,"sender-editor",area,width,height,!busy','ctx,title,"sender-editor",area,width,690.0,!busy'],
     ["settings_view.rs",'workspace,"business-editor-body",height,!busy','workspace,"business-editor-body",height-8.0,!busy'],
     ["settings_layout.rs","let height=transfer_body_height(ctx,area,width,role);","let height=transfer_body_height(ctx,area,width,role).min(670.0);"],
     ["settings_layout.rs","workspace.fixed_form_region(body,height,|form|","workspace.fixed_form_region(body,height+16.0,|form|"],
     ["settings_layout.rs","(7,7.0*theme::INPUT_HEIGHT+address_extra),","(3,3.0*theme::INPUT_HEIGHT+address_extra),"],
     ["settings_layout.rs","field_rows(2), // account and potentially visible legacy catalog","field_rows(1), // account and potentially visible legacy catalog"],
-    ["settings_layout.rs","0=>[field_rows(6),field_rows(1),detail_rows(editing,2),(0,0.0)]","0=>[field_rows(5),field_rows(1),detail_rows(editing,2),(0,0.0)]"],
+    ["settings_layout.rs","0=>[field_rows(if narrow{14}else{6}),field_rows(1),detail_rows(editing,2),(0,0.0)]","0=>[field_rows(if narrow{6}else{6}),field_rows(1),detail_rows(editing,2),(0,0.0)]"],
     ["freight_manager.rs","|_|[(3,3.0*theme::INPUT_HEIGHT),if editing{(2,2.0*theme::INPUT_HEIGHT)}else{(0,0.0)}]);","|_|[(1,theme::INPUT_HEIGHT)]);"],
     ["settings_layout.rs","const FORM_STATUS_LINE_HEIGHT:f32=theme::SPACE_24;","const FORM_STATUS_LINE_HEIGHT:f32=theme::SPACE_42;"],
     ["settings_layout.rs","fixed_status_slot(body,width,FORM_STATUS_LINE_HEIGHT,message,message,","fixed_status_slot(body,width,42.0,message,message,"],
@@ -3792,7 +3798,7 @@ function auditMeasuredFormOwnership(source,file){
     expect("measured_form_grid_geometry(body_width,minimum,editor_label_width(ctx,id))","maximum height and live form must use the same measured labels");
   }
   if(file==="client_manager.rs"){
-    expect("CLIENT_EDITOR_LABELS.iter().copied().chain(labels),true","client grid must include fixed labels and dynamic business names");
+    expect("CLIENT_EDITOR_LABELS.iter().copied(),true","client grid must size all approved fixed labels independently of historical business-account values");
     expect("measured_form_grid(ui,preferred,100.0,|form|","client popup must have one measured label grid");
   }
   const measuredPopups={"alias_manager.rs":1,"brand_manager.rs":1,"category_manager.rs":3,"item_editor.rs":1,"product_manager.rs":3};
@@ -3904,8 +3910,10 @@ function auditNavigationStrip(source,file){
   const tokens=productionTokens(source),v=tokens.map(t=>t.v),code=tokens.map(t=>t.literal??t.v);
   const hits=[],flag=rule=>hits.push({line:1,rule:"navigation strip ownership: "+rule});
   if(file==="button/mod.rs"){
-    for(const pattern of ["theme::navigation_strip_frame().show(ui,|content|{","action_with_min_width(bar,title,role,*enabled,width).clicked()","navigation_strip(slot,labels,NavigationStripKind::Main,false)","navigation_strip(ui,labels,NavigationStripKind::Management,false)","navigation_strip(ui,labels,NavigationStripKind::Page,false)","navigation_strip(ui,labels,NavigationStripKind::Management,true)"])
+    for(const pattern of ["theme::navigation_strip_frame().show(ui,|content|{","action_with_min_width(bar,title,role,*enabled,width).clicked()","navigation_strip(slot,labels,NavigationStripKind::Main,false)","navigation_strip(ui,labels,NavigationStripKind::Management,labels.len()>2)","navigation_strip(ui,labels,NavigationStripKind::Page,false)","navigation_strip(ui,labels,NavigationStripKind::Management,true)"])
       if(contractCount(code,pattern)!==1)flag("shared renderer requires "+pattern);
+    if(contractCount(code,"let width=if wrap&&labels.len()>2&&matches!(kind,NavigationStripKind::Management){navigation_intrinsic_width(bar,title,ButtonRole::ManagementTab).max(navigation_intrinsic_width(bar,title,ButtonRole::ActiveManagementTab))}else{navigation_intrinsic_width(bar,title,role)};")!==1)
+      flag("wrapped management tabs must use one footprint irrespective of which tab is active");
     if(contractCount(code,"crate::ui_layout::geometry::fixed_detached_row(ui,size,egui::Layout::top_down(egui::Align::Min),|slot|navigation_strip(slot,labels,NavigationStripKind::Main,false)).1")!==1)
       flag("main strip must occupy the centered fixed header footprint");
   }else if(file==="theme.rs"){
@@ -4620,6 +4628,9 @@ function auditRegistryInputContracts(sources,onlyFile=null){
     ["settings_layout::form_selection_controls(ui,label,row_role,FormSelectionRole::Directory,caption,&mut selected,choices)",1],
     ["crate::dropdown::management_dropdown(",0]
   ]);
+  check("client_manager.rs","editor_fields_in_grid",[
+    ['draft["businessAccountIds"]',0],['"business-account"',0]
+  ]);
   check("client_manager.rs","label_edit",[
     ['let role=if matches!(key,"phone"|"mobile"){FormTextRole::FullPhone}else if key=="name"{FormTextRole::ClientName}else{FormTextRole::Full};',1],
     ["let response=settings_layout::form_text_controls(ui,label,FieldRow::WidePage,role,&mut input,false);if response.changed(){draft[key]=json!(input);}",1],
@@ -4632,21 +4643,36 @@ function auditRegistryInputContracts(sources,onlyFile=null){
     ["self.sender_registry_view_rows()",1],["self.sender_registry_rows(",1],["Some(self.save_enabled())",1]
   ]);
   check("settings_view.rs","show_channel_modal",[
-    ['settings_layout::readonly_row(ui,"업무 정책","기존 방식 유지")',1],
     ['crate::floating_notice::clicked(ctx,"settings.channel.apply",&action)',1],
     ['crate::floating_notice::publish(ctx,"settings.channel.apply",crate::floating_notice::Tone::Validation,error)',1],
     ['crate::floating_notice::clear_source(ctx,"settings.channel.apply")',5],
     ["modal.error=Some(error)",0],
-    ["settings_layout::form_selection_controls(",4],['channel_location_controls(ui,&mut modal.row,&locations)',1],["crate::dropdown::management_dropdown(",0],
-    ["settings_layout::form_checkbox_controls(",0],["settings_layout::form_binary_switch(",1],["settings_layout::form_percent_controls(",0],["settings_vat::controls(",1],
-    ["settings_layout::form_text_controls(",2],["crate::input::flexible_text_field(",0]
+    [".navigation_tabs(&tabs,None)",1],
+    ["interview_dropdown(ui,",1],["show_intake_sources(ui,modal)",1],
+    ["show_interview_price(ui,",1],["show_interview_account(ui,",1],
+    ["channel_location_controls(ui,&mut modal.row,&locations)",1],["show_interview_names(ui,",1],
+    ["settings_vat::interview_product(",1],["settings_vat::interview_freight(",1],["settings_vat::interview_preview(",1],
+    ["settings_layout::form_selection_controls(",0],["crate::dropdown::management_dropdown(",0],
+    ["settings_layout::form_binary_switch(",0],["settings_vat::controls(",0],
+    ['directory_picker(ui,&mut modal.row,"businessId",',0],["dispatch_default_sender_controls(",0]
+  ]);
+  check("settings_view.rs","interview_dropdown",[
+    ["settings_layout::selection_sentence(",1],
+    ["crate::dropdown::management_dropdown(",1],
+    ["crate::dropdown::management_dropdown_option(",1]
+  ]);
+  check("settings_view.rs","channel_location_controls",[
+    ["settings_layout::channel_location_columns(",1],
+    ["crate::table::registry_table_framed_rows(",1],
+    ["crate::checkbox::management_table_checkbox(",1],
+    ["management_table_radio(",0]
   ]);
   check("settings_view.rs","address_search_field_with_required",[["settings_layout::address_search_controls(ui,label,FieldRow::Editor,&mut address,required)",1],["crate::input::flexible_text_field_with_required(",0],["crate::button::action_with_min_width(",0]]);
   check("settings_view.rs","postcode_search_field",[["settings_layout::postcode_search_controls(ui,row_role,&mut code)",1],["crate::input::flexible_text_field(",0],["crate::button::action_with_min_width(",0]]);
   check("settings_view.rs","show_business_modal",[
     ["settings_layout::business_lookup_controls(ui,&mut number,!modal.number_locked,modal.needs_attention(\"registrationNo\"))",1],
     ['directory_picker(ui,&mut modal.row,"senderId",',0],
-    ['directory_picker(ui,&mut modal.row,"accountId",',1]
+    ['directory_picker(ui,&mut modal.row,"accountId",',0]
   ]);
   check("settings_view.rs","show_work_settings",[
     ['directory_picker(content,&mut self.draft,"defaultBusinessId",',0],

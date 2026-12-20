@@ -132,13 +132,6 @@ fn conditional_paint<R>(ui:&mut egui::Ui,active:bool,opacity:f32,offset:egui::Ve
 const COMPACT_REVEAL_ENTER:f64=0.30;
 const COMPACT_REVEAL_EXIT:f64=0.20;
 
-/// Small transient actions fade with a short slide into a fixed anchor.
-pub(crate) fn conditional_action<R>(ui:&mut egui::Ui,id:impl std::hash::Hash,visible:bool,
-    draw:impl FnOnce(&mut egui::Ui)->R)->Option<R>{
-    let amount=conditional_visibility(ui,id,visible,COMPACT_REVEAL_ENTER,COMPACT_REVEAL_EXIT);
-    (amount>0.0).then(||conditional_paint(ui,visible,amount,egui::vec2(6.0*(1.0-amount),0.0),draw))
-}
-
 fn panel_motion(amount:f32)->(f32,f32){
     const ROOM:f32=0.48;
     ((amount/ROOM).clamp(0.0,1.0),((amount-ROOM)/(1.0-ROOM)).clamp(0.0,1.0))
@@ -171,29 +164,6 @@ fn conditional_panel_never_draws_into_partially_open_space(){
     let exiting=VisibilityMotion{since:0.1,from:middle,visible:false};
     assert_eq!(visibility_value(exiting,0.1,0.5,0.24),middle);
     assert!(visibility_value(exiting,0.4,0.5,0.24)<f32::EPSILON);
-}
-
-#[cfg(test)]
-#[test]
-fn conditional_action_never_unlocks_while_its_paint_is_moving(){
-    let ctx=Context::default();
-    let draw=|now:f64,visible:bool|{
-        let mut sample=None;
-        let _=ctx.run(egui::RawInput{time:Some(now),..Default::default()},|ctx|{
-            egui::CentralPanel::default().show(ctx,|ui|{
-                sample=conditional_action(ui,"test-action",visible,|slot|
-                    crate::button::action(slot,"Example",crate::theme::ButtonRole::Standard,true).enabled());
-            });
-        });
-        sample
-    };
-    assert_eq!(draw(1.00,false),None);
-    assert_eq!(draw(1.01,true),None);
-    assert_eq!(draw(1.07,true),Some(false));
-    assert_eq!(draw(1.32,true),Some(true));
-    assert_eq!(draw(1.33,false),Some(false));
-    assert_eq!(draw(1.43,false),Some(false));
-    assert_eq!(draw(1.54,false),None);
 }
 
 /// The approved category motion length, independent of which tree hosts it.

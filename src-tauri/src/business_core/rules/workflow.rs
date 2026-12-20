@@ -300,14 +300,28 @@ pub(crate) fn capture_order_directory(state:&Value,order:&mut Value,client:&Valu
         }
         return Ok(());
     };
+    let channel_id=str_field(order,"salesChannelId");
+    if !channel_id.is_empty(){
+        let channel=channel.filter(|c|field(c,"active").as_bool()!=Some(false))
+            .ok_or("사용 중인 판매 경로를 선택하세요.")?;
+        if !has_value(field(order,"confirmedAt")){
+            set(order,"directoryAccountIndependent",json!(true))?;
+            // A path may be used without a business profile. Keep a valid
+            // existing attribution, but don't require it to admit the order.
+            let linked_id=str_field(channel,"businessId");
+            if let Some(b)=business.filter(|b|field(b,"active").as_bool()!=Some(false)&&str_field(b,"id")==linked_id){
+                set(order,"businessId",json!(linked_id))?;
+                return set(order,"businessName",field(b,"name").clone());
+            }
+            let row=order.as_object_mut().ok_or("주문 데이터 오류")?;
+            row.remove("businessId");
+            row.remove("businessName");
+        }
+        return Ok(());
+    }
     let business=business.filter(|b|field(b,"active").as_bool()!=Some(false))
         .ok_or("사용 중인 사업자를 선택하세요.")?;
-    let id=str_field(business,"id");
-    if !str_field(order,"salesChannelId").is_empty()&&
-        !channel.is_some_and(|c|field(c,"active").as_bool()!=Some(false)&&str_field(c,"businessId")==id){
-        return Err("판매 경로와 연결 사업자를 확인하세요.".into());
-    }
-    set(order,"businessId",json!(id))?;
+    set(order,"businessId",json!(str_field(business,"id")))?;
     set(order,"businessName",field(business,"name").clone())
 }
 
@@ -327,16 +341,28 @@ pub fn directory_account<'a>(
     state:&'a Value,order:&Value,client:&Value
 )->Option<Option<&'a Value>>{
     let (business,channel)=directory_context(state,order,client)?;
-    let Some(business)=business else{return Some(None);};
     let accounts=field(field(state,"settings"),"accounts");
-    let business_id=str_field(business,"id");
-    let specific=str_field(field(client,"businessAccountIds"),business_id);
     let common=str_field(client,"preferredAccountId");
-    let channel_account=channel.filter(|c|str_field(c,"businessId")==business_id)
-        .map(|c|str_field(c,"accountId")).unwrap_or("");
-    let main=str_field(business,"accountId");
-    let chosen=[specific,common,channel_account,main].into_iter()
-        .find(|id|!id.is_empty());
+    let historical=has_value(field(order,"confirmedAt"))&&!str_field(order,"businessId").is_empty()
+        &&!flag(order,"directoryAccountIndependent");
+    let chosen=if !str_field(order,"salesChannelId").is_empty()&&!historical{
+        // For a working or newly detached path a tax identity is neither
+        // an account source nor a prerequisite for an explicit path account.
+        let path_account=channel.map(|c|str_field(c,"accountId")).unwrap_or("");
+        channel.and_then(|_|[common,path_account].into_iter().find(|id|!id.is_empty()))
+    }else{
+        // Preserve historical and non-path account ordering.
+        let Some(business)=business else{
+            let path_account=channel.map(|c|str_field(c,"accountId")).unwrap_or("");
+            return Some(channel.and_then(|_|find_by_id(accounts,path_account)));
+        };
+        let business_id=str_field(business,"id");
+        let specific=str_field(field(client,"businessAccountIds"),business_id);
+        let path_account=channel.filter(|c|str_field(c,"businessId")==business_id)
+            .map(|c|str_field(c,"accountId")).unwrap_or("");
+        let main=str_field(business,"accountId");
+        [specific,common,path_account,main].into_iter().find(|id|!id.is_empty())
+    };
     Some(chosen.and_then(|id|find_by_id(accounts,id)))
 }
 
@@ -2770,4 +2796,38 @@ fn current_payment_stage_uses_existing_allocations_not_legacy_flags(){
     assert!(!has_due(&state));
     assert_eq!(state["workflow"]["shipments"][0]["step"],3);
     assert_eq!(state["workflow"]["confirmations"],json!([]));
+}
+
+#[cfg(test)]
+mod v4_directory_account_tests{
+    use super::*;
+
+    #[test]
+    fn detached_paths_admit_orders_and_resolve_explicit_accounts(){
+        let state=json!({"settings":{
+            "accounts":[{"id":"a"},{"id":"partner"},{"id":"manual"},{"id":"business"}],
+            "salesChannels":[{"id":"detached","accountId":"a"},{"id":"linked","accountId":"a","businessId":"b"},
+                {"id":"old","businessId":"b"},{"id":"archived","active":false}],
+            "businessProfiles":[{"id":"b","name":"tax name","accountId":"business"}]
+        }});
+        let client=Value::Null;
+        let mut order=json!({"orderType":"DEALER","salesChannelId":"detached"});
+        assert!(capture_order_directory(&state,&mut order,&client).is_ok());
+        assert!(order.get("businessId").is_none());
+        assert_eq!(str_field(account_for(&state,&Value::Null,&order,&client).unwrap(),"id"),"a");
+        let partner=json!({"preferredAccountId":"partner"});
+        assert_eq!(str_field(account_for(&state,&Value::Null,&order,&partner).unwrap(),"id"),"partner");
+        let manual=json!({"accountMode":"MANUAL","accountId":"manual"});
+        assert_eq!(str_field(account_for(&state,&manual,&order,&partner).unwrap(),"id"),"manual");
+        order["salesChannelId"]=json!("linked");
+        assert_eq!(str_field(account_for(&state,&Value::Null,&order,&client).unwrap(),"id"),"a");
+        order["salesChannelId"]=json!("archived");
+        assert!(capture_order_directory(&state,&mut order,&client).is_err());
+        let mut next=json!({"orderType":"DEALER","salesChannelId":"old"});
+        capture_order_directory(&state,&mut next,&client).unwrap();
+        next["confirmedAt"]=json!("2026-12-20");
+        assert!(account_for(&state,&Value::Null,&next,&client).is_none());
+        let historical=json!({"salesChannelId":"old","businessId":"b","confirmedAt":"2026-12-19"});
+        assert_eq!(str_field(account_for(&state,&Value::Null,&historical,&client).unwrap(),"id"),"business");
+    }
 }

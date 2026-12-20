@@ -51,28 +51,6 @@ pub(crate) fn management_table_checkbox(
     }).inner
 }
 
-/// The standard exclusive selector for a registry table cell. The table
-/// retains selection rules, while this component owns geometry and the glyph.
-pub(crate) fn management_table_radio(
-    ui:&mut Ui,cell:Rect,vertical_area:Rect,selected:bool,enabled:bool,id:impl std::hash::Hash,
-    accessible_label:&str,
-)->Response{
-    let rect=crate::ui_layout::geometry::aligned_rect(management_table_checkbox_rect(
-        cell,vertical_area,ui.spacing().icon_width,ui.spacing().icon_spacing));
-    let clip=ui.clip_rect().intersect(cell).intersect(vertical_area);
-    let mut builder=egui::UiBuilder::new().id_salt(id).aligned_max_rect(rect)
-        .layout(egui::Layout::left_to_right(egui::Align::Center));
-    if !enabled{builder=builder.disabled();}
-    ui.scope_builder(builder,|choice|{
-        choice.restrict_shared_clip(clip);
-        if selected&&enabled&&choice.is_enabled(){crate::highlight::checked_checkbox(choice);}
-        let response=choice.add(egui::RadioButton::new(selected,""));
-        response.widget_info(||egui::WidgetInfo::selected(egui::WidgetType::RadioButton,
-            enabled,selected,accessible_label));
-        response
-    }).inner
-}
-
 /// Shared checkbox control. The caller owns the checked state and its
 /// business transition; enabled state, widget construction and future visual
 /// policy are centralized here.

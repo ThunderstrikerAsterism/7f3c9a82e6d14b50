@@ -1149,7 +1149,7 @@ mod round87_modal_flow_contract_tests {
             ("settings_view",include_str!("../settings_view.rs")),
         ];
         for (name,source) in sources {
-            assert!(source.contains("crate::popup::modal_flow_workspace("),
+            assert!(source.contains("crate::popup::modal_flow_workspace(")||name=="settings_view"&&source.contains("crate::popup::fixed_form_editor_window("),
                 "{name}: shared editor/viewer entry point removed");
         }
     }

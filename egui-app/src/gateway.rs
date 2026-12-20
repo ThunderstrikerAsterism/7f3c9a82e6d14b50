@@ -45,7 +45,7 @@ pub(crate) use bando_data_access::native_rules as rules;
 pub(crate) mod rules;
 #[path = "../../src-tauri/src/business_core/output/mod.rs"]
 pub(crate) mod output;
-pub(crate) use output::{format_automatic_greeting,resolve_automatic_greeting};
+pub(crate) use output::{format_automatic_greeting_for_display,resolve_automatic_greeting};
 #[path = "../../src-tauri/src/business_core/catalog_clients/title_clients.rs"]
 mod native_title_clients;
 
@@ -159,7 +159,7 @@ pub(crate) fn directory_metadata(settings:&Value)->Value{
             // Intake reads the actual policy and provenance. Absence is
             // significant: a null legacy marker/sender is not a valid ID.
             let keys:&[&str]=if key=="salesChannels"{
-                &["policy","showInReception","legacyIntakeRoute","senderId","dispatchLocationIds"]
+                &["policy","showInReception","legacyIntakeRoute","senderId","dispatchLocationIds","intakeSources"]
             }else{&["legacyCatalogKey"]};
             for &field in keys{if let Some(value)=row.get(field){result[field]=value.clone();}}
             result

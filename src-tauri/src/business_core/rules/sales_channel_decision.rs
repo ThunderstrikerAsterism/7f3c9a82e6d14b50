@@ -162,11 +162,13 @@ pub fn reception_sales_channel_decision(state:&Value,order:&Value,client:&Value)
     // authoritative settings transition.
     if let Some(channel)=selected_current_channel(state,order){
         let business=str_field(channel,"businessId");
-        let valid=!auto&&channel["active"]==true&&!business.is_empty()&&businesses.contains(business)&&
+        use super::sales_channel_policy::{ChannelPolicy,read_channel_policy,uses_interview_intake};
+        let valid=!auto&&channel["active"]==true&&
+            (business.is_empty()||businesses.contains(business))&&
             (explicit_business.is_empty()||explicit_business==business)&&
-            !sales_channel_platform_key(channel).is_empty()&&
-            matches!(super::sales_channel_policy::read_channel_policy(channel),
-                Ok(Some(super::sales_channel_policy::ChannelPolicy::Current(_))));
+            (!sales_channel_platform_key(channel).is_empty()||uses_interview_intake(channel))&&
+            matches!(read_channel_policy(channel),Ok(Some(ChannelPolicy::Current(policy)))
+                if policy.explicit_order_type.is_none()||policy.reception_order_type()==str_field(order,"orderType"));
         return if valid{
             json!({"status":"MANUAL","salesChannelId":selected_id,"businessId":business,
                 "candidates":[{"salesChannelId":selected_id,"businessId":business}],"missingProductIds":[]})
@@ -335,4 +337,19 @@ mod frozen_terms_tests{
         assert!(current_order_terms(&state,&order,&client).is_err());
         assert!(legacy_direct_payment(&state,&json!({"orderType":"RETAIL","directShipmentVersion":1})));
     }
+}
+
+#[cfg(test)]
+#[test]
+fn interview_channel_receives_without_business_and_checks_explicit_type(){
+    let state=json!({"settings":{"salesChannels":[{"id":"route","active":true,"intakeSources":["kakao","sms"],
+        "policy":{"version":2,"transactionType":"B2B","orderType":"AGENCY","fulfillmentMethods":["QUICK"],
+        "pricing":"MANUAL_QUOTE","sender":null,"freight":null,"vat":{"enabled":false,"rateBps":1000}}}]}});
+    let mut order=json!({"orderType":"AGENCY","salesChannelId":"route"});
+    let decision=reception_sales_channel_decision(&state,&order,&Value::Null);
+    assert_eq!(decision["status"],"MANUAL");
+    assert_eq!(decision["businessId"],"");
+    assert_eq!(current_reception_policy(&state,&order,&Value::Null).unwrap().unwrap().reception_order_type(),"AGENCY");
+    order["orderType"]=json!("DEALER");
+    assert_eq!(reception_sales_channel_decision(&state,&order,&Value::Null)["status"],"INVALID_SELECTION");
 }

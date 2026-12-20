@@ -988,14 +988,10 @@ impl AutomaticMessageManager {
         let common_text=self.draft_templates.get("paymentGreeting").and_then(Value::as_str);
         // Preview the selected registered channel, including retained disabled
         // channel text. Borrow the existing registry and draft values.
-        let business=row.and_then(|channel|self.settings["settings"]["businessProfiles"].as_array()
-            .into_iter().flatten().find(|business|business["id"]==channel["businessId"]));
-        let channel_text=row.filter(|channel|channel["active"]==false||
-            business.is_some_and(|business|business["active"]!=false))
-            .and_then(|channel|channel["greeting"].as_str());
-        let business_name=business.and_then(|business|business["name"].as_str())
-            .map(str::trim).filter(|name|!name.is_empty());
-        let preview=crate::gateway::format_automatic_greeting(channel_text,common_text,business_name);
+        let channel_text=row.and_then(|channel|channel["greeting"].as_str());
+        let display_name=row.and_then(|channel|channel["customerDisplayName"].as_str());
+        let preview=crate::gateway::format_automatic_greeting_for_display(
+            channel_text,display_name,common_text,None);
         let frame=crate::card::preview_surface_frame();
         let inner=(ui.available_width()-frame.total_margin().sum().x).max(1.0);
         frame.show(ui,|surface|{

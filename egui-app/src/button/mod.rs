@@ -805,7 +805,10 @@ fn navigation_strip(ui:&mut Ui,labels:&[(&str,bool,bool)],kind:NavigationStripKi
                     (_,false)=>ButtonRole::ManagementTab,
                     (NavigationStripKind::Management,true)=>ButtonRole::ActiveManagementTab,
                 };
-                let width=navigation_intrinsic_width(bar,title,role);
+                let width=if wrap&&labels.len()>2&&matches!(kind,NavigationStripKind::Management){
+                    navigation_intrinsic_width(bar,title,ButtonRole::ManagementTab)
+                        .max(navigation_intrinsic_width(bar,title,ButtonRole::ActiveManagementTab))
+                }else{navigation_intrinsic_width(bar,title,role)};
                 if action_with_min_width(bar,title,role,*enabled,width).clicked(){
                     pressed=Some(index);
                 }
@@ -867,7 +870,7 @@ pub(crate) fn management_tabs(ui:&mut Ui,labels:&[(&str,bool,bool)],reveal:Optio
             navigation_strip(slot,labels,NavigationStripKind::Management,false)
         }).1;
     }
-    navigation_strip(ui,labels,NavigationStripKind::Management,false)
+    navigation_strip(ui,labels,NavigationStripKind::Management,labels.len()>2)
 }
 
 pub(crate) fn page_tabs(ui:&mut Ui,labels:&[(&str,bool,bool)])->Option<usize>{

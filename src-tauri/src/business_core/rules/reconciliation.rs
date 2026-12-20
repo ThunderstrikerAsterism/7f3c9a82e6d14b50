@@ -423,7 +423,7 @@ fn draft_delivery_sender<'a>(order:&Value,row:&'a Value)->Option<&'a Value>{
     if has_value(field(order,"confirmedAt")) || flag(order,"pricesLocked"){return None;}
     row.get("deliverySender").filter(|s|super::sender_profile::sender_complete(s))
 }
-fn configured_delivery_sender(state:&Value,order:&Value,row:&Value,origin:&str)->Option<Value>{
+fn configured_delivery_sender(state:&Value,order:&Value,row:&Value)->Option<Value>{
     let base=super::workflow::party(state,order).unwrap_or(&Value::Null);
     if let Some(sender)=draft_delivery_sender(order,row){
         return Some(super::sender_profile::current_sender_snapshot(sender));
@@ -434,15 +434,11 @@ fn configured_delivery_sender(state:&Value,order:&Value,row:&Value,origin:&str)-
     if !matches!(str_field(order,"orderType"),"DEALER"|"RETAIL"){return None;}
     let explicit=str_field(order,"senderId");
     if !explicit.is_empty(){return Some(registered_sender(state,explicit));}
-    let location=rows(field(field(state,"settings"),"dispatchLocations")).iter()
-        .find(|r|str_field(r,"id")==origin);
-    let location_sender=location.map(|r|str_field(r,"senderId")).unwrap_or("");
-    if !location_sender.is_empty(){return Some(registered_sender(state,location_sender));}
     directory_company_sender(state,order)
 }
 
-pub(super) fn delivery_sender_preview(state:&Value,order:&Value,row:&Value,origin:&str)->Value{
-    let sender=configured_delivery_sender(state,order,row,origin)
+pub(super) fn delivery_sender_preview(state:&Value,order:&Value,row:&Value,_origin:&str)->Value{
+    let sender=configured_delivery_sender(state,order,row)
         .unwrap_or_else(||sender_for_confirmation(state,order));
     let source=if row["deliverySender"].is_object(){"직접 입력"}
         else if !str_field(row,"senderId").is_empty()||!str_field(order,"senderId").is_empty(){"등록 송하인"}
@@ -473,7 +469,7 @@ pub(super) fn delivery_sender_snapshots(state:&Value,order:&Value)->Option<Value
     for row in rows(field(order,"recipients")){
         let mut by_origin=serde_json::Map::new();
         for origin in delivery_origins(row){
-            let sender=configured_delivery_sender(state,order,row,origin);
+            let sender=configured_delivery_sender(state,order,row);
             configured|=sender.is_some();
             by_origin.insert(origin.to_owned(),sender.unwrap_or_else(||sender_for_confirmation(state,order)));
         }
@@ -495,7 +491,7 @@ pub(super) fn sender_for_recipient(state:&Value,order:&Value,row:&Value)->Value{
     if let Some(origin)=delivery_origins(row).first(){
         if let Some(sender)=frozen_delivery_sender(order,row,origin){return sender;}
         if !has_value(field(order,"confirmedAt"))&&!has_value(field(order,"senderSnapshot")){
-            if let Some(sender)=configured_delivery_sender(state,order,row,origin){return sender;}
+            if let Some(sender)=configured_delivery_sender(state,order,row){return sender;}
         }
     }
     sender_for(state,order)

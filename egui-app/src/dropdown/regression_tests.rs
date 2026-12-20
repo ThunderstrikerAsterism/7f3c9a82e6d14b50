@@ -167,7 +167,7 @@ mod management_dropdown_unification_tests {
                 +if name=="client_manager"{
                     // Client forms use the shared field wrapper around the same dropdown.
                     let owner=include_str!("../settings_layout.rs").split_once("fn form_selection_controls").unwrap().1
-                        .split_once("fn form_checkbox_controls").unwrap().0;
+                        .split_once("fn form_money_sentence_controls").unwrap().0;
                     assert!(owner.contains("crate::dropdown::management_dropdown("));
                     source.matches("settings_layout::form_selection_controls(").count()
                 }else{0};

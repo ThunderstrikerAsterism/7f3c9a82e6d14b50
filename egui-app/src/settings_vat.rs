@@ -1,5 +1,6 @@
 //! Sales-channel VAT sentences and non-persistent calculation preview.
 use crate::{button, dropdown, input, popup, table, theme, typography};
+#[cfg(test)]
 use crate::ui_layout::geometry::{CardWidthPolicy, UiWidthPolicyExt};
 use eframe::egui::{self, Align, Layout, Ui};
 use serde_json::{json, Value};
@@ -58,6 +59,7 @@ fn sentence(ui: &mut Ui, id: &str, prefix: &str, value: &mut bool, options: [&st
     }).inner
 }
 
+#[cfg(test)]
 fn vat_card(ui: &mut Ui, body: impl FnOnce(&mut Ui) -> bool) -> egui::InnerResponse<bool> {
     crate::card::measured_management_section_card(ui, |ui| {
         ui.apply_shared_width(CardWidthPolicy::FillAvailable, ui.available_width());
@@ -66,7 +68,8 @@ fn vat_card(ui: &mut Ui, body: impl FnOnce(&mut Ui) -> bool) -> egui::InnerRespo
 }
 
 /// Existing routes remain byte-for-byte unchanged until an actual option changes.
-pub(super) fn controls(ui: &mut Ui, policy: &mut Value, preview: &mut VatExampleDisclosure) {
+#[cfg(test)]
+fn controls(ui: &mut Ui, policy: &mut Value, preview: &mut VatExampleDisclosure) {
     let mut choices = VatChoices::from_policy(policy);
     popup::modal_form_row_spacing(ui);
     let input_labels = ["포함되지 않은", "포함된"];
@@ -93,15 +96,45 @@ pub(super) fn controls(ui: &mut Ui, policy: &mut Value, preview: &mut VatExample
         preview.example = None;
     }
     ui.add_space(theme::SPACE_8);
-    preview.show(ui, choices, policy["vat"]["rateBps"].as_i64().unwrap_or(1000));
+    preview.show(ui, choices, policy["vat"]["rateBps"].as_i64().unwrap_or(1000),false);
 }
 
-pub(super) fn configure_new_channel(policy: &mut Value) {
-    if !policy["vat"]["lineRules"].is_object() {
-        VatChoices::from_policy(policy).write(policy);
+
+fn interview_controls(ui:&mut Ui, policy:&mut Value, preview:&mut VatExampleDisclosure, freight:bool) {
+    let mut choices = VatChoices::from_policy(policy);
+    popup::modal_form_row_spacing(ui);
+    let (input_key,charge_key,input_prefix,charge_prefix,input,charge) = if freight {
+        ("vat-freight-input","vat-freight-charge","운임표에 적힌 금액은",
+          "운임을 청구할 때는", &mut choices.freight_input_included, &mut choices.freight_default_included)
+    }else{
+        ("vat-product-input","vat-product-charge","가격표에 적힌 금액은",
+          "따로 합의한 가격이 없다면", &mut choices.item_input_included, &mut choices.item_default_included)
+    };
+    let input_changed=sentence(ui,input_key,input_prefix,input,
+        ["부가세 별도입니다.","부가세 포함입니다."],"");
+    let charge_labels=if *input{
+        ["포함된 부가세를 빼고 청구합니다.","적힌 금액 그대로 청구합니다."]
+    }else{
+        ["적힌 금액 그대로 청구합니다.","부가세를 더해 청구합니다."]
+    };
+    let charge_changed=sentence(ui,charge_key,charge_prefix,charge,charge_labels,"");
+    if input_changed||charge_changed{
+        choices.write(policy);
+        policy["vat"]["lineRules"]["chargeByTradeMode"]=json!(true);
+        preview.example=None;
     }
 }
-
+pub(super) fn interview_product(ui:&mut Ui, policy:&mut Value, preview:&mut VatExampleDisclosure) {
+    interview_controls(ui,policy,preview,false);
+}
+pub(super) fn interview_freight(ui:&mut Ui, policy:&mut Value, preview:&mut VatExampleDisclosure) {
+    interview_controls(ui,policy,preview,true);
+}
+pub(super) fn interview_preview(ui:&mut Ui,policy:&Value,preview:&mut VatExampleDisclosure) {
+    ui.add_space(theme::SPACE_8);
+    preview.show(ui,VatChoices::from_policy(policy),policy["vat"]["rateBps"].as_i64().unwrap_or(1000),
+        policy["vat"]["lineRules"]["chargeByTradeMode"]==true);
+}
 struct ExampleRow {
     input: String,
     input_included: bool,
@@ -114,10 +147,15 @@ impl ExampleRow {
     fn new(input_included: bool, transaction_included: bool) -> Self {
         Self { input: "3,000".into(), input_included, transaction_included }
     }
-    fn quote(&self, rate: i64) -> Option<(i64, i64, i64)> {
+    #[cfg(test)]
+    fn quote(&self, rate: i64) -> Option<(i64, i64, i64)> {self.quote_by_mode(rate,false)}
+    fn quote_by_mode(&self, rate:i64,charge_by_trade_mode:bool) -> Option<(i64, i64, i64)> {
         let amount = input::parse_money_input(&self.input).filter(|n| *n <= MAX_EXAMPLE_INPUT)?;
-        bando_data_access::native_rules::line_vat_amounts(amount, self.input_included,
-            self.transaction_included, rate)
+        if charge_by_trade_mode{
+            bando_data_access::native_rules::line_vat_charge_amounts(amount,self.input_included,self.transaction_included,rate)
+        }else{
+            bando_data_access::native_rules::line_vat_amounts(amount,self.input_included,self.transaction_included,rate)
+        }
     }
 }
 
@@ -129,7 +167,7 @@ pub(super) struct VatExampleDisclosure {
 }
 
 impl VatExampleDisclosure {
-    fn show(&mut self, ui: &mut Ui, choices: VatChoices, rate: i64) {
+    fn show(&mut self, ui: &mut Ui, choices: VatChoices, rate: i64,charge_by_trade_mode:bool) {
         let salt = "channel-vat-example-disclosure";
         if !self.initialized {
             let id = ui.make_persistent_id(salt);
@@ -142,7 +180,7 @@ impl VatExampleDisclosure {
             .id_salt(salt)
             .default_open(false)
             .show_unindented(ui, |ui| {
-                self.example.get_or_insert_with(|| VatExample::new(choices, rate)).show_table(ui);
+                self.example.get_or_insert_with(|| VatExample::configured(choices, rate,charge_by_trade_mode)).show_table(ui);
             });
     }
 }
@@ -150,6 +188,7 @@ impl VatExampleDisclosure {
 struct VatExample {
     rows: [ExampleRow; 2],
     rate: i64,
+    charge_by_trade_mode:bool,
 }
 
 fn won(value: i64) -> String {
@@ -157,11 +196,13 @@ fn won(value: i64) -> String {
 }
 
 impl VatExample {
-    fn new(choices: VatChoices, rate: i64) -> Self {
+    #[cfg(test)]
+    fn new(choices: VatChoices,rate:i64)->Self {Self::configured(choices,rate,false)}
+    fn configured(choices: VatChoices, rate: i64,charge_by_trade_mode:bool) -> Self {
         Self {
             rows: [ExampleRow::new(choices.item_input_included, choices.item_default_included),
                 ExampleRow::new(choices.freight_input_included, choices.freight_default_included)],
-            rate,
+            rate,charge_by_trade_mode,
         }
     }
 
@@ -190,13 +231,13 @@ impl VatExample {
                 if let Some(index) = table::joined_choice_cell(row, ("vat-example-mode", index), mode, rect, &options) {
                     entry.transaction_included = index == 1;
                 }
-                let values = entry.quote(self.rate).map(|(transaction, tax, gross)| [transaction, tax, gross]);
+                let values = entry.quote_by_mode(self.rate,self.charge_by_trade_mode).map(|(transaction, tax, gross)| [transaction, tax, gross]);
                 for (index, cell) in [transaction, tax, gross].into_iter().enumerate() {
                     let amount = values.map(|values| won(values[index])).unwrap_or_else(|| "—".into());
                     table::worksheet_money_text(row, cell, &amount, theme::TextState::Normal);
                 }
             });
-        let amount = self.rows[0].quote(self.rate).zip(self.rows[1].quote(self.rate))
+        let amount = self.rows[0].quote_by_mode(self.rate,self.charge_by_trade_mode).zip(self.rows[1].quote_by_mode(self.rate,self.charge_by_trade_mode))
             .and_then(|(a, b)| a.2.checked_add(b.2)).map(won).unwrap_or_else(|| "—".into());
         ui.add_space(theme::SPACE_12);
         let height = theme::MANAGEMENT_COMPACT_ROW_HEIGHT;
@@ -312,15 +353,11 @@ mod tests {
             let output=ctx.run(egui::RawInput{screen_rect:Some(screen),..Default::default()},|ctx|{
                 egui::CentralPanel::default().show(ctx,|ui|{
                     popup::modal_form_row_spacing(ui);
-                    let mut selected="client".to_owned();
-                    super::super::settings_layout::channel_sender_sentence(ui,"주문 거래처",&mut selected,
-                        &[("client".to_owned(),"주문 거래처".to_owned())]);
                     super::super::show_channel_free_parcel_controls(ui,&mut row);
                 });
             });
             let labels=painted_labels(&output,screen);
             for (prefix, fragments) in [
-                ("택배송장에 기본으로 표시할 송하인은", &["주문 거래처","입니다."][..]),
                 ("택배 무료배송 정책", &["없음"][..]),
             ] {
                 let before=labels.iter().find(|l|l.text==prefix).expect(prefix);
