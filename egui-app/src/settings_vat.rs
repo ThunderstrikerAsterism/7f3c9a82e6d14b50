@@ -3,7 +3,7 @@ use crate::{button, input, popup, table, theme, typography};
 #[cfg(test)]
 use crate::dropdown;
 use crate::ui_layout::geometry::{CardWidthPolicy, UiWidthPolicyExt};
-use eframe::egui::{self, Align, Layout, Ui};
+use eframe::egui::{self, Ui};
 use serde_json::{json, Value};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -164,7 +164,7 @@ pub(super) fn interview_preview(ui:&mut Ui,policy:&Value,preview:&mut VatExample
     let scope=if freight{ExampleScope::Both}else{ExampleScope::Product};
     let trigger=button::action(ui,"계산 예시 보기",crate::theme::ButtonRole::Standard,true);
     crate::overlay::show_menu(&trigger,None,|popup|{
-        let width=(popup.ctx().content_rect().width()-theme::SPACE_24).clamp(1.0,620.0);
+        let width=(popup.ctx().content_rect().width()-theme::SPACE_24).clamp(1.0,700.0);
         popup.apply_shared_width(CardWidthPolicy::Fixed,width);
         preview.example.get_or_insert_with(||VatExample::configured(
             VatChoices::from_policy(policy),policy["vat"]["rateBps"].as_i64().unwrap_or(1000),
@@ -261,11 +261,13 @@ impl VatExample {
         let mode_width = table::joined_choice_cell_min_width(ui, trade_labels).max(108.0);
         let columns = table::RegistryColumns::balanced_text([40.0, 100.0, mode_width, 109.0, 100.0, 116.0], 1)
             .left_text_headings();
+        let mut gross_column = egui::Rect::NOTHING;
         table::registry_table_reserved_rows(ui, "channel-vat-example-rows",
             ["구분", "입력 금액 (원)", "거래 방식", "거래 금액", "부가세", "합계"],
             columns, indices.len(), indices.len(), None, |_| table::RowTone::SelectedIf(false),
             |row, [name, amount, mode, transaction, tax, gross], row_index, rect| {
-                let index=indices[row_index];
+                let index = indices[row_index];
+                gross_column = gross;
                 let entry = &mut self.rows[index];
                 table::registry_cell(row, name, ["상품", "운임"][index], Text, false, ("vat-example-name", index));
                 table::worksheet_money_cell(row, ("vat-example-input", index), amount, rect, true, |editor| {
@@ -287,20 +289,23 @@ impl VatExample {
                     table::worksheet_money_text(row, cell, &amount, theme::TextState::Normal);
                 }
             });
-        let amount = indices.iter().try_fold(0_i64,|total,&index|
-            total.checked_add(self.rows[index].quote_by_mode(self.rate,self.charge_by_trade_mode)?.2))
+        let total = indices.iter().try_fold(0_i64, |total, &index|
+            total.checked_add(self.rows[index].quote_by_mode(self.rate, self.charge_by_trade_mode)?.2))
             .map(won).unwrap_or_else(|| "—".into());
-        ui.add_space(theme::SPACE_12);
+        ui.add_space(theme::SPACE_8);
         let height = theme::MANAGEMENT_COMPACT_ROW_HEIGHT;
         let width = ui.available_width();
         crate::ui_layout::fixed_row(ui, egui::vec2(width, height),
-            Layout::right_to_left(Align::Center), |line| {
-                crate::ui_layout::fixed_row(line, egui::vec2(134.0, height),
-                    Layout::right_to_left(Align::Center), |amount_slot| {
-                        amount_slot.label(typography::inline_body_money("", &amount));
+            egui::Layout::left_to_right(egui::Align::Center), |line| {
+                if !gross_column.is_positive() { return; }
+                let bounds = line.max_rect();
+                let amount_cell = egui::Rect::from_x_y_ranges(gross_column.x_range(), bounds.y_range());
+                let label_width = (amount_cell.left() - bounds.left() - theme::SPACE_8).max(0.0);
+                crate::ui_layout::fixed_row(line, egui::vec2(label_width, height),
+                    egui::Layout::right_to_left(egui::Align::Center), |label_slot| {
+                        label_slot.label(typography::body("고객에게 청구하는 총 금액"));
                     });
-                line.add_space(theme::SPACE_8);
-                line.label(typography::body("고객에게 청구하는 총 금액"));
+                table::worksheet_money_text(line, amount_cell, &total, theme::TextState::Normal);
             });
     }
 }
@@ -645,7 +650,14 @@ mod tests {
             }
             assert!(!painted_text_rects(&open,"상품").is_empty());
             assert_eq!(!painted_text_rects(&open,"운임").is_empty(),freight);
-            assert!(!painted_text_rects(&open,if freight{"6,300원"}else{"3,000원"}).is_empty());
+            let total = if freight {"6,300원"} else {"3,000원"};
+            let footer = painted_text_rects(&open, total).into_iter()
+                .max_by(|(a, _), (b, _)| a.center().y.total_cmp(&b.center().y)).unwrap();
+            let gross = painted_text_rects(&open, "3,000원").into_iter()
+                .filter(|(cell, _)| cell.center().y < footer.0.center().y)
+                .map(|(cell, _)| cell.right()).fold(f32::NEG_INFINITY, f32::max);
+            assert!((footer.0.right() - gross).abs() <= 0.5, "total must share the gross column right edge");
+            assert!(footer.1.expand(0.5).contains_rect(footer.0), "total must not be clipped");
             let outside=egui::pos2(950.0,420.0);
             let _=render(vec![egui::Event::PointerMoved(outside),click(outside,true)]);
             let _=render(vec![click(outside,false)]);
