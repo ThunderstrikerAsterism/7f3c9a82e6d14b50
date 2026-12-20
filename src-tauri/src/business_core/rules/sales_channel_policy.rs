@@ -484,7 +484,7 @@ pub struct CurrentSalesChannelPolicy{
 
     pub fulfillment_methods:FulfillmentMethods,
     pub pricing:PricingPolicy,
-    pub respect_client_special_prices:bool,
+    pub respect_client_special_prices:Option<bool>,
     pub sender:Option<SenderPolicy>,
     pub freight:Option<FreightPolicy>,
     pub vat:VatPolicy,
@@ -528,7 +528,7 @@ impl CurrentSalesChannelPolicy{
         };
         let freight=if value["freight"].is_null(){None}else{Some(parse_freight(value)?)};
         let policy=Self{transaction_type,explicit_order_type,fulfillment_methods,pricing:parse_pricing(value,true)?,
-            respect_client_special_prices:value["pricing"]["respectClientSpecialPrices"]==true,
+            respect_client_special_prices:value["pricing"]["respectClientSpecialPrices"].as_bool(),
             sender,freight,vat:parse_vat(value)?};
         policy.validate()?;
         Ok(policy)
@@ -558,7 +558,7 @@ impl CurrentSalesChannelPolicy{
         }
         if self.vat.rate_bps>10_000{return Err("부가세율이 허용 범위를 벗어났습니다.".into());}
         if let PricingPolicy::RegisteredTier(id)=&self.pricing{reference_id(&json!(id))?;}
-        else if self.respect_client_special_prices{
+        else if self.respect_client_special_prices.is_some(){
             return Err("거래처별 가격 설정을 확인하세요.".into());
         }
         if let Some(freight)=&self.freight{freight.validate()?;}
@@ -579,7 +579,9 @@ impl CurrentSalesChannelPolicy{
             "vat":self.vat.to_value()});
         self.fulfillment_methods.write_to(&mut value);
         if let Some(order_type)=self.explicit_order_type{value["orderType"]=json!(order_type);}
-        if self.respect_client_special_prices{value["pricing"]["respectClientSpecialPrices"]=json!(true);}
+        if let Some(respect)=self.respect_client_special_prices{
+            value["pricing"]["respectClientSpecialPrices"]=json!(respect);
+        }
 
         Ok(value)
     }
@@ -794,7 +796,7 @@ pub fn current_legacy_template_policy(key:&str)->Result<CurrentSalesChannelPolic
         explicit_order_type:None,
         fulfillment_methods:FulfillmentMethods::legacy_intake_default(key),
         pricing:template.pricing,
-        respect_client_special_prices:false,
+        respect_client_special_prices:None,
         sender:Some(if key=="AGENCY"{SenderPolicy::RecognizedClient}else{SenderPolicy::RegisteredSender}),
         freight:Some(template.freight),vat:template.vat,
     })
@@ -1071,13 +1073,17 @@ mod interview_policy_tests{
             "respectClientSpecialPrices":true},"sender":null,"freight":null,
             "vat":{"enabled":false,"rateBps":1000}});
         let parsed=CurrentSalesChannelPolicy::parse(&policy).unwrap();
-        assert!(parsed.respect_client_special_prices);
+        assert_eq!(parsed.respect_client_special_prices,Some(true));
+        assert_eq!(parsed.to_value().unwrap(),policy);
+        policy["pricing"]["respectClientSpecialPrices"]=json!(false);
+        let parsed=CurrentSalesChannelPolicy::parse(&policy).unwrap();
+        assert_eq!(parsed.respect_client_special_prices,Some(false));
         assert_eq!(parsed.to_value().unwrap(),policy);
         policy["pricing"]["respectClientSpecialPrices"]=json!("yes");
         assert!(CurrentSalesChannelPolicy::parse(&policy).is_err());
         policy["pricing"].as_object_mut().unwrap().remove("respectClientSpecialPrices");
         let parsed=CurrentSalesChannelPolicy::parse(&policy).unwrap();
-        assert!(!parsed.respect_client_special_prices);
+        assert_eq!(parsed.respect_client_special_prices,None);
         assert_eq!(parsed.to_value().unwrap(),policy);
     }
 

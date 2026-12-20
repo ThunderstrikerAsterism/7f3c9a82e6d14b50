@@ -404,14 +404,16 @@ pub(super) fn reprice_order(payload: &Value) -> Result<Value, String> {
                 continue;
             }
             if let Some(product) = find_by_id(products, &pid) {
-                use super::sales_channel_policy::PricingPolicy;
+                use super::sales_channel_policy::{PricingPolicy,TransactionType};
                 let unit_price = match current.as_ref().map(|p|&p.pricing){
                     Some(PricingPolicy::ClientTier)=>resolve_unit_price(product,&vid,client)?,
                     Some(PricingPolicy::ManualQuote)=>Value::Null,
                     Some(PricingPolicy::RetailPrice)=>super::direct_shipment_policy::catalog_price(product,&vid),
                     Some(PricingPolicy::RegisteredTier(id))=>{
                         let variant=rows(field(product,"variants")).iter().find(|v|str_field(v,"id")==vid);
-                        let special=current.as_ref().filter(|p|p.respect_client_special_prices)
+                        // Restore legacy B2B special-price priority when the route has no override.
+                        let special=current.as_ref().filter(|p|
+                            p.respect_client_special_prices.unwrap_or(p.transaction_type==TransactionType::B2B))
                             .filter(|_|!str_field(client,"id").is_empty()&&str_field(client,"tier")=="special")
                             .and_then(|_|client_special_price(variant,&vid,client))
                             .and_then(safe).filter(|n|*n>0);
@@ -1319,8 +1321,8 @@ mod current_channel_pricing_tests{
         let mut order=order();
         let client=json!({"id":"c","tier":"special","overrides":{"v":12345}});
         for (pricing,expected) in [(json!("CLIENT_TIER"),12345),
-            (json!("RETAIL_PRICE"),35000),(json!({"kind":"REGISTERED_TIER","tierId":"retail"}),35000),
-            (json!({"kind":"REGISTERED_TIER","tierId":"semi"}),20000)]{
+            (json!("RETAIL_PRICE"),35000),(json!({"kind":"REGISTERED_TIER","tierId":"retail"}),12345),
+            (json!({"kind":"REGISTERED_TIER","tierId":"semi"}),12345)]{
             state["settings"]["salesChannels"][0]["policy"]["pricing"]=pricing;
             let result=quote(&state,&order,&client).unwrap();
             let items=&result["order"]["recipients"][0]["items"];
@@ -1339,18 +1341,33 @@ mod current_channel_pricing_tests{
         assert!(quote(&state,&order,&client).unwrap()["order"]["recipients"][0]["items"][0]["unitPrice"].is_null());
     }
     #[test]
-    fn route_price_tier_only_respects_explicit_special_prices_when_enabled(){
+    fn registered_b2b_route_uses_special_price_by_default_and_keeps_fallback(){
         let mut state=state();
         let order=order();
-        state["settings"]["salesChannels"][0]["policy"]["pricing"]=
-            json!({"kind":"REGISTERED_TIER","tierId":"semi","respectClientSpecialPrices":true});
+        state["products"][0]["variants"][0]["legacyIds"]=json!(["old-v"]);
+        let pricing=json!({"kind":"REGISTERED_TIER","tierId":"semi"});
+        state["settings"]["salesChannels"][0]["policy"]["pricing"]=pricing.clone();
         for (client,expected) in [
-            (json!({"id":"c","tier":"special","overrides":{"v":12345}}),12345),
+            (json!({"id":"c","tier":"special","overrides":{"v":12345,"old-v":13000}}),12345),
+            (json!({"id":"c","tier":"special","overrides":{"old-v":13000}}),13000),
             (json!({"id":"c","tier":"special","overrides":{}}),20000),
-            (json!({"id":"c","tier":"wholesale","overrides":{"v":12345}}),20000)
+            (json!({"id":"c","tier":"special","overrides":{"v":0}}),20000),
+            (json!({"id":"c","tier":"wholesale","overrides":{"v":12345}}),20000),
+            (Value::Null,20000)
         ]{
+            let result=quote(&state,&order,&client).unwrap();
+            let items=&result["order"]["recipients"][0]["items"];
+            assert_eq!(items[0]["unitPrice"],expected);
+            assert_eq!(items[1]["unitPrice"],0);
+        }
+        let client=json!({"id":"c","tier":"special","overrides":{"v":12345}});
+        for (respect,expected) in [(false,20000),(true,12345)]{
+            state["settings"]["salesChannels"][0]["policy"]["pricing"]["respectClientSpecialPrices"]=json!(respect);
             assert_eq!(quote(&state,&order,&client).unwrap()["order"]["recipients"][0]["items"][0]["unitPrice"],expected);
         }
+        state["settings"]["salesChannels"][0]["policy"]["transactionType"]=json!("B2C");
+        state["settings"]["salesChannels"][0]["policy"]["pricing"]=pricing;
+        assert_eq!(quote(&state,&order,&client).unwrap()["order"]["recipients"][0]["items"][0]["unitPrice"],20000);
     }
     #[test]
     fn invalid_current_identity_does_not_fall_back_and_frozen_order_is_unchanged(){
