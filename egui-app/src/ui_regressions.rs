@@ -1772,7 +1772,7 @@ pub(crate) mod general_screen_geometry_tests {
         assert_eq!(page.geometry_current_channel_state().1.unwrap().0,0);
         assert!(painted_text_rects(&draw(&mut page,vec![]).0,"주문 파일을 불러옵니다.").is_empty());
         click(&mut page,"선택 완료");
-        click(&mut page,"2  출고 및 배송");
+        click(&mut page,"2  출고지");
         assert_eq!(page.geometry_current_channel_state().1.unwrap().0,0);
         let (registration,question_geometry)=draw(&mut page,vec![]);
         assert_blocks(&question_geometry,4);
@@ -1920,7 +1920,7 @@ pub(crate) mod general_screen_geometry_tests {
         }
         click(&mut page,"3  가격 및 결제");
         assert_eq!(page.geometry_current_channel_state().1.unwrap().0,2);
-        click(&mut page,"1  주문 받기");
+        click(&mut page,"1  주문 접수");
         assert_eq!(page.geometry_current_channel_state().1.unwrap().0,0);
         assert_eq!(page.geometry_current_channel_state().1.unwrap().1["registrationMethods"],serde_json::json!(["file"]));
         click(&mut page,"취소");
@@ -1974,9 +1974,9 @@ pub(crate) mod general_screen_geometry_tests {
         let saved=rows.clone();
         page.geometry_reopen_last_current_channel();
         for _ in 0..4{let _=draw(&mut page,vec![]);}
-        click(&mut page,"4  마무리");
+        click(&mut page,"4  이름 설정");
         assert_eq!(page.geometry_current_channel_state().1.unwrap().0,3);
-        click(&mut page,"1  주문 받기");
+        click(&mut page,"1  주문 접수");
         assert_eq!(page.geometry_current_channel_state().1.unwrap().1["registrationMethods"],serde_json::json!(["direct"]));
         click(&mut page,"취소");
         assert_eq!(page.geometry_current_channel_state().0,&saved);

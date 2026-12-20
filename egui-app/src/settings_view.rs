@@ -2512,7 +2512,7 @@ impl SettingsView{
 
                             let before=modal.row.clone();
                             let editing=original.is_some();
-                            let tabs=["1  주문 받기","2  출고 및 배송","3  가격 및 결제","4  마무리"];
+                            let tabs=["1  주문 접수","2  출고지","3  가격 및 결제","4  이름 설정"];
                             let tabs=std::array::from_fn::<_,4,_>(|index|{
                                 let selected=modal.tab==index;
                                 (tabs[index],selected,editing||selected||index<=modal.unlocked_tab.min(channel_ready_through(modal)))
