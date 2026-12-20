@@ -1919,6 +1919,15 @@ pub fn sales_channel_error(settings:&Value,rows:&[Value],row:&Value)->Option<&'s
     if row.get("intakeSources").is_some()&&!interview{
         return Some("주문을 받는 곳을 확인하세요.");
     }
+    if interview&&old.is_none_or(|r|r.get("intakeSources")!=row.get("intakeSources")){
+        let sources=row["intakeSources"].as_array().expect("validated order sources");
+        if sources.iter().filter(|source|matches!(source.as_str(),Some("cafe24"|"smartstore"|"coupang"|"online"))).count()>1{
+            return Some("판매 경로마다 온라인 쇼핑몰을 하나만 선택하세요.");
+        }
+        if sources.iter().any(|source|source=="online")&&dispatch_text(row,"onlineMallName").trim().is_empty(){
+            return Some("쇼핑몰 이름을 입력하세요.");
+        }
+    }
     if !interview&&platform.is_empty()&&old.is_none_or(|r|sales_channel_platform_key(r)!=platform){
         return Some("플랫폼을 선택하세요.");
     }
@@ -2304,6 +2313,14 @@ fn interview_channel_validates_multiple_intake_sources_and_businessless_existing
         &json!({"salesChannels":state["settings"]["salesChannels"]})).unwrap();
     assert_eq!(saved["settings"]["salesChannels"],next["salesChannels"]);
     next["salesChannels"][0]["name"]=json!("Route renamed");
+    assert_eq!(validate_sales_channel_transition(&saved,&next),Ok(()));
+    next["salesChannels"][0]["intakeSources"]=json!(["sms","cafe24","coupang"]);
+    assert!(validate_sales_channel_transition(&saved,&next).is_err());
+    let legacy=json!({"settings":next.clone(),"orders":[]});
+    assert!(validate_sales_channel_transition(&legacy,&next).is_ok());
+    next["salesChannels"][0]["intakeSources"]=json!(["sms","online"]);
+    assert!(validate_sales_channel_transition(&saved,&next).is_err());
+    next["salesChannels"][0]["onlineMallName"]=json!("별무리상사");
     assert_eq!(validate_sales_channel_transition(&saved,&next),Ok(()));
     next["salesChannels"][0]["intakeSources"]=json!(["sms","sms"]);
     assert!(validate_sales_channel_transition(&saved,&next).is_err());

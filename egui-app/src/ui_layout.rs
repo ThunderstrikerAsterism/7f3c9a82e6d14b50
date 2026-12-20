@@ -282,6 +282,13 @@ pub(crate) fn fixed_row<R>(ui:&mut Ui,size:Vec2,layout:Layout,add_contents:impl 
     result
 }
 
+pub(crate) fn interview_multiselect_footer(ui:&mut Ui,complete:&mut bool,ready:bool){
+    let size=egui::vec2(ui.available_width(),theme::ACTION_STANDARD_HEIGHT);
+    fixed_row(ui,size,Layout::right_to_left(Align::Center),|ui|{
+        if *complete{ui.label(crate::typography::body("선택을 완료했습니다."));}
+        else if crate::button::action(ui,"선택 완료",theme::ButtonRole::Standard,ready).clicked(){*complete=true;}
+    });
+}
 /// Fixed result viewport uses the shared scrollbar owner.
 pub(crate) fn fixed_result_viewport<R>(
     ui:&mut Ui,id:&str,height:f32,render:impl FnOnce(&mut Ui)->R

@@ -1565,7 +1565,7 @@ pub(crate) mod general_screen_geometry_tests {
                             assert_rect_geometry("maximum body",form.outer,b,0.5);
                             assert_rect_geometry("maximum footer",footer,f,0.5);
                         }else{baseline=Some((header,form.outer,footer));}
-                        for sample in samples.iter().filter(|s|matches!(s.role,"editor section group"|"settings editor status")
+                        for sample in samples.iter().filter(|s|matches!(s.role,"editor section group"|"editor interview question"|"settings editor status")
                             ||s.form.is_some()&&matches!(s.role,"input"|"dropdown"|"button"|"checkbox")){
                             assert!(form.inner.expand(0.5).contains_rect(sample.rect)
                                 &&sample.clip.expand(0.5).contains_rect(sample.rect),
@@ -1701,7 +1701,7 @@ pub(crate) mod general_screen_geometry_tests {
         for _ in 0..4{let _=draw(&mut page,vec![]);}
         let (initial,geometry)=draw(&mut page,vec![]);
         let form=geometry.iter().find(|sample|sample.role=="stable form viewport").and_then(|s|s.form).unwrap().outer;
-        let original_heading=painted_text_rects(&initial,"거래 형태")[0].0;
+        let original_heading=painted_text_rects(&initial,"이 판매 경로에서는")[0].0;
         assert!(painted_text_rects(&initial,"판매 경로 이름").is_empty());
         assert!(painted_text_rects(&initial,"적용").is_empty());
         assert!(page.geometry_current_channel_state().1.is_some());
@@ -1710,18 +1710,43 @@ pub(crate) mod general_screen_geometry_tests {
         let (sources,geometry)=draw(&mut page,vec![]);
         let after=geometry.iter().find(|sample|sample.role=="stable form viewport").and_then(|s|s.form).unwrap().outer;
         assert_rect_geometry("source reveal retains modal slot",form,after,0.5);
-        assert_rect_geometry("source reveal retains first question",original_heading,painted_text_rects(&sources,"거래 형태")[0].0,0.5);
-        click(&mut page,"카카오톡");
-        click(&mut page,"문자");
+        assert_rect_geometry("source reveal retains first question",original_heading,painted_text_rects(&sources,"이 판매 경로에서는")[0].0,0.5);
+        assert!(painted_text_rects(&sources,"어느 쇼핑몰에서 받나요?").is_empty());
+        assert!(painted_text_rects(&sources,"카페24 자사몰에서 받습니다.").is_empty());
+        let footer=painted_text_rects(&sources,"선택 완료")[0].0;
+        let manual_rows=["카카오톡으로 받습니다.","문자로 받습니다.","전화로 받습니다.","대면으로 받습니다.",
+            "종이 발주서나 쪽지로 받습니다.","이메일로 받습니다.","온라인 쇼핑몰에서 받습니다."];
+        let fixed_names=["이 판매 경로에서는","이 경로의 주문은 어디에서 받습니까?","여러 개 선택 가능","취소","다음","닫기"];
+        let assert_persistent=|output:&egui::FullOutput|{
+            assert_rect_geometry("shop field retains selection footer",footer,
+                painted_text_rects(output,"선택 완료")[0].0,0.5);
+            for label in manual_rows.iter().chain(fixed_names.iter()){
+                assert_rect_geometry(label,painted_text_rects(&sources,label)[0].0,painted_text_rects(output,label)[0].0,0.5);
+            }
+        };
+        click(&mut page,"온라인 쇼핑몰에서 받습니다.");
+        assert_persistent(&draw(&mut page,vec![]).0);
+        click(&mut page,"어느 쇼핑몰에서 받나요?");
+        click(&mut page,"카페24 자사몰에서 받습니다.");
+        assert_persistent(&draw(&mut page,vec![]).0);
+        click(&mut page,"카페24 자사몰에서 받습니다.");
+        click(&mut page,"쿠팡에서 받습니다.");
+        assert_eq!(page.geometry_current_channel_state().1.unwrap().1["intakeSources"],serde_json::json!(["coupang"]));
+        click(&mut page,"온라인 쇼핑몰에서 받습니다.");
+        click(&mut page,"카카오톡으로 받습니다.");
+        click(&mut page,"문자로 받습니다.");
         assert_eq!(page.geometry_current_channel_state().1.unwrap().1["intakeSources"],serde_json::json!(["kakao","sms"]));
         assert_eq!(page.geometry_current_channel_state().1.unwrap().0,0);
         assert!(painted_text_rects(&draw(&mut page,vec![]).0,"주문 파일을 불러옵니다.").is_empty());
         click(&mut page,"선택 완료");
-        click(&mut page,"가격 및 결제");
+        click(&mut page,"2  가격 및 결제");
         click(&mut page,"다음");
         assert_eq!(page.geometry_current_channel_state().1.unwrap().0,0);
         click(&mut page,"주문 파일을 불러옵니다.");
         assert_eq!(page.geometry_current_channel_state().1.unwrap().1["registrationMethods"],serde_json::json!(["file"]));
+        click(&mut page,"다음");
+        assert_eq!(page.geometry_current_channel_state().1.unwrap().0,0);
+        click(&mut page,"선택 완료");
         click(&mut page,"다음");
         assert_eq!(page.geometry_current_channel_state().1.unwrap().0,1);
         let (price_question,_)=draw(&mut page,vec![]);
@@ -1794,9 +1819,9 @@ pub(crate) mod general_screen_geometry_tests {
         let saved=rows.clone();
         page.geometry_reopen_last_current_channel();
         for _ in 0..4{let _=draw(&mut page,vec![]);}
-        click(&mut page,"출고 및 배송");
+        click(&mut page,"3  출고 및 배송");
         assert_eq!(page.geometry_current_channel_state().1.unwrap().0,2);
-        click(&mut page,"주문 받기");
+        click(&mut page,"1  주문 받기");
         assert_eq!(page.geometry_current_channel_state().1.unwrap().1["registrationMethods"],serde_json::json!(["direct"]));
         click(&mut page,"취소");
         assert_eq!(page.geometry_current_channel_state().0,&saved);
@@ -1907,17 +1932,19 @@ pub(crate) mod general_screen_geometry_tests {
                         assert_eq!(samples.iter().filter(|s|s.form.is_some()&&s.role=="form label").count(),8,
                             "dispatch fields including base address and detail address must use the traced common form owner");
                     }
-                    let groups=samples.iter().filter(|s|s.role=="editor section group").collect::<Vec<_>>();
+                    let groups=samples.iter().filter(|s|matches!(s.role,"editor section group"|"editor interview question")).collect::<Vec<_>>();
+                    let interview_groups=groups.iter().filter(|s|s.role=="editor interview question").count();
                     let rules=samples.iter().filter(|s|s.role=="editor section boundary").collect::<Vec<_>>();
                     let stacks=samples.iter().filter(|s|s.role=="editor section stack").collect::<Vec<_>>();
-                    let expected:usize=match kind{0|7|2=>4,4|5|3=>3,1=>2,6=>6,_=>0};
+                    let expected:usize=match kind{0|7|2|3=>4,4|5=>3,1=>2,6=>6,_=>0};
                     let statuses=samples.iter().filter(|s|s.role=="settings editor status").collect::<Vec<_>>();
                     assert_eq!(statuses.len(),if needs_status{1}else{0},"settings form {kind}: status owner");
                     assert_eq!(groups.len(),expected,"settings form {kind}: section groups");
                     let accents=samples.iter().filter(|s|s.role=="section title accent").collect::<Vec<_>>();
                     let titles=samples.iter().filter(|s|s.role=="section title text").collect::<Vec<_>>();
-                    assert_eq!(accents.len(),expected,"one accent per native section");
-                    assert_eq!(titles.len(),expected,"one title per native section");
+                    assert_eq!(interview_groups,if kind==3{3}else{0},"interview uses independent questions");
+                    assert_eq!(accents.len(),expected-interview_groups,"one accent per non-interview section");
+                    assert_eq!(titles.len(),expected-interview_groups,"one title per non-interview section");
                     for (accent,title) in accents.iter().zip(&titles){
                         // All titles belong to peer groups on the same stack.
                         let group=groups.iter().find(|g|g.rect.expand(0.5).contains_rect(accent.rect)
@@ -1932,7 +1959,7 @@ pub(crate) mod general_screen_geometry_tests {
                             "section title geometry {kind}/{width}/{scale}: {:?} {:?}",accent.rect,title.rect);
                     }
                     let expected_stacks=if expected>0{1}else{0};
-                    assert_eq!(rules.len(),expected.saturating_sub(expected_stacks),"settings form {kind}: section boundaries");
+                    assert_eq!(rules.len(),expected.saturating_sub(expected_stacks+interview_groups.saturating_sub(1)),"settings form {kind}: section boundaries");
                     assert_eq!(stacks.len(),expected_stacks,"settings form {kind}: section owner");
                     if kind==6{
                         assert_eq!(groups.len(),6,"sender transfer uses six peer sections");

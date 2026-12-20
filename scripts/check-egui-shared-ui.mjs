@@ -878,6 +878,7 @@ const rejectedUiCopy=[
   "사업자번호만 입력하면 상태를 조회합니다. 상호명, 대표자, 개업일자까지 입력하면 등록정보를 확인합니다."
 ];
 const approvedUiCopy=new Map([
+  ['ui_layout.rs:interview_multiselect_footer:body:"선택을 완료했습니다."',1],
   ['settings_view.rs:show_channel_free_parcel_controls:body:"이상이면 고객에게 택배비를 청구하지 않습니다."',1],
   ["freight_manager.rs:show_basis_management:body:\"전체 운임 기준을 변경하면 기존 운임의 자동 추천을 중단합니다. \\\n                 변경 후 그룹별, 상품별 운임을 다시 확인하여 등록해야 합니다.\"",1],
   // Existing copy, with only the forbidden punctuation removed.
@@ -3150,13 +3151,16 @@ function auditSettingsSectionContracts(source,file,partial=false){
         flag(0,"section stack fields must remain private");
       const body=contractRange(code,"impl ModalSectionStack<'_>","const MODAL_LABEL_GRID_TAG");
       const entry=contractRange(code,"pub(crate) fn modal_section_stack","pub(crate) fn modal_form_row_spacing");
-      expect(body,"fn section",1);expect(body,"fn navigation_tabs",1);expect(body,"fn",2);expect(code,"ModalSectionStack",4);
+      expect(body,"fn section",1);expect(body,"fn navigation_tabs",1);expect(body,"fn interview_question",1);expect(body,"fn",3);expect(code,"ModalSectionStack",4);
       expect(body,"pub(crate) fn navigation_tabs(&mut self,labels:&[(&str,bool,bool)],reveal:Option<f32>)->Option<usize>{let tabs=self.form.ui.scope(|ui|crate::button::management_tabs(ui,labels,reveal));#[cfg(test)] crate::ui_test_support::record_component_geometry(\"modal navigation tabs\",tabs.response.rect,self.form.ui.clip_rect(),None);self.form.ui.add_space(theme::MODAL_MASTER_WORKSPACE_GAP);tabs.inner}");
       expect(body,"let content_width=self.content_width;");
       expect(body,"if self.flow.advance(){let _rule=self.form.ui.scope(|divider|{divider.apply_shared_width(crate::ui_layout::geometry::CardWidthPolicy::Fixed,content_width);ModalSectionFlow::rule(divider)}).inner;");
       expect(body,"self.form.compact_group(|group|{group.apply_shared_width(crate::ui_layout::geometry::CardWidthPolicy::Fixed,content_width);crate::ui_primitives::section_title(group,title);");
       expect(body,"ModalSectionFlow::rule(",1);expect(body,"section_divider(",0);
-      expect(body,"apply_shared_width(",2);
+      expect(body,"apply_shared_width(",3);
+      expect(body,"let _=self.flow.advance();let width=self.content_width;");
+      expect(body,"body.apply_shared_width(crate::ui_layout::geometry::CardWidthPolicy::Fixed,(width-20.0).max(1.0));contents(body)");
+      expect(body,".corner_radius(MODAL_SECTION_RADIUS).fill(fill)");
       for(const forbidden of ["restrict_shared_clip","set_clip_rect","shrink2","set_width"])
         expect(body,forbidden+"(",0);
       expect(entry,'let bounds=form.available_rect_before_wrap();let right=grid.right;let content_width=(bounds.right().min(right)-bounds.left()).max(1.0);let result=contents(&mut ModalSectionStack{form:ModalFormStack{ui:form},flow:ModalSectionFlow::default(),content_width});');
@@ -3276,6 +3280,11 @@ function auditSettingsSectionContracts(source,file,partial=false){
     ["sender_fields",{role:null,titles:["기본 정보","주소 정보","연락처 정보"],sender:0}],
     ["show_sender_modal",{role:"sender",titles:["상세 관리"],sender:2}]
   ]);
+  const interviewQuestions=new Map([
+    ["!editing&&interview_order_type(&modal.row).is_empty()","거래 형태"],
+    ["!editing&&!modal.intake_committed","주문을 어디에서 받나요? (여러 개 선택 가능)"],
+    ["!editing&&!modal.registration_committed","이 경로로 받은 주문은 어떻게 등록하나요? (여러 개 선택 가능)"],
+  ].map(([condition,title])=>[contractValues(condition).join(" "),title]));
   const seen=new Map([...expected].map(([name])=>[name,{roots:[],titles:[],sender:0,transferRoots:[]}]));
   const isCall=i=>v[i+1]==="("&&pairs.has(i+1)&&v[i-1]!=="fn";
   const roots=[],sectionBodies=[];
@@ -3312,12 +3321,27 @@ function auditSettingsSectionContracts(source,file,partial=false){
         flag(i,"sender transfer must enter its reviewed outer stack");
       else record.transferRoots.push(root);
     }
+    if(v[i]==="interview_question"&&isCall(i)&&(scope!=="show_channel_modal"||v[i-2]!=="sections"||v[i-1]!=="."))
+      flag(i,"interview question must use its approved private stack");
     if(!record)continue;
-    if(v[i]==="section"&&isCall(i)){
+    if(["section","interview_question"].includes(v[i])&&isCall(i)){
       if(v[i-2]!=="sections"||v[i-1]!==".")flag(i,"section must use private stack");
       const marker=contractValues('FormLabel::required_if("연락처 정보",show_required.then_some(');
       const markedContact=scope==="sender_fields"&&code.slice(i+2,i+2+marker.length).join(" ")===marker.join(" ");
-      const titleLiteral=markedContact?JSON.stringify("연락처 정보"):tokens[i+2]?.literal??"";
+      let titleLiteral=markedContact?JSON.stringify("연락처 정보"):tokens[i+2]?.literal??"";
+      if(v[i]==="interview_question"){
+        const call=code.slice(i+2,pairs.get(i+1));
+        const comma=call.indexOf(",");
+        const title=interviewQuestions.get(call.slice(0,comma).join(" "));
+        titleLiteral=JSON.stringify(title??"");
+        const approvedContent={
+          "주문을 어디에서 받나요? (여러 개 선택 가능)":'|ui|{crate::popup::interview_multi_title(ui,"이 경로의 주문은 어디에서 받습니까?");show_intake_sources(ui,modal);}',
+          "이 경로로 받은 주문은 어떻게 등록하나요? (여러 개 선택 가능)":'|ui|{crate::popup::interview_multi_title(ui,"이 경로로 받은 주문은 어떻게 등록하나요?");show_registration_methods(ui,modal,editing);}',
+        };
+        if(approvedContent[title]&&call.slice(comma+1).join(" ")!==contractValues(approvedContent[title]).join(" "))
+          flag(i,"interview question requires its approved title and input controls");
+      }else if(scope==="show_channel_modal"&&[...interviewQuestions.values()].includes(JSON.parse(titleLiteral||'""')))
+        flag(i,"interview question must use the shared interview panel");
       record.titles.push(titleLiteral);
       sectionBodies.push([i+1,pairs.get(i+1)]);
       const root=scope==="sender_fields"?fnBodies.get(scope):record.roots[0],parent=parents[i];
@@ -3430,7 +3454,7 @@ function auditSettingsSectionContracts(source,file,partial=false){
   const channel=seen.get("show_channel_modal");
   if(channel.roots.length){
     const root=channel.roots[0],group=code.slice(root+1,pairs.get(root));
-    if(contractCount(group,"let editing=original.is_some();\n    let tabs=[(\"주문 받기\",modal.tab==0,editing),(\"가격 및 결제\",modal.tab==1,editing),(\"출고 및 배송\",modal.tab==2,editing),];\n    if let Some(tab)=sections.navigation_tabs(&tabs,None){modal.tab=tab;}")!==1)
+    if(contractCount(group,"let editing=original.is_some();\n    let tabs=[(\"1  주문 받기\",modal.tab==0,editing),(\"2  가격 및 결제\",modal.tab==1,editing),(\"3  출고 및 배송\",modal.tab==2,editing),];\n    if let Some(tab)=sections.navigation_tabs(&tabs,None){modal.tab=tab;}")!==1)
       flag(0,"channel tabs must use the shared navigation strip and retain the draft");
   }
   const business=seen.get("show_business_modal");
@@ -3443,7 +3467,7 @@ function auditSettingsSectionContracts(source,file,partial=false){
   return hits;
 }
 function settingsSectionSelfTest(){
-  const valid="fn show_channel_modal(){popup::modal_editor_workspace(ui,title,close,true,|workspace|{\n  settings_layout::editor_sections(workspace,\"channel-editor-body\",height,true,true,&mut modal,|sections,modal|{\n    let editing=original.is_some();\n    let tabs=[(\"주문 받기\",modal.tab==0,editing),(\"가격 및 결제\",modal.tab==1,editing),(\"출고 및 배송\",modal.tab==2,editing),];\n    if let Some(tab)=sections.navigation_tabs(&tabs,None){modal.tab=tab;}\n    if modal.tab==0{\n      sections.section(\"거래 형태\",|ui|{});\n      if !interview_order_type(&modal.row).is_empty()||original.is_some(){\n        sections.section(\"주문을 어디에서 받나요? (여러 개 선택 가능)\",|ui|{});\n      }\n      if modal.intake_committed{\n        sections.section(\"이 경로로 받은 주문은 어떻게 등록하나요? (여러 개 선택 가능)\",|ui|{});\n      }\n      if let (Some(original),Some(permissions))=(original.as_ref(),permissions.as_ref()){\n        sections.section(\"상세 관리\",|ui|{\n          detail_action=permissions.draw(ui,blocked.then_some(\"현재 변경을 적용하거나 취소한 뒤 진행하세요.\"));\n          if original==&modal.row && !manage_blocked && original[\"active\"]==true{\n      let was_visible=original[\"showInReception\"]==true;\n      let action=if was_visible{\"접수창에서 숨기기\"}else{\"접수창에 표시\"};\n      if crate::button::action(ui,action,ButtonRole::Standard,true).clicked(){\n        modal.row[\"showInReception\"]=json!(!was_visible);\n      }\n    }\n        });\n      }\n    }\n    if modal.tab==1{\n      if channel_current_policy(&modal.row){sections.section(\"상품 가격\",|ui|{});}\n      if (editing||channel_price_ready(modal))&&(!accounts.is_empty()||!field(&modal.row,\"accountId\").is_empty()){sections.section(\"입금 계좌\",|ui|{});}\n    }\n    if modal.tab==2{\n      if channel_current_policy(&modal.row){\n        sections.section(\"상품이 출고되는 장소를 선택합니다. (여러 개 선택 가능)\",|ui|{});\n        if (editing||channel_locations_ready(modal))&&channel_uses_parcel_policy(&modal.row){sections.section(\"택배\",|ui|{});}\n      }\n      if editing||channel_shipping_ready(modal){sections.section(\"고객에게 보낼 메시지에 어떤 이름을 넣을까요?\",|ui|{});}\n    }\n    (None,ink)\n  });\n});}";
+  const valid="fn show_channel_modal(){popup::modal_editor_workspace(ui,title,close,true,|workspace|{\n  settings_layout::editor_sections(workspace,\"channel-editor-body\",height,true,true,&mut modal,|sections,modal|{\n    let editing=original.is_some();\n    let tabs=[(\"1  주문 받기\",modal.tab==0,editing),(\"2  가격 및 결제\",modal.tab==1,editing),(\"3  출고 및 배송\",modal.tab==2,editing),];\n    if let Some(tab)=sections.navigation_tabs(&tabs,None){modal.tab=tab;}\n    if modal.tab==0{\n      sections.interview_question(!editing&&interview_order_type(&modal.row).is_empty(),|ui|{});\n      if !interview_order_type(&modal.row).is_empty()||original.is_some(){\n        sections.interview_question(!editing&&!modal.intake_committed,|ui|{crate::popup::interview_multi_title(ui,\"이 경로의 주문은 어디에서 받습니까?\");show_intake_sources(ui,modal);});\n      }\n      if modal.intake_committed{\n        sections.interview_question(!editing&&!modal.registration_committed,|ui|{crate::popup::interview_multi_title(ui,\"이 경로로 받은 주문은 어떻게 등록하나요?\");show_registration_methods(ui,modal,editing);});\n      }\n      if let (Some(original),Some(permissions))=(original.as_ref(),permissions.as_ref()){\n        sections.section(\"상세 관리\",|ui|{\n          detail_action=permissions.draw(ui,blocked.then_some(\"현재 변경을 적용하거나 취소한 뒤 진행하세요.\"));\n          if original==&modal.row && !manage_blocked && original[\"active\"]==true{\n      let was_visible=original[\"showInReception\"]==true;\n      let action=if was_visible{\"접수창에서 숨기기\"}else{\"접수창에 표시\"};\n      if crate::button::action(ui,action,ButtonRole::Standard,true).clicked(){\n        modal.row[\"showInReception\"]=json!(!was_visible);\n      }\n    }\n        });\n      }\n    }\n    if modal.tab==1{\n      if channel_current_policy(&modal.row){sections.section(\"상품 가격\",|ui|{});}\n      if (editing||channel_price_ready(modal))&&(!accounts.is_empty()||!field(&modal.row,\"accountId\").is_empty()){sections.section(\"입금 계좌\",|ui|{});}\n    }\n    if modal.tab==2{\n      if channel_current_policy(&modal.row){\n        sections.section(\"상품이 출고되는 장소를 선택합니다. (여러 개 선택 가능)\",|ui|{});\n        if (editing||channel_locations_ready(modal))&&channel_uses_parcel_policy(&modal.row){sections.section(\"택배\",|ui|{});}\n      }\n      if editing||channel_shipping_ready(modal){sections.section(\"고객에게 보낼 메시지에 어떤 이름을 넣을까요?\",|ui|{});}\n    }\n    (None,ink)\n  });\n});}";
   const audit=s=>auditSettingsSectionContracts(s,"settings_view.rs",true);
   assert.deepEqual(audit(valid),[]);
   assert.ok(audit(valid.replace("if modal.intake_committed{", "if true{")).length>0);
@@ -3470,7 +3494,7 @@ function settingsSectionSelfTest(){
   assert.ok(audit(valid.replace("|ui|{}","|ui|{ui.add(egui::Label::new(title));}")).length>0);
   assert.ok(audit(valid.replace('sections.section("상품 가격"','if busy{return (None,ink);}sections.section("상품 가격"')).length>0);
   assert.ok(audit(valid.replace("height,true,true","height,true,false")).length>0);
-  assert.ok(audit(valid.replace(/sections[.]section[(]"이 경로로 받은 주문은 어떻게 등록하나요[?][^;]+;/,"")).length>0);
+  assert.ok(audit(valid.replace("sections.interview_question(!editing&&!modal.registration_committed","sections.interview_question(!editing&&!modal.intake_committed")).length>0);
   assert.ok(audit(valid.replace("if (editing||channel_locations_ready(modal))&&channel_uses_parcel_policy(&modal.row){","if true{")).length>0);
   assert.ok(audit(valid.replace('modal.row["showInReception"]=json!(!was_visible);','extra(ui);')).length>0);
   const dispatch='fn show_dispatch_modal(){popup::modal_editor_workspace(ui,title,close,true,|workspace|{settings_layout::editor_sections(workspace,"dispatch-editor-body",height,!busy,true,&mut modal,|sections,modal|{sections.section("입출고지 정보",|ui|{});if let Some(original)=original{sections.section("상세 관리",|ui|{detail_action=settings_layout::detail_actions(ui,active,Some(transfer_reason),toggle_reason,delete_reason);});}(None,ink)});});}';
@@ -3479,7 +3503,12 @@ function settingsSectionSelfTest(){
   assert.ok(audit(dispatch.replace("detail_action=settings_layout","let alias=ui;extra(alias);detail_action=settings_layout")).length>0);
   assert.ok(audit(dispatch.replace("detail_actions(ui,active","detail_actions(other,active")).length>0);
   const owner=`pub(crate) struct ModalSectionStack<'a>{form:ModalFormStack<'a>,flow:ModalSectionFlow,content_width:f32,}
-    impl ModalSectionStack<'_>{pub(crate) fn navigation_tabs(&mut self,labels:&[(&str,bool,bool)],reveal:Option<f32>)->Option<usize>{let tabs=self.form.ui.scope(|ui|crate::button::management_tabs(ui,labels,reveal));#[cfg(test)] crate::ui_test_support::record_component_geometry("modal navigation tabs",tabs.response.rect,self.form.ui.clip_rect(),None);self.form.ui.add_space(theme::MODAL_MASTER_WORKSPACE_GAP);tabs.inner}
+    impl ModalSectionStack<'_>{pub(crate) fn interview_question<R>(&mut self,current:bool,contents:impl FnOnce(&mut Ui)->R)->R{
+        let _=self.flow.advance();let width=self.content_width;
+        self.form.compact_group(|group|{Frame::NONE.corner_radius(MODAL_SECTION_RADIUS).fill(fill).show(group,|body|{
+          body.apply_shared_width(crate::ui_layout::geometry::CardWidthPolicy::Fixed,(width-20.0).max(1.0));contents(body)
+        }).inner})}
+    pub(crate) fn navigation_tabs(&mut self,labels:&[(&str,bool,bool)],reveal:Option<f32>)->Option<usize>{let tabs=self.form.ui.scope(|ui|crate::button::management_tabs(ui,labels,reveal));#[cfg(test)] crate::ui_test_support::record_component_geometry("modal navigation tabs",tabs.response.rect,self.form.ui.clip_rect(),None);self.form.ui.add_space(theme::MODAL_MASTER_WORKSPACE_GAP);tabs.inner}
     pub(crate) fn section<R>(&mut self,title:&str,contents:impl FnOnce(&mut Ui)->R)->R{
       let content_width=self.content_width;
       if self.flow.advance(){let _rule=self.form.ui.scope(|divider|{
@@ -3614,7 +3643,7 @@ function auditMaximumFormHeight(source,file){
     exact("fulfillment_choice_height","{let labels=fulfillment_display_labels();crate::checkbox::compact_choice_layout(ctx,&ctx.style(),value_width,&labels).2.max(theme::INPUT_HEIGHT)}");
     exact("fulfillment_choices","{\n    let labels=fulfillment_display_labels();\n    let mut display_selected=FULFILLMENT_DISPLAY_ORDER.map(|index|selected[index]);\n    crate::popup::modal_grid_row(ui,label,|line|{\n        crate::checkbox::compact_choice_group(line,\"dispatch-fulfillment\",&mut display_selected,&labels,true);\n    });\n    for (index,checked) in FULFILLMENT_DISPLAY_ORDER.into_iter().zip(display_selected){\n        selected[index]=checked;\n    }\n}");
     exact("business_editor_body_height","{ crate :: popup :: maximum_fixed_form_body_height ( area , width , FORM_STATUS_LINE_HEIGHT , | body_width | { let ( value_width , address_width , lookup_width ) = measured_editor_value_widths ( ctx , body_width , \"business-editor-body\" ) ; let lookup_extra = input_action_extra_height ( value_width , lookup_width ) ; let address_extra = input_action_extra_height ( value_width , address_width ) ; [ ( 9 , 9.0 * theme :: INPUT_HEIGHT + lookup_extra ) , ( 7 , 7.0 * theme :: INPUT_HEIGHT + address_extra ) , field_rows ( 2 ) , detail_rows ( editing , 2 ) , ] } ) }");
-    exact("channel_editor_body_height","{\n    let budget=|tab:usize|crate::popup::maximum_fixed_form_body_height(area,width,\n        FORM_STATUS_LINE_HEIGHT+if current{crate::button::management_tabs_height()+theme::MODAL_MASTER_WORKSPACE_GAP}else{0.0},|body_width|{\n        let (value_width,_,_)=measured_editor_value_widths(ctx,body_width,\"channel-editor-body\");\n        let manage_width=InputAction::Manage.button_width_at(ctx,&ctx.style());\n        let managed=(2,2.0*(theme::INPUT_HEIGHT+input_action_extra_height(value_width,manage_width)));\n        let narrow=body_width<450.0;\n        match tab{\n            0=>[field_rows(if narrow{14}else{6}),field_rows(1),detail_rows(editing,2),(0,0.0)],\n            1=>[field_rows(2),(7,7.0*theme::INPUT_HEIGHT+2.0*theme::SPACE_8+4.0*theme::SPACE_12),(0,0.0),(0,0.0)],\n            2=>[(1,CHANNEL_LOCATION_LIST_HEIGHT),managed,field_rows(2),(0,0.0)],\n            _=>[field_rows(3),field_rows(4),managed,detail_rows(editing,2)],\n        }\n    });\n    if current{budget(0).max(budget(1)).max(budget(2))}else{budget(3)}\n}");
+    exact("channel_editor_body_height","{\n    let budget=|tab:usize|crate::popup::maximum_fixed_form_body_height(area,width,\n        FORM_STATUS_LINE_HEIGHT+if current{crate::button::management_tabs_height()+theme::MODAL_MASTER_WORKSPACE_GAP}else{0.0},|body_width|{\n        let (value_width,_,_)=measured_editor_value_widths(ctx,body_width,\"channel-editor-body\");\n        let manage_width=InputAction::Manage.button_width_at(ctx,&ctx.style());\n        let managed=(2,2.0*(theme::INPUT_HEIGHT+input_action_extra_height(value_width,manage_width)));\n        let narrow=body_width<450.0;\n        match tab{\n            0 if editing=>[field_rows(if narrow{15}else{11}),field_rows(4),detail_rows(editing,3),(0,0.0)],\n            0=>[field_rows(if narrow{14}else{6}),field_rows(1),detail_rows(editing,2),(0,0.0)],\n            1=>[field_rows(2),(7,7.0*theme::INPUT_HEIGHT+2.0*theme::SPACE_8+4.0*theme::SPACE_12),(0,0.0),(0,0.0)],\n            2=>[(1,CHANNEL_LOCATION_LIST_HEIGHT),managed,field_rows(2),(0,0.0)],\n            _=>[field_rows(3),field_rows(4),managed,detail_rows(editing,2)],\n        }\n    });\n    if current{budget(0).max(budget(1)).max(budget(2))}else{budget(3)}\n}");
     exact("sender_field_sections","{ let ( minimum , address_width , _ ) = editor_control_widths ( ctx , & ctx . style ( ) ) ; let ( _ , value_width ) = crate :: popup :: measured_form_grid_geometry ( body_width , minimum , preferred ) ; [ field_rows ( 2 ) , ( 3 , 3.0 * theme :: INPUT_HEIGHT + input_action_extra_height ( value_width , address_width ) ) , field_rows ( 2 ) ] }");
     exact("sender_editor_body_height","{ crate :: popup :: maximum_fixed_form_body_height ( area , width , FORM_STATUS_LINE_HEIGHT , | body_width | { let [ identity , address , contact ] = sender_field_sections ( ctx , body_width , editor_label_width ( ctx , \"sender-editor-body\" ) ) ; [ identity , address , contact , detail_rows ( editing , 3 ) ] } ) }");
     exact("mode_labels","{ match self { Self::Account=>Some([\"등록된 계좌 선택\",\"신규 계좌 등록\"]), Self::Sender=>Some([\"등록된 송하인 선택\",\"신규 송하인 등록\"]), Self::Dispatch=>None, } }");
@@ -3683,7 +3712,7 @@ function maximumFormHeightSelfTest(root){
     ["settings_layout.rs","workspace.fixed_form_region(body,height,|form|","workspace.fixed_form_region(body,height+16.0,|form|"],
     ["settings_layout.rs","(7,7.0*theme::INPUT_HEIGHT+address_extra),","(3,3.0*theme::INPUT_HEIGHT+address_extra),"],
     ["settings_layout.rs","field_rows(2), // account and potentially visible legacy catalog","field_rows(1), // account and potentially visible legacy catalog"],
-    ["settings_layout.rs","0=>[field_rows(if narrow{14}else{6}),field_rows(1),detail_rows(editing,2),(0,0.0)]","0=>[field_rows(if narrow{6}else{6}),field_rows(1),detail_rows(editing,2),(0,0.0)]"],
+    ["settings_layout.rs","0 if editing=>[field_rows(if narrow{15}else{11}),field_rows(4),detail_rows(editing,3),(0,0.0)]","0 if editing=>[field_rows(if narrow{11}else{11}),field_rows(1),detail_rows(editing,2),(0,0.0)]"],
     ["freight_manager.rs","|_|[(3,3.0*theme::INPUT_HEIGHT),if editing{(2,2.0*theme::INPUT_HEIGHT)}else{(0,0.0)}]);","|_|[(1,theme::INPUT_HEIGHT)]);"],
     ["settings_layout.rs","const FORM_STATUS_LINE_HEIGHT:f32=theme::SPACE_24;","const FORM_STATUS_LINE_HEIGHT:f32=theme::SPACE_42;"],
     ["settings_layout.rs","fixed_status_slot(body,width,FORM_STATUS_LINE_HEIGHT,message,message,","fixed_status_slot(body,width,42.0,message,message,"],

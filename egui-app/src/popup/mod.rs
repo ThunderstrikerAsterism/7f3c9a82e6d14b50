@@ -1027,12 +1027,36 @@ impl ModalSectionFlow{
 
 /// Continuous editor groups reuse the compact form owner. Their rule
 /// belongs between actual groups, not below every heading.
+pub(crate) fn interview_multi_title(ui:&mut Ui,title:&str){
+    ui.horizontal_wrapped(|ui|{
+        ui.label(typography::subsection_heading(title));
+        ui.label(typography::body("여러 개 선택 가능"));
+    });
+}
 pub(crate) struct ModalSectionStack<'a>{
     form:ModalFormStack<'a>,
     flow:ModalSectionFlow,
     content_width:f32,
 }
 impl ModalSectionStack<'_>{
+    pub(crate) fn interview_question<R>(&mut self,current:bool,contents:impl FnOnce(&mut Ui)->R)->R{
+        let _=self.flow.advance();
+        let width=self.content_width;
+        self.form.compact_group(|group|{
+            let palette=theme::workflow_card_palette(false,current);
+            let fill=if current{palette.fill}else{egui::Color32::TRANSPARENT};
+            let panel=Frame::NONE.inner_margin(egui::Margin::symmetric(10,6))
+                .corner_radius(MODAL_SECTION_RADIUS).fill(fill)
+                .show(group,|body|{
+                    body.apply_shared_width(crate::ui_layout::geometry::CardWidthPolicy::Fixed,(width-20.0).max(1.0));
+                    contents(body)
+                });
+            #[cfg(test)]
+            crate::ui_test_support::record_component_geometry(
+                "editor interview question",group.min_rect(),group.clip_rect(),None);
+            panel.inner
+        })
+    }
     pub(crate) fn navigation_tabs(&mut self,labels:&[(&str,bool,bool)],reveal:Option<f32>)->Option<usize>{
         let tabs=self.form.ui.scope(|ui|crate::button::management_tabs(ui,labels,reveal));
         #[cfg(test)]
