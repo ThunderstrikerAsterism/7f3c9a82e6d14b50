@@ -34,16 +34,31 @@ pub(super) fn automatic_fee(recipient:&Value)->Option<i64>{
 /// contains both origins. Physical delivery grouping remains unchanged.
 /// Existing per-origin staff overrides and remote rules remain in the
 /// shared shipping pipeline; final recipient-level edit wiring is separate.
-pub(super) fn apply_base_freight(order:&Value,bundles:&mut [Value])->Result<(),String>{
-    apply_recipient_amount_freight(order,bundles,None,None)
+pub(super) fn apply_base_freight(order:&Value,recipients:&[Value],bundles:&mut [Value])->Result<(),String>{
+    apply_recipient_amount_freight(order,recipients,bundles,None,None,false)
 }
 
 /// Share the existing per-recipient allocation and remote multiplier.
 /// None retains the exact historical direct-shipment tariff.
-pub(super) fn apply_recipient_amount_freight(order:&Value,bundles:&mut [Value],
+pub(super) fn apply_recipient_amount_freight(order:&Value,recipients:&[Value],bundles:&mut [Value],
     selected:Option<super::amount_freight::AmountTariff>,
-    methods:Option<&super::sales_channel_policy::FulfillmentMethods>)->Result<(),String>{
-    for recipient in rows(field(order,"recipients")){
+    methods:Option<&super::sales_channel_policy::FulfillmentMethods>,order_scope:bool)->Result<(),String>{
+    // Allocate the below-threshold base fee to one prepaid parcel recipient.
+    // Use the full order even when a caller is requoting one shipment.
+    let mut primary=None;
+    if order_scope {
+        for row in rows(field(order,"recipients")){
+            if !super::flag(row,"quickDelivery")
+                && super::workflow::shipment_freight_code(order,row)!="020"
+                && methods.map(|m|m.actual(row)).transpose()?==Some("PARCEL")
+                && rows(field(row,"items")).iter().any(|item|!str_field(item,"origin").is_empty()){
+                primary=Some(field(row,"id"));
+                break;
+            }
+        }
+    }
+    let subtotal=if order_scope{super::shipping::whole_order_item_subtotal(order)}else{None};
+    for recipient in recipients{
         if methods.map(|m|m.actual(recipient)).transpose()?.is_some_and(|m|m!="PARCEL"){continue;}
         let id=str_field(recipient,"id");
         let mut indices=bundles.iter().enumerate().filter(|(_,bundle)|
@@ -58,7 +73,11 @@ pub(super) fn apply_recipient_amount_freight(order:&Value,bundles:&mut [Value],
         indices.sort_by_key(|i|if str_field(&bundles[*i],"origin")==str_field(recipient,"dispatchOrigin"){0}else{1});
         if super::flag(recipient,"quickDelivery"){continue;}
         let fee=if let Some(tariff)=selected{
-            super::pricing::item_subtotal(rows(field(recipient,"items")).iter()).map(|subtotal|tariff.fee(subtotal))
+            if order_scope&&super::workflow::shipment_freight_code(order,recipient)!="020"{
+                subtotal.map(|total|if primary==Some(field(recipient,"id")){tariff.fee(total)}else{0})
+            }else{
+                super::pricing::item_subtotal(rows(field(recipient,"items")).iter()).map(|total|tariff.fee(total))
+            }
         }else{automatic_fee(recipient)};
         for (position,index) in indices.into_iter().enumerate(){
             let base=if position==0{fee}else{fee.map(|_|0)};
@@ -100,7 +119,7 @@ mod tests{
         let order=json!({"orderType":"RETAIL","directShipmentVersion":1,"recipients":[r,row("s",80_000)]});
         let mut bundles=vec![json!({"recipientId":"r","origin":"STORE"}),
             json!({"recipientId":"r","origin":"FACTORY"}),json!({"recipientId":"s","origin":"FACTORY"})];
-        apply_base_freight(&order,&mut bundles).unwrap();
+        apply_base_freight(&order,rows(field(&order,"recipients")),&mut bundles).unwrap();
         assert_eq!(bundles[0]["baseRecommendation"],0);
         assert_eq!(bundles[1]["baseRecommendation"],3000);
         assert_eq!(bundles[2]["baseRecommendation"],0);

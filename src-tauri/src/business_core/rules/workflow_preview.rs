@@ -108,7 +108,7 @@ pub(super) fn project(payload: &Value) -> Result<Value, String> {
                 super::shipping::reception_client_exempt(order,state,client)?
             }else{flag(client,"shippingFeeExcluded")}) && !flag(recipient,"quickDelivery");
             let nonparcel=current.as_ref().is_some_and(|(_,method,_)|method!="PARCEL");
-            let free_parcel=super::shipping::parcel_charge_waived(recipient,
+            let free_parcel=super::shipping::parcel_charge_waived(order,recipient,current.as_ref().map(|(kind,_,_)|*kind),
                 current.as_ref().and_then(|(_,_,freight)|freight.as_ref()),freight_code);
             let remote = super::remote_delivery::resolve_shipment(recipient,ship,order)?;
             let mut display_charges = serde_json::Map::new();

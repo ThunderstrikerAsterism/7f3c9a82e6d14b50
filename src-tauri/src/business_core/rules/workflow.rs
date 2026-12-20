@@ -197,7 +197,7 @@ pub(super) fn billable_fee_total(state:&Value,ship:&Value,row:&Value,order:&Valu
     }else{flag(client,"shippingFeeExcluded")};
     let current=super::sales_channel_decision::current_shipment_terms(state,order,client,row).ok()?;
     let nonparcel=current.as_ref().is_some_and(|(_,method,_)|method!="PARCEL");
-    let free_parcel=super::shipping::parcel_charge_waived(row,
+    let free_parcel=super::shipping::parcel_charge_waived(order,row,current.as_ref().map(|(kind,_,_)|*kind),
         current.as_ref().and_then(|(_,_,freight)|freight.as_ref()),shipment_freight_code(order,row));
     let fee=if nonparcel{
         let origins=row_origins(row);
@@ -1142,10 +1142,8 @@ pub(super) fn apply(payload:&Value)->Result<Value,String> {
                     set(&mut state["workflow"]["shipments"][*si],"sender",sender)?;
                 }
                 if next==2 {
-                    let mut individual=state["orders"][oi].clone();
-                    let row=state["orders"][oi]["recipients"][ri].clone();
-                    set(&mut individual,"recipients",json!([row]))?;
-                    let recommendation=super::shipping::recommend(&individual,&state)?;
+                    let order=&state["orders"][oi];
+                    let recommendation=super::shipping::recommend_for_recipient(order,&state,&order["recipients"][ri])?;
                     let version=field(&state["workflow"]["shipments"][*si],"freightVersion").clone();
                     let basis_current=version==*field(&recommendation,"version");
                     // Confirmation freezes the current shipment charges via
@@ -1352,9 +1350,7 @@ pub(super) fn apply(payload:&Value)->Result<Value,String> {
                 }
             }
             if method_changed{
-                    let mut single=state["orders"][oi].clone();
-                    set(&mut single,"recipients",json!([recipient.clone()]))?;
-                    let recommendation=super::shipping::recommend(&single,&state)?;
+                    let recommendation=super::shipping::recommend_for_recipient(&state["orders"][oi],&state,&recipient)?;
                     let charges=row_origins(&recipient).into_iter().map(|origin|
                         (origin.to_owned(),super::shipping::base_recommendation(&recommendation,origin)))
                         .collect::<serde_json::Map<String,Value>>();
@@ -1390,9 +1386,7 @@ pub(super) fn apply(payload:&Value)->Result<Value,String> {
                 let manual=super::manual_amount(&base_value)?;
                 set(&mut overrides,origin,json!(manual))?;
                 let effective=if let Some(amount)=manual{json!(amount)}else{
-                    let mut individual=state["orders"][oi].clone();
-                    set(&mut individual,"recipients",json!([recipient]))?;
-                    let recommendation=super::shipping::recommend(&individual,&state)?;
+                    let recommendation=super::shipping::recommend_for_recipient(&state["orders"][oi],&state,&recipient)?;
                     set(&mut shipment,"freightVersion",field(&recommendation,"version").clone())?;
                     super::shipping::base_recommendation(&recommendation,origin)
                 };
@@ -2295,9 +2289,7 @@ pub(super) fn apply(payload:&Value)->Result<Value,String> {
             if !has_value(field(&state,"shipping")) {
                 return Err("배송 완료에 적용할 운임표가 없습니다.".into());
             }
-            let mut order_single=order.clone();
-            set(&mut order_single,"recipients",json!([recipient]))?;
-            let reco=super::shipping::recommend(&order_single,&state)?;
+            let reco=super::shipping::recommend_for_recipient(&order,&state,&recipient)?;
             let bundles=rows(field(&reco,"bundles")).to_vec();
             let native_combo;
             let native_delivery;
@@ -2330,7 +2322,7 @@ pub(super) fn apply(payload:&Value)->Result<Value,String> {
                 let applied=super::remote_delivery::multiply_shipment(
                     safe(field(field(&ship,"charges"),origin)),&recipient,&ship,&order);
                 let current=super::sales_channel_decision::current_shipment_terms(&state,&order,client,&recipient)?;
-                let free_parcel=super::shipping::parcel_charge_waived(&recipient,
+                let free_parcel=super::shipping::parcel_charge_waived(&order,&recipient,current.as_ref().map(|(kind,_,_)|*kind),
                     current.as_ref().and_then(|(_,_,freight)|freight.as_ref()),shipment_freight_code(&order,&recipient));
                 let (charged,_)=super::shipping::billing_charge(applied,exempt||free_parcel,
                     shipment_freight_code(&order,&recipient));

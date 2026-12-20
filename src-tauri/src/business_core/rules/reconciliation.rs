@@ -57,9 +57,7 @@ pub fn refresh_pending_freight_preview(state:&mut Value)->Result<(),String>{
         if has_value(field(group,"deletedAt")){continue;}
         let Some(recipient)=find_by_id(field(order,"recipients"),str_field(ship,"recipientId")) else{continue;};
         if !pending_first_freight(order,ship,recipient){continue;}
-        let mut individual=order.clone();
-        set(&mut individual,"recipients",json!([recipient]))?;
-        let reco=shipping::recommend(&individual,state)?;
+        let reco=shipping::recommend_for_recipient(order,state,recipient)?;
         let mut charges=field(ship,"charges").clone();
         if !charges.is_object(){charges=json!({});}
         let manual=requote_charges(ship,recipient,&reco,&mut charges)?;
@@ -1098,9 +1096,7 @@ fn reconcile_inner(payload:&Value,order_scope:Option<&str>,scoped_seed:Option<&s
             let previous_info=index.map(|si|str_field(
                 &state["workflow"]["shipments"][si],"infoSignature")).unwrap_or("");
             let info=compatible_info_signature(&order,&recipient,&sender,previous_info);
-            let mut single=order.clone();
-            set(&mut single,"recipients",json!([recipient]))?;
-            let reco=shipping::recommend(&single,&state)?;
+            let reco=shipping::recommend_for_recipient(&order,&state,&recipient)?;
             if index.is_none() {
                 if recipient.get("vatDefault").is_none() {
                     let value=if rows(field(input,"orders")).iter().any(|o|

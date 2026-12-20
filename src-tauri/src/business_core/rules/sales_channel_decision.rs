@@ -96,6 +96,10 @@ pub(super) fn confirmation_terms(state:&Value,order:&Value,client:&Value)->Resul
     Ok(current_reception_policy(state,order,client)?.map(|p|p.to_value()).transpose()?
         .map(|p|{
             let mut terms=json!({"transactionType":p["transactionType"],"freight":p["freight"]});
+            if p["transactionType"]=="B2C" && matches!(p["freight"]["kind"].as_str(),
+                Some("DELIVERY_GROUP_WITH_FREE_PARCEL"|"REGISTERED_TARIFF")){
+                terms["parcelFreightScope"]=json!("ORDER");
+            }
             for key in ["fulfillmentMethod","fulfillmentMethods"]{
                 if let Some(value)=p.get(key){terms[key]=value.clone();}
             }

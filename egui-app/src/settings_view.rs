@@ -1433,11 +1433,12 @@ fn channel_asks_free_parcel_minimum(modal:&ChannelModal)->bool{
     modal.row["policy"]["freight"]["kind"]=="DELIVERY_GROUP_WITH_FREE_PARCEL"
 }
 fn show_channel_free_parcel_minimum(ui:&mut Ui,row:&mut Value,confirmed:&mut bool){
+    let label=if row["policy"]["transactionType"]=="B2C"{"주문의 상품 합계가"}else{"상품 합계가"};
     let freight=&mut row["policy"]["freight"];
     crate::ui_effects::conditional_panel_row(ui,"channel-free-parcel-minimum",true,theme::INPUT_HEIGHT,|line|{
         let value=freight["minimum"].as_i64();
         let mut amount=value.map(crate::input::money_edit_text).unwrap_or_default();
-        let response=settings_layout::form_money_sentence_controls(line,FormLabel::required("상품 합계가",amount.is_empty()),
+        let response=settings_layout::form_money_sentence_controls(line,FormLabel::required(label,amount.is_empty()),
             &mut amount,typography::body("이상이면 고객에게 택배비를 청구하지 않습니다."));
         if response.changed(){
             *confirmed=false;
