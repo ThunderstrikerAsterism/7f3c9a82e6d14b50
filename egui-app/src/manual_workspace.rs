@@ -2685,7 +2685,7 @@ impl ManualWorkspace {
                                                             let recipient_highlights=crate::highlight::FieldHighlights::new(
                                                                 active_fields,[false;5],recipient_keys.map(|field|
                                                                     index==self.selected_recipient && self.selected_item.is_none()
-                                                                    &&self.selected_field==field&&self.cell_editor_open())).with_delivery_contact_requirement(!busy);
+                                                                    &&self.selected_field==field&&self.cell_editor_open())).with_delivery_contact_requirement(!busy&&!self.direct_input);
                                                             let (responses,search_clicked,base_hovered)=crate::composite_reception::reception_recipient_fields_with_search(
                                                                 fields,&mut name,&mut address,
                                                                 &mut mobile,&mut phone,&mut note,
@@ -4409,6 +4409,32 @@ mod manual_workspace_modal_routing_tests {
         });
         assert!(!workspace.busy(),"headless frame must not dispatch a business request");
         workspace.render_data.as_ref().expect("workspace must render its native model").clone()
+    }
+
+    #[test]
+    fn direct_contact_labels_have_no_required_stars_in_the_entry_dialog(){
+        let ctx=crate::ui_test_support::test_context();
+        let mut workspace=palette_test_workspace();
+        workspace.direct_input=true;
+        workspace.raw.clear();
+        deliver_palette_outcome(&mut workspace,Outcome::Initial{
+            order:json!({}),model:json!({"rows":[{"id":"r1","phone":"","mobile":"","items":[]}],
+                "blocks":[],"assignments":{}}),assignment_order:Vec::new(),
+            remote_rows:Vec::new(),view_quote:None
+        });
+        let area=egui::Rect::from_min_size(egui::Pos2::ZERO,egui::vec2(1920.0,1080.0));
+        let mut hover=source_highlight::HoverState::default();
+        let mut source_hover=None;
+        let mut frame=egui::FullOutput::default();
+        for _ in 0..3{
+            frame=ctx.run(egui::RawInput{screen_rect:Some(area),..Default::default()},|ctx|{
+                assert!(workspace.show(ctx,area,360.0,&mut hover,&mut source_hover).is_none());
+            });
+        }
+        for caption in ["휴대폰","전화"]{
+            assert!(!crate::ui_test_support::painted_text_rects(&frame,caption).is_empty());
+        }
+        assert!(crate::ui_test_support::painted_text_rects(&frame,"*").is_empty());
     }
 
     #[test]

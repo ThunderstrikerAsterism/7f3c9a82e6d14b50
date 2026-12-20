@@ -520,6 +520,9 @@ fn tab_id(ui:&Ui)->egui::Id{egui::Id::new(("delivery-information",ui.layer_id())
 pub(crate) fn sender_tab(ui:&Ui)->bool{
     ui.data(|d|d.get_temp::<bool>(tab_id(ui))).unwrap_or_default()
 }
+pub(crate) fn reveal_recipient_tab(ui:&Ui){
+    ui.data_mut(|data|data.insert_temp(tab_id(ui),false));
+}
 pub(crate) fn delivery_tabs(ui:&mut Ui){
     let sender=sender_tab(ui);
     let tabs=[("수취인 정보",!sender,true),("송하인 정보",sender,true)];

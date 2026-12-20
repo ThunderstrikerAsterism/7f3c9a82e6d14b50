@@ -1448,6 +1448,8 @@ struct BandoEgui {
     sender_panel:crate::delivery_information::SenderPanel,
     reception_address_popup:Option<(String,Option<u64>,String,String,String,crate::address_search_popup::AddressSearchPopup)>,
     inline_validation_focus:Option<(InlineTarget,String)>,
+    rejected_direct_contacts:Option<(String,Vec<String>)>,
+    reveal_direct_contact_for:Option<String>,
     guided_inline_target:Option<InlineTarget>,
     pending_input_guidance:Option<(String,String,Option<String>,Option<floating_notice::Anchor>)>,
     inline_change:Option<PendingInlineChange>,
@@ -1611,6 +1613,8 @@ impl BandoEgui {
             product_picker:None,
             inline_editor:None,reception_address_popup:None,sender_panel:Default::default(),
             inline_validation_focus:None,
+            rejected_direct_contacts:None,
+            reveal_direct_contact_for:None,
             guided_inline_target:None,
             pending_input_guidance:None,
             inline_change:None,
@@ -9996,16 +10000,23 @@ fn vat_recipient_list_height(count:usize,work_area_height:f32)->f32{
         let mut sender_update=None;
         let mut address_search_target=None;
         let freight_editable=self.active_manual_freight_allowed();
-        let editable=self.active_id.as_deref()
-            .and_then(|id|self.drafts.iter().find(|row|row.id==id))
-            .is_some_and(|row|{
-                let direct=row.raw.trim().is_empty() &&
-                    row.manual_model.as_ref().is_some_and(|saved|
-                        saved.get("mode").and_then(serde_json::Value::as_str)==Some("DIRECT")
-                    );
-                direct || (row.analysis_raw.as_deref()==Some(self.raw_source.as_str())
-                    && row.analysis_evidence.is_some())
-            })
+        let active_draft=self.active_id.as_deref()
+            .and_then(|id|self.drafts.iter().find(|row|row.id==id));
+        let direct_draft=active_draft.and_then(Self::direct_entry_rows).is_some();
+        if let Some((id,rows))=self.rejected_direct_contacts.as_mut(){
+            if let Some(draft)=active_draft.filter(|draft|&draft.id==id){
+                rows.retain(|recipient|Self::direct_entry_rows(draft).is_some_and(|draft_rows|
+                    draft_rows.iter().any(|row|Self::direct_contact_missing(row)
+                        &&gateway::rules::scope_reception_edit_ids(
+                            id,reception_service::text(row,"id"),None).0==*recipient)));
+            }
+        }
+        let reveal_contact=self.reveal_direct_contact_for.is_some()
+            &&self.reveal_direct_contact_for==self.active_id;
+        if reveal_contact{self.reveal_direct_contact_for=None;}
+        let editable=active_draft.is_some_and(|row| direct_draft
+                || (row.analysis_raw.as_deref()==Some(self.raw_source.as_str())
+                    && row.analysis_evidence.is_some()))
             && visible_index==self.selected_recipient
             && !self.active_confirmation_locked()
             && !self.active_delete_locked()
@@ -10035,6 +10046,7 @@ fn vat_recipient_list_height(count:usize,work_area_height:f32)->f32{
                 pane.restrict_shared_clip(recipient_rect);
                 pane.apply_shared_width(crate::ui_layout::geometry::CardWidthPolicy::Fixed,recipient_rect.width());
                 crate::ui_layout::geometry::set_fixed_height(pane,recipient_rect.height());
+                if reveal_contact{crate::card::reveal_recipient_tab(pane);}
                 Self::section_with_recipient_slide(
                     pane,"배송 정보",recipient_height,slide,ui_effects::SlidePane::Recipient,recipient_nav.is_some(),
                     |header|{
@@ -10075,10 +10087,16 @@ fn vat_recipient_list_height(count:usize,work_area_height:f32)->f32{
                                     let active_fields=[
                                         "name","address","mobile","phone","note"
                                     ].map(|field|source_highlight::is_active_field(linked_active.as_ref(),recipient_id,recipient_id,field));
+                                    let missing_contact=direct_draft&&Self::direct_contact_missing(recipient)
+                                        &&self.rejected_direct_contacts.as_ref().is_some_and(|(id,rows)|
+                                            self.active_id.as_ref()==Some(id)&&rows.iter().any(|key|key==recipient_id));
                                     let recipient_highlights=crate::highlight::FieldHighlights::new(
-                                        active_fields,["name","address","mobile","phone","note"].map(|field|required.contains(recipient_id,field)),
+                                        active_fields,["name","address","mobile","phone","note"].map(|field|
+                                            if direct_draft&&matches!(field,"mobile"|"phone")
+                                                &&Self::direct_contact_missing(recipient){missing_contact}
+                                            else{required.contains(recipient_id,field)}),
                                         ["name","address","mobile","phone","note"].map(|field|self.inline_editor.as_ref().is_some_and(|e|
-                                            e.target.recipient_id==recipient_id && e.target.item_id.is_none() && e.target.field==field))).with_delivery_contact_requirement(editable);
+                                            e.target.recipient_id==recipient_id && e.target.item_id.is_none() && e.target.field==field))).with_delivery_contact_requirement(editable&&!direct_draft);
                                     let (responses,search_clicked,base_hovered) = crate::composite_reception::reception_recipient_fields_with_search(
                                         fields, &mut name, &mut address, &mut mobile,
                                         &mut phone, &mut note, recipient_highlights,
@@ -10696,6 +10714,35 @@ fn vat_recipient_list_height(count:usize,work_area_height:f32)->f32{
         self.start_draft_confirmation(order_id,ctx);
     }
 
+    fn direct_entry_rows(source:&WorkingReception)->Option<&[serde_json::Value]>{
+        if !source.raw.trim().is_empty(){return None;}
+        let model=source.manual_model.as_ref().filter(|saved|saved["mode"]=="DIRECT")?;
+        Some(model.pointer("/model/rows")?.as_array()?.as_slice())
+    }
+
+    fn direct_contact_missing(row:&serde_json::Value)->bool{
+        crate::input::contact_pair_missing(reception_service::text(row,"phone"),reception_service::text(row,"mobile"))
+    }
+
+    fn reject_missing_direct_contacts(&mut self,source:&WorkingReception,ctx:&egui::Context)->bool{
+        let Some(rows)=Self::direct_entry_rows(source) else{return false;};
+        let missing:Vec<_>=rows.iter().filter(|row|Self::direct_contact_missing(row))
+            .map(|row|gateway::rules::scope_reception_edit_ids(
+                &source.id,reception_service::text(row,"id"),None).0).collect();
+        let Some(first)=missing.first().cloned() else{return false;};
+        let target=workflow_board_ui::PendingTarget{order_id:source.id.clone(),recipient_id:Some(first)};
+        self.rejected_direct_contacts=Some((source.id.clone(),missing));
+        self.reveal_direct_contact_for=Some(source.id.clone());
+        if self.select_pending_workflow_card(&source.id,ctx){
+            ui_effects::reset_recipient_slide(ctx);
+            self.focus_pending_recipient(&target,ctx);
+        }
+        floating_notice::publish(ctx,"reception.workflow",floating_notice::Tone::Validation,
+            "수취인 연락처가 없어 주문을 확정하지 않았습니다. 휴대폰 또는 전화번호를 입력하세요.");
+        ctx.request_repaint();
+        true
+    }
+
     /// Convert an exact, freshly repriced egui draft into a real order only
     /// when the employee clicks the first workflow stage. Native reconciliation
     /// overlays the full Rust Order and commits confirmation + workflow in one
@@ -10714,13 +10761,6 @@ fn vat_recipient_list_height(count:usize,work_area_height:f32)->f32{
             JobAdmission::Start=>{}
             JobAdmission::Duplicate=>return,
         }
-        if !self.gateway.workflow_write_enabled(){
-            floating_notice::publish(
-                ctx,"reception.workflow",floating_notice::Tone::Error,
-                "주문 확정을 허용한 기존 Tauri 업무 DB가 필요합니다."
-            );
-            return;
-        }
         let Some(source)=self.drafts.iter().find(|draft|draft.id==order_id).cloned()
         else{
             floating_notice::publish(
@@ -10729,6 +10769,14 @@ fn vat_recipient_list_height(count:usize,work_area_height:f32)->f32{
             );
             return;
         };
+        if self.reject_missing_direct_contacts(&source,ctx){return;}
+        if !self.gateway.workflow_write_enabled(){
+            floating_notice::publish(
+                ctx,"reception.workflow",floating_notice::Tone::Error,
+                "주문 확정을 허용한 기존 Tauri 업무 DB가 필요합니다."
+            );
+            return;
+        }
         let Some(client_id)=source.client_id.clone()
             .filter(|id|source.order_type=="RETAIL" || !id.trim().is_empty()) else{
             floating_notice::publish(
@@ -13812,6 +13860,63 @@ mod reception_workflow_admission_integration_tests {
         assert_eq!(app.drafts.len(),2);
         // The same empty draft is reused instead of multiplying blanks.
         assert_eq!(app.active_id.as_deref(),Some("draft-1"));
+    }
+
+    #[test]
+    fn direct_contact_is_marked_only_after_rejected_order_confirmation(){
+        use crate::ui_test_support::{painted_text_rects,test_context,TRACE};
+        let ctx=test_context();
+        ui_effects::set_level(&ctx,ui_effects::EffectLevel::Off);
+        let mut app=app();
+        app.raw_source.clear();
+        app.drafts[0].raw.clear();
+        app.drafts[0].manual_model=Some(serde_json::json!({
+            "mode":"DIRECT","sourceRaw":"","orderType":app.drafts[0].order_type,
+            "clientId":app.drafts[0].client_id,"assignmentOrder":[],"model":{"rows":[
+                {"id":"r1","name":"연락처 정상","phone":"02-345-6789","mobile":"","items":[]},
+                {"id":"r2","name":"연락처 누락","phone":"","mobile":"  ","items":[]}
+            ]}
+        }));
+        assert!(app.restore_direct_manual_view());
+        app.selected_recipient=1;
+        let draw=|app:&mut BandoEgui|{
+            TRACE.with(|trace|*trace.borrow_mut()=Some(Vec::new()));
+            let output=ctx.run(egui::RawInput{
+                screen_rect:Some(egui::Rect::from_min_size(egui::Pos2::ZERO,egui::vec2(1920.0,1080.0))),
+                ..Default::default()
+            },|ctx|{
+                egui::CentralPanel::default().show(ctx,|ui|app.details_and_freight(ui,false));
+            });
+            let samples=TRACE.with(|trace|trace.borrow_mut().take().unwrap());
+            let contacts=["recipient mobile","recipient phone"].map(|key|
+                samples.iter().find(|(name,_)|*name==key).expect(key).1);
+            for caption in ["휴대폰","전화"]{assert!(!painted_text_rects(&output,caption).is_empty());}
+            assert!(painted_text_rects(&output,"*").is_empty());
+            let border=crate::theme::required_input_palette().border;
+            output.shapes.iter().filter(|clipped|matches!(&clipped.shape,
+                egui::Shape::Rect(rect) if rect.stroke.color==border
+                    &&contacts.iter().any(|target|(rect.rect.center()-target.center()).length()<2.0
+                        &&(rect.rect.width()-target.width()).abs()<3.0)))
+                .count()
+        };
+        assert_eq!(draw(&mut app),0);
+        app.selected_recipient=0;
+        app.request_draft_confirmation("draft-1",&ctx);
+        assert!(app.workflow_action.is_none(),"contact failure must not dispatch a write");
+        assert_eq!(app.selected_recipient,1,"select the shipment missing a contact");
+        assert_eq!(draw(&mut app),2,"both alternate input cells show the error");
+        app.selected_recipient=0;
+        assert_eq!(draw(&mut app),0,"other shipments must not inherit the error");
+        app.selected_recipient=1;
+        for (field,valid) in [("mobile","010-1234-5678"),("phone","02-345-6789")]{
+            app.drafts[0].manual_model.as_mut().unwrap()["model"]["rows"][1][field]=serde_json::json!(valid);
+            assert!(app.restore_direct_manual_view());
+            assert!(!app.reject_missing_direct_contacts(&app.drafts[0].clone(),&ctx));
+            assert_eq!(draw(&mut app),0,"one contact clears the error");
+            app.drafts[0].manual_model.as_mut().unwrap()["model"]["rows"][1][field]=serde_json::json!("");
+        }
+        assert!(app.restore_direct_manual_view());
+        assert_eq!(draw(&mut app),0,"clearing a corrected contact must wait for a new attempt");
     }
 
     #[test]
