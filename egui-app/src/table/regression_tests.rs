@@ -907,12 +907,12 @@ mod shared_table_rendered_geometry_tests{
                         let mut painted=Vec::new();for s in &output.shapes{
                             let mut local=Vec::new();collect(&s.shape,&mut local);
                             for (rect,color) in &local{
-                                if *color==egui::Color32::from_gray(54)||*color==egui::Color32::from_gray(57){
+                                if *color==egui::Color32::from_rgb(59,57,65){
                                     let visible=rect.intersect(s.clip_rect);
                                     assert!(!visible.is_positive()||frame.shrink(theme::FRAME_STROKE_WIDTH).expand(0.05).contains_rect(visible),
                                         "grid rule overlaps the perimeter: {visible:?} vs {frame:?}");
                                 }
-                                if (*color==egui::Color32::from_gray(24)||*color==egui::Color32::from_gray(32))&&
+                                if (*color==egui::Color32::from_rgb(29,27,35)||*color==egui::Color32::from_rgb(35,33,41))&&
                                     rows.iter().any(|(_,row)|(row.min-rect.min).length()<=0.5&&(row.max-rect.max).length()<=0.5){
                                     let visible=rect.intersect(s.clip_rect);
                                     assert!(!visible.is_positive()||viewport.expand(0.5).contains_rect(visible),
@@ -928,14 +928,14 @@ mod shared_table_rendered_geometry_tests{
                             if count<=10{
                                 assert_eq!(rows.len(),count);
                                 for &(index,row) in &rows{
-                                    let expected=if index%2==0{egui::Color32::from_gray(24)}
-                                        else{egui::Color32::from_gray(32)};
+                                    let expected=if index%2==0{egui::Color32::from_rgb(29,27,35)}
+                                        else{egui::Color32::from_rgb(35,33,41)};
                                     assert!(painted.iter().any(|(r,c)|*c==expected&&
                                         (r.min-row.min).length()<=0.5&&(r.max-row.max).length()<=0.5),
                                         "real row must retain its stripe even under the pointer");
                                     let rule=Rect::from_min_max(egui::pos2(row.left(),row.bottom()-theme::SOFT_DIVIDER_WIDTH),row.max)
                                         .intersect(frame.shrink(theme::FRAME_STROKE_WIDTH));
-                                    let hits=painted.iter().filter(|(r,c)|*c==egui::Color32::from_gray(54)&&
+                                    let hits=painted.iter().filter(|(r,c)|*c==egui::Color32::from_rgb(59,57,65)&&
                                         (r.min-rule.min).length()<=0.5&&(r.max-rule.max).length()<=0.5).count();
                                     assert_eq!(hits,usize::from(index+1<count),"final row boundary belongs to the perimeter");
                                 }
@@ -998,7 +998,7 @@ mod shared_table_rendered_geometry_tests{
                 egui::Shape::Rect(shape)=>{
                     let visible=shape.rect.intersect(clip);
                     if !visible.is_positive(){return;}
-                    if shape.fill==egui::Color32::from_gray(54)||shape.fill==egui::Color32::from_gray(57){
+                    if shape.fill==egui::Color32::from_rgb(59,57,65){
                         // Actual emitted grid paint, not only logical trace positions.
                         assert!(interior.expand(0.5).contains_rect(visible),"scrolled grid escaped frame");
                     }
@@ -1076,7 +1076,7 @@ mod shared_table_rendered_geometry_tests{
         let ctx=test_context();
         let screen=Rect::from_min_size(egui::Pos2::ZERO,Vec2::new(800.0,500.0));
         let rect=Rect::from_min_size(egui::pos2(40.0,40.0),Vec2::new(308.0,42.0));
-        let colors=[egui::Color32::from_gray(24),theme::hover_palette().row_fill];
+        let colors=[egui::Color32::from_rgb(29,27,35),theme::hover_palette().row_fill];
         for scale in [1.0,1.25,1.5,2.0]{
             ctx.set_pixels_per_point(scale);
             for enabled in [false,true]{

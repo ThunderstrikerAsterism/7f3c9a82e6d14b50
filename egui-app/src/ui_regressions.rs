@@ -920,7 +920,7 @@ mod shared_selection_interaction_tests {
                 fn collect(shape:&egui::Shape,clip:Rect,union:Rect,selected:Rect,expected_fill:egui::Color32,strip:&mut usize,active:&mut usize){
                     match shape{
                         egui::Shape::Rect(r)=>{
-                            if r.fill==egui::Color32::from_rgb(41,41,41)&&r.stroke.width==0.0
+                            if r.fill==egui::Color32::from_rgb(45,43,51)&&r.stroke.width==0.0
                                 &&r.rect.expand(0.5).contains_rect(union)&&clip.expand(0.5).contains_rect(union){
                                 let inset=f32::from(theme::NAVIGATION_STRIP_INSET);
                                 for gap in [union.left()-r.rect.left(),r.rect.right()-union.right(),
@@ -1525,7 +1525,7 @@ pub(crate) mod general_screen_geometry_tests {
                         if kind!=3{assert!(!labels.is_empty()&&!dividers.is_empty(),"form {kind} requires actual grid dividers");}
                         fn collect_grid_paint(shape:&egui::Shape,clip:Rect,out:&mut Vec<(Rect,Rect)>){
                             match shape{
-                                egui::Shape::Rect(r) if r.fill==egui::Color32::from_gray(54)
+                                egui::Shape::Rect(r) if r.fill==egui::Color32::from_rgb(59,57,65)
                                     &&(r.rect.width()-1.0).abs()<=0.5=>out.push((r.rect,clip)),
                                 egui::Shape::Vec(shapes)=>for shape in shapes{collect_grid_paint(shape,clip,out);},
                                 _=>{},
