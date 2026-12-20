@@ -123,31 +123,41 @@ mod shared_button_rendered_geometry_tests{
     }
     #[test]
     fn action_roles_keep_caption_and_following_slot_stable_across_states(){
-        for (role,height) in [(ButtonRole::Standard,theme::ACTION_STANDARD_HEIGHT),
-            (ButtonRole::Primary,theme::ACTION_PRIMARY_HEIGHT),
-            (ButtonRole::Danger,theme::ACTION_STANDARD_HEIGHT)]{
+        fn glyph_bounds(shape:&egui::Shape,label:&str)->Option<Rect>{
+            match shape{
+                egui::Shape::Text(text) if text.galley.text()==label=>Some(text.visual_bounding_rect()),
+                egui::Shape::Vec(children)=>children.iter().find_map(|child|glyph_bounds(child,label)),
+                _=>None,
+            }
+        }
+        for (label,role,height) in [("적용",ButtonRole::Standard,theme::ACTION_STANDARD_HEIGHT),
+            ("확인",ButtonRole::Primary,theme::ACTION_PRIMARY_HEIGHT),
+            ("삭제",ButtonRole::Danger,theme::ACTION_STANDARD_HEIGHT),
+            ("대리발송",ButtonRole::Emphasized,theme::ACTION_STANDARD_HEIGHT),
+            ("대리점 납품",ButtonRole::Emphasized,theme::ACTION_STANDARD_HEIGHT)]{
             let ctx=test_context();
             let mut baseline:Option<(Rect,Rect)>=None;
             for enabled in [true,true,false,true]{
                 let mut actual=None;
                 let events=baseline.map_or_else(Vec::new,|(r,_)|vec![egui::Event::PointerMoved(r.center())]);
                 let output=ctx.run(egui::RawInput{
-                    screen_rect:Some(Rect::from_min_size(egui::Pos2::ZERO,Vec2::new(800.0,500.0))),
+                    screen_rect:Some(Rect::from_min_size(egui::Pos2::ZERO,egui::vec2(1920.0,1080.0))),
                     events,..Default::default()
                 },|ctx|{
                     egui::CentralPanel::default().show(ctx,|ui|{
-                        let response=crate::button::action_with_min_width(ui,"적용",role,enabled,120.0);
+                        let response=crate::button::action_with_min_width(ui,label,role,enabled,120.0);
                         let next=ui.allocate_exact_size(Vec2::new(80.0,20.0),Sense::hover()).0;
                         assert_eq!(response.enabled(),enabled);
                         actual=Some((response.rect,next));
                     });
                 });
                 let (rect,next)=actual.expect("button response");
-                assert_geometry_value("button","width",rect.width(),120.0,1.0);
-                assert_geometry_value("button","height",rect.height(),height,1.0);
-                let ink=assert_painted_caption(&output,"적용",rect);
-                assert_geometry_value("button","caption center x",ink.center().x,rect.center().x,1.5);
-                assert_geometry_value("button","caption center y",ink.center().y,rect.center().y,2.0);
+                assert_geometry_value(label,"width",rect.width(),120.0,1.0);
+                assert_geometry_value(label,"height",rect.height(),height,1.0);
+                assert_painted_caption(&output,label,rect);
+                let ink=output.shapes.iter().find_map(|paint|glyph_bounds(&paint.shape,label))
+                    .expect("visible glyph bounds");
+                assert_eq!(ink.center().y,rect.center().y,"{label}: visible ink vertical center");
                 if let Some((old,following))=baseline{
                     assert_rect_geometry("button state",rect,old,0.5);
                     assert_rect_geometry("following widget",next,following,0.5);

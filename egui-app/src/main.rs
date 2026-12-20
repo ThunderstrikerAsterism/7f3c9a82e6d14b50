@@ -1366,7 +1366,7 @@ enum AutosaveClose {
 }
 
 struct BandoEgui {
-    brand_texture: Option<egui::TextureHandle>,
+    brand_textures: Option<[egui::TextureHandle;2]>,
     gateway: Arc<dyn gateway::BandoGateway>,
     page: Page,
     navigation_snapshots: view_state::NavigationSnapshots<8>,
@@ -1540,7 +1540,7 @@ impl Default for BandoEgui {
 impl BandoEgui {
     fn with_layout(layout:layout::LayoutState)->Self{
         Self {
-            brand_texture: None,
+            brand_textures: None,
             gateway: Arc::new(gateway::LocalGateway),
             page: Page::Reception,
             navigation_snapshots:view_state::NavigationSnapshots::new(Page::Reception as usize),
@@ -6950,17 +6950,13 @@ fn vat_recipient_list_height(count:usize,work_area_height:f32)->f32{
                     Layout::left_to_right(Align::Center),
                     |bar| {
                         crate::ui_layout::apply_spacing_role(bar,crate::ui_layout::SpacingRole::Toolbar);
-                        // The nested horizontal_centered row used the font
-                        // line box for layout, leaving the visible capitals
-                        // above the icon's optical center. Allocate ONE fixed
-                        // brand slot and paint both elements against its
-                        // explicit vertical center; no layout or hover styling change.
-                        let wordmark = typography::brand_galley(bar, "BANDO HUB");
-                        let icon_and_gap = if self.brand_texture.is_some() {
-                            theme::BRAND_ICON_SIZE + theme::BRAND_WORDMARK_GAP
-                        } else {
-                            0.0
-                        };
+                        // Both PNGs retain their original transparency. The UVs
+                        // remove only the blank margins when drawing the header.
+                        let logos=[
+                            (egui::vec2(38.0,38.0*638.0/927.0),[48.0/1023.0,162.0/1025.0,975.0/1023.0,800.0/1025.0]),
+                            (egui::vec2(26.0*775.0/288.0,26.0),[13.0/801.0,57.0/401.0,788.0/801.0,345.0/401.0]),
+                        ];
+                        let brand_width=logos[0].0.x+theme::SPACE_8+logos[1].0.x;
                         // The native window owner schedules minimum-size
                         // changes. Measure the current logical header only
                         // when that owner needs to refresh the constraint.
@@ -6970,7 +6966,7 @@ fn vat_recipient_list_height(count:usize,work_area_height:f32)->f32{
                             // Shared strip width reserves both caption weights.
                             let margin=theme::navigation_header_frame().inner_margin;
                             let header_width=f32::from(margin.left)+f32::from(margin.right)
-                                +icon_and_gap+wordmark.size().x+theme::SPACE_12
+                                +brand_width+theme::SPACE_12
                                 +menu_width
                                 +bar.spacing().item_spacing.x*3.0
                                 +crate::button::header_actions_min_width(bar);
@@ -6978,35 +6974,19 @@ fn vat_recipient_list_height(count:usize,work_area_height:f32)->f32{
                             Vec2::new(minimum,MIN_WINDOW_HEIGHT)
                         });
                         let (_, brand_slot) = bar.shared_allocate_space(Vec2::new(
-                            icon_and_gap + wordmark.size().x,
+                            brand_width,
                             theme::HEADER_HEIGHT,
                         ));
-                        if let Some(texture) = &self.brand_texture {
-                            let icon_rect = Rect::from_center_size(
-                                egui::pos2(
-                                    brand_slot.left() + theme::BRAND_ICON_SIZE / 2.0,
-                                    brand_slot.center().y + theme::BRAND_ICON_OPTICAL_CENTER_Y,
-                                ),
-                                Vec2::splat(theme::BRAND_ICON_SIZE),
-                            );
-                            bar.painter().image(
-                                texture.id(),
-                                icon_rect,
-                                Rect::from_min_max(
-                                    egui::Pos2::ZERO, egui::pos2(1.0, 1.0),
-                                ),
-                                theme::image_tint(),
-                            );
+                        if let Some(textures)=&self.brand_textures{
+                            let mut x=brand_slot.left();
+                            for (texture,(size,[left,top,right,bottom])) in textures.iter().zip(logos){
+                                let rect=Rect::from_center_size(
+                                    egui::pos2(x+size.x*0.5,brand_slot.center().y),size);
+                                let uv=Rect::from_min_max(egui::pos2(left,top),egui::pos2(right,bottom));
+                                bar.painter().image(texture.id(),rect,uv,theme::image_tint());
+                                x+=size.x+theme::SPACE_8;
+                            }
                         }
-                        bar.painter().galley(
-                            egui::pos2(
-                                brand_slot.left() + icon_and_gap,
-                                brand_slot.center().y - wordmark.size().y / 2.0
-                                    + typography::BRAND_OPTICAL_CENTER_Y,
-                            ),
-                            wordmark,
-                            theme::text_ink(theme::TextRole::Heading,theme::TextState::Normal),
-                        );
                         let brand_drag_rect=Rect::from_min_max(
                             egui::pos2(brand_slot.left(),brand_slot.top().max(strip.bottom())),
                             brand_slot.right_bottom(),
@@ -8491,13 +8471,13 @@ fn vat_recipient_list_height(count:usize,work_area_height:f32)->f32{
                                     start_route=Some(route.clone());
                                 }
                             }
+                            if self.intake_method==IntakeMethod::Capture{
+                                crate::composite_reception::reception_capture_shortcuts(row);
+                            }
                         });
                         if self.intake_method.needs_ocr_caution(){
                             intake.add_space(theme::SPACE_12);
                             crate::composite_reception::intake_ocr_caution(intake);
-                        }
-                        if self.intake_method==IntakeMethod::Clipboard{
-                            crate::composite_reception::reception_capture_shortcut_hint(intake);
                         }
                         if self.intake_method==IntakeMethod::Folder{
                         crate::ui_primitives::section_divider(intake);
@@ -12867,23 +12847,21 @@ fn main() -> eframe::Result<()> {
             startup_failure("접수 원문을 복원하지 못했습니다. 기존 저장 데이터를 확인해 주세요.",&error.to_string());
         }
     };
-    // Both the taskbar icon and the static left wordmark derive from the
-    // original Tauri icon, not a re-created/re-designed logo.
-    let existing_icon = match eframe::icon_data::from_png_bytes(
-        include_bytes!("../../src-tauri/icons/icon.png")
-    ) {
-        Ok(icon) => icon,
-        Err(error) => {
-            startup_failure("프로그램 리소스를 불러오지 못했습니다. 배포 파일을 확인해 주세요.",&error.to_string());
-        }
+    let load_brand_asset=|png:&[u8]|match eframe::icon_data::from_png_bytes(png){
+        Ok(icon)=>icon,
+        Err(error)=>startup_failure("프로그램 리소스를 불러오지 못했습니다. 설치 상태를 확인해 주세요.",&error.to_string()),
     };
-    let brand_image = egui::ColorImage::from_rgba_unmultiplied(
-        [existing_icon.width as usize, existing_icon.height as usize],
-        &existing_icon.rgba,
-    );
+    let app_icon=load_brand_asset(include_bytes!("../assets/branding/Asterism-Icon.png"));
+    let brand_images=[
+        ("asterism-mark",include_bytes!("../assets/branding/Asterism-Mark.png").as_slice()),
+        ("asterism-wordmark",include_bytes!("../assets/branding/Asterism-Wordmark.png").as_slice()),
+    ].map(|(name,bytes)|{
+        let image=load_brand_asset(bytes);
+        (name,egui::ColorImage::from_rgba_unmultiplied([image.width as usize,image.height as usize],&image.rgba))
+    });
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_icon(existing_icon)
+            .with_icon(app_icon)
             .with_inner_size([1600.0, 900.0])
             .with_min_inner_size([minimum_workspace_window_width(), MIN_WINDOW_HEIGHT])
             .with_title("BANDO HUB")
@@ -12900,11 +12878,8 @@ fn main() -> eframe::Result<()> {
             ui_effects::set_level(&cc.egui_ctx,window_state::load_effect_level());
             holiday_calendar::initialize(&cc.egui_ctx);
             address_service::initialize(&cc.egui_ctx);
-            let brand_texture = cc.egui_ctx.load_texture(
-                "bando-original-brand",
-                brand_image,
-                egui::TextureOptions::LINEAR,
-            );
+            let brand_textures=brand_images.map(|(name,image)|
+                cc.egui_ctx.load_texture(name,image,egui::TextureOptions::LINEAR));
             // Seed the autosave worker once. Keystrokes only transmit the
             // active draft's source delta, never all saved draft projections.
             let autosave = source_autosave::SourceAutosave::new(
@@ -12918,7 +12893,7 @@ fn main() -> eframe::Result<()> {
                 }
             };
             let mut app=BandoEgui {
-                brand_texture: Some(brand_texture),
+                brand_textures: Some(brand_textures),
                 gateway: backend,
                 raw_source: restored.raw,
                 drafts: restored.drafts,
@@ -14004,6 +13979,43 @@ mod reception_workflow_admission_integration_tests {
         }
     }
 
+
+    #[test]
+    fn capture_shortcuts_are_on_demand_and_do_not_reflow_reception(){
+        use crate::ui_test_support::{painted_text_rects,test_context};
+        let ctx=test_context();
+        let mut app=BandoEgui::default();
+        let draw=|app:&mut BandoEgui,events|ctx.run(egui::RawInput{
+            screen_rect:Some(Rect::from_min_size(egui::Pos2::ZERO,egui::vec2(1920.0,1080.0))),
+            events,..Default::default()
+        },|ctx|{
+            egui::CentralPanel::default().show(ctx,|ui|app.source_section(ui,540.0));
+        });
+        let shortcuts=["Win + Shift + S","Print Screen"];
+        let output=draw(&mut app,vec![]);
+        for label in ["단축키","이미지 캡처",shortcuts[0],shortcuts[1]]{
+            assert!(painted_text_rects(&output,label).is_empty(),"{label}");
+        }
+        app.intake_method=IntakeMethod::Capture;
+        for _ in 0..3{let _=draw(&mut app,vec![]);}
+        let before=draw(&mut app,vec![]);
+        for label in shortcuts{assert!(painted_text_rects(&before,label).is_empty());}
+        let trigger=painted_text_rects(&before,"단축키")[0].0;
+        let pos=trigger.center();
+        let button=|pressed|egui::Event::PointerButton{
+            pos,button:egui::PointerButton::Primary,pressed,modifiers:egui::Modifiers::NONE};
+        let _=draw(&mut app,vec![egui::Event::PointerMoved(pos),button(true)]);
+        let _=draw(&mut app,vec![button(false)]);
+        let _=draw(&mut app,vec![]);
+        let after=draw(&mut app,vec![]);
+        for label in shortcuts{
+            let (ink,clip)=painted_text_rects(&after,label)[0];
+            assert!(clip.contains_rect(ink),"{label}");
+        }
+        assert_eq!(trigger,painted_text_rects(&after,"단축키")[0].0);
+        let caution="이미지 분석기는 글자를 잘못 읽을 수 있습니다. 적용 전에 반드시 원본 이미지와 대조하세요.";
+        assert_eq!(painted_text_rects(&before,caution),painted_text_rects(&after,caution));
+    }
 
     #[test]
     fn reception_route_empty_state_and_available_tabs_follow_saved_methods(){

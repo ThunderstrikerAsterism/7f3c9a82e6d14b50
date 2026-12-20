@@ -1775,6 +1775,17 @@ fn shared_editor_footer_keeps_delete_left_and_save_right(){
                         .any(|name|prefix.rsplit_once("fn ").is_some_and(|(_,body)|body.starts_with(&format!("{name}("))));
                     if registry && row_owner.is_match(prefix){continue;}
                 }
+                // Channel deletion belongs to the shared menu anchored in its
+                // dedicated registry column; other detail editors keep the footer rule.
+                if name=="settings_view.rs" && &hit[1]=="ui" && &hit[2]=="삭제"{
+                    let owner=prefix.rsplit_once("fn ").map(|(_,body)|body);
+                    if owner.is_some_and(|body|body.starts_with("channel_row_menu(")
+                        &&body.contains("crate::table::registry_actions(ui,slot,|actions|")
+                        &&body.contains("crate::button::action(actions,\"관리\",ButtonRole::Standard,editable)")
+                        &&body.contains("crate::overlay::show_menu(&response,Some(egui::RectAlign::BOTTOM_END),|ui|{")){
+                        continue;
+                    }
+                }
                 // This action detaches a draft-only sender from its client;
                 // it neither deletes a registered sender nor writes before Apply.
                 if name=="client_manager.rs" && &hit[1]=="row" && &hit[2]=="송하인 삭제"{

@@ -13,13 +13,6 @@ use crate::theme::{text_ink, TextRole, TextState};
 // Canonical font metrics are shared with theme geometry; no reverse import.
 pub use crate::ui_tokens::{FONT_FIELD_LABEL,FONT_FREIGHT_SUMMARY_NUMBER,FONT_FREIGHT_SUMMARY_LABEL,FONT_PAGE_HEADING};
 
-// Caps height is visually close to the 38pt brand icon (whose bitmap
-// includes transparent margins). Do not alter overall header geometry.
-const FONT_BRAND: f32 = 28.0;
-/// The font galley includes ascent/descent whitespace, so centering its box
-/// places the visible capital letters above the icon and navigation center.
-/// Compensate in this one typography token without moving the header row.
-pub const BRAND_OPTICAL_CENTER_Y: f32 = 5.0;
 // Centered, full-pane native OCR blocking state in Reception.
 pub const FONT_OCR_PROGRESS_TITLE: f32 = 28.0;
 // Readable side-by-side OCR source verification. All reception source
@@ -257,7 +250,6 @@ const SUBSECTION_LINE_HEIGHT: f32 = 21.0;
 pub const METADATA_LINE_HEIGHT: f32 = 18.0;
 
 const EMPHASIS_FAMILY: &str = "bando-ui-emphasis";
-const BRAND_FAMILY: &str = "bando-brand-display";
 
 #[derive(Clone, Copy)]
 enum Weight {
@@ -281,7 +273,6 @@ struct TypeSpec {
 
 #[derive(Clone, Copy)]
 enum Role {
-    Brand,
     Page,
     ModalTitle,
     Navigation,
@@ -300,10 +291,6 @@ enum Role {
 
 fn spec(role: Role) -> TypeSpec {
     match role {
-        Role::Brand => TypeSpec {
-            size: FONT_BRAND, line: 34.0, tracking: -0.35,
-            ink_role: TextRole::Heading, weight: Weight::Emphasis,
-        },
         Role::Page => TypeSpec {
             size: FONT_PAGE_HEADING, line: 28.0, tracking: -0.30,
             ink_role: TextRole::Heading, weight: Weight::Emphasis,
@@ -365,7 +352,6 @@ fn render(text: &str, role: Role) -> RichText {
 }
 
 fn render_with_state(text:&str,role:Role,state:TextState)->RichText{
-    let is_brand = matches!(role, Role::Brand);
     let role = spec(role);
     let rich = RichText::new(text)
         .size(role.size)
@@ -374,33 +360,10 @@ fn render_with_state(text:&str,role:Role,state:TextState)->RichText{
         .color(text_ink(role.ink_role,state));
     match role.weight {
         Weight::Regular => rich,
-        Weight::Emphasis => {
-            let family = if is_brand { BRAND_FAMILY } else { EMPHASIS_FAMILY };
-            rich.family(FontFamily::Name(family.into())).strong()
-        },
+        Weight::Emphasis => rich.family(FontFamily::Name(EMPHASIS_FAMILY.into())).strong(),
         #[cfg(test)]
         Weight::Monospace => rich.family(FontFamily::Monospace),
     }
-}
-
-/// Layout the wordmark using the same font, tracking and line-height as the
-/// typography role. The header paints this galley in an explicit centered
-/// rect so nested egui row layouts cannot bias its vertical position.
-pub fn brand_galley(ui: &egui::Ui, text: &str) -> std::sync::Arc<egui::Galley> {
-    let role = spec(Role::Brand);
-    let format = egui::TextFormat {
-        font_id: FontId::new(
-            role.size, FontFamily::Name(BRAND_FAMILY.into())
-        ),
-        color: text_ink(role.ink_role,TextState::Normal),
-        extra_letter_spacing: role.tracking,
-        // Use actual font metrics for measured vertical centering; a forced
-        // 42pt line box placed the visible capitals off-center against the icon.
-        line_height: None,
-        ..Default::default()
-    };
-    let job = egui::text::LayoutJob::single_section(text.to_owned(), format);
-    ui.fonts_mut(|fonts| fonts.layout_job(job))
 }
 
 pub fn page_heading(text: &str) -> RichText { render(text, Role::Page) }
@@ -945,23 +908,8 @@ pub fn install(ctx: &egui::Context) {
             .cloned().unwrap_or_default()
     );
     fonts.families.insert(
-        FontFamily::Name(EMPHASIS_FAMILY.into()), emphasis_fonts.clone(),
+        FontFamily::Name(EMPHASIS_FAMILY.into()), emphasis_fonts,
     );
-
-    // Brand is an English-only wordmark: use a distinct, industrial Latin
-    // display face, not the same face as every Korean UI label. Missing
-    // Windows fonts fall back to the registered Korean emphasis family.
-    let brand_candidates=installed_font_candidates(&["bahnschrift.ttf","seguisb.ttf"],&[]);
-    let brand = brand_candidates.iter()
-        .find_map(|path| std::fs::read(path).ok().map(|bytes| (path.clone(), bytes)));
-    let mut brand_fonts = Vec::new();
-    if let Some((_, bytes)) = &brand {
-        let key = "bando-brand-latin";
-        fonts.font_data.insert(key.into(), FontData::from_owned(bytes.clone()).into());
-        brand_fonts.push(key.into());
-    }
-    brand_fonts.extend(emphasis_fonts);
-    fonts.families.insert(FontFamily::Name(BRAND_FAMILY.into()), brand_fonts);
 
     // Keep Windows Consolas ahead of the egui monospace fallback for
     // quantities and numeric totals. Korean glyphs still fall back to
@@ -991,10 +939,6 @@ pub fn install(ctx: &egui::Context) {
     }
     if bold.is_none() {
         eprintln!("[BANDO HUB] Emphasis face: system bold unavailable; fallback in use");
-    }
-    match brand {
-        Some((path, _)) => eprintln!("[BANDO HUB] Brand display face: {}",path.display()),
-        None => eprintln!("[BANDO HUB] Brand display face: Korean emphasis fallback"),
     }
     match numeric {
         Some((path, _)) => eprintln!("[BANDO HUB] Numeric face: {}",path.display()),

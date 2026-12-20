@@ -59,129 +59,12 @@ pub(crate) fn intake_description_slot(ui:&mut Ui,messages:&[&str],selected:usize
     });
 }
 
-/// Four distinct panes replace the word "Win". This is a static glyph
-/// inside an explanatory keyboard illustration, not a clickable icon.
-fn paint_windows_key_glyph(painter:&egui::Painter,face:Rect){
-    let size=12.5;
-    let gap=1.5;
-    let pane=(size-gap)*0.5;
-    let left=face.center().x-size*0.5;
-    let top=face.center().y-size*0.5;
-    for row in 0..2{
-        for col in 0..2{
-            let x=left+col as f32*(pane+gap);
-            let y=top+row as f32*(pane+gap);
-            painter.rect_filled(
-                Rect::from_min_size(egui::pos2(x,y),Vec2::splat(pane)),
-                0.5,theme::text_ink(theme::TextRole::Value,theme::TextState::Normal)
-            );
-        }
-    }
-}
-
-/// Low-angle keycap illustration: the bottom side slopes outward toward
-/// the viewer. Distinct top face, tapered side, rim and lip highlight make
-/// it three-dimensional without click, hover or pressed button styling.
-fn reception_keycap(ui:&mut Ui,key:&str){
-    let font=egui::FontId::proportional(typography::FONT_METADATA);
-    let galley=ui.painter().layout_no_wrap(
-        if key=="Win"{String::new()}else{key.to_owned()},
-        font,theme::text_ink(theme::TextRole::Value,theme::TextState::Normal)
-    );
-    let width=if key=="Win"{30.0}else{
-        (galley.size().x+2.0*theme::SPACE_8).ceil().max(26.0)
-    };
-    let height=theme::RECEPTION_KEYCAP_HEIGHT;
-    let depth=theme::RECEPTION_KEYCAP_DEPTH;
-    let (rect,_)=ui.shared_allocate_exact_size(
-        Vec2::new(width,height),Sense::hover()
-    );
-    let radius=theme::RECEPTION_KEYCAP_RADIUS;
-    let face=Rect::from_min_max(
-        egui::pos2(rect.left()+2.0,rect.top()+1.0),
-        egui::pos2(rect.right()-2.0,rect.bottom()-depth)
-    );
-    let painter=ui.painter();
-
-    // Silhouette and angled lower wall, visible from slightly below.
-    painter.rect_filled(rect,radius,theme::keycap_ink(theme::KeycapPart::Side));
-    painter.add(egui::Shape::convex_polygon(
-        vec![
-            egui::pos2(face.left(),face.bottom()-0.5),
-            egui::pos2(face.right(),face.bottom()-0.5),
-            egui::pos2(rect.right()-1.0,rect.bottom()-1.0),
-            egui::pos2(rect.left()+1.0,rect.bottom()-1.0)
-        ],
-        theme::keycap_ink(theme::KeycapPart::Side),
-        Stroke::NONE
-    ));
-    painter.rect_stroke(
-        rect,radius,Stroke::new(1.0_f32,theme::border_ink(theme::BorderRole::Standard)),
-        egui::StrokeKind::Inside
-    );
-    // Recessed upper rim and light-catching front face.
-    painter.rect_filled(face,radius,theme::keycap_ink(theme::KeycapPart::Face));
-    painter.rect_stroke(
-        face,radius,Stroke::new(1.0_f32,theme::keycap_ink(theme::KeycapPart::Edge)),
-        egui::StrokeKind::Inside
-    );
-    painter.line_segment(
-        [
-            egui::pos2(face.left()+5.0,face.top()+1.5),
-            egui::pos2(face.right()-5.0,face.top()+1.5)
-        ],
-        Stroke::new(1.0_f32,theme::keycap_ink(theme::KeycapPart::Highlight))
-    );
-    painter.line_segment(
-        [
-            egui::pos2(rect.left()+4.0,rect.bottom()-1.7),
-            egui::pos2(rect.right()-4.0,rect.bottom()-1.7)
-        ],
-        Stroke::new(1.0_f32,theme::keycap_ink(theme::KeycapPart::BottomHighlight))
-    );
-    if key=="Win"{
-        paint_windows_key_glyph(painter,face);
-    }else{
-        painter.galley(
-            egui::pos2(
-                (face.center().x-galley.size().x*0.5).round(),
-                (face.center().y-galley.size().y*0.5).round()
-            ),
-            galley,theme::text_ink(theme::TextRole::Value,theme::TextState::Normal)
-        );
-    }
-}
-
-/// Reuse the same 4pt key grouping on every reception layout. Unlike plain
-/// prose, each shortcut key has its own bordered background and hit-free box.
-pub fn reception_capture_shortcut_hint(ui:&mut Ui){
-    crate::ui_primitives::section_divider_symmetric(ui,theme::SPACE_8);
-    let primary=|line:&mut Ui|{
-        line.label(typography::body("이미지 캡처").strong());
-        line.horizontal(|chord|{
-            chord.spacing_mut().item_spacing.x=theme::SPACE_4;
-            reception_keycap(chord,"Win");
-            chord.label(typography::caption("+"));
-            reception_keycap(chord,"Shift");
-            chord.label(typography::caption("+"));
-            reception_keycap(chord,"S");
-        });
-    };
-    let alternative=|line:&mut Ui|{
-        line.label(typography::caption("또는"));
-        reception_keycap(line,"Print Screen");
-    };
-    let wide=ui.available_width()>=theme::RECEPTION_SHORTCUT_SINGLE_ROW_WIDTH;
-    ui.horizontal_wrapped(|line|{
-        crate::ui_layout::geometry::reserve_min_height(line,theme::RECEPTION_SHORTCUT_ROW_HEIGHT);
-        line.spacing_mut().item_spacing=egui::vec2(theme::SPACE_8,theme::SPACE_4);
-        primary(line);
-        if wide{alternative(line);}
+pub(crate) fn reception_capture_shortcuts(ui:&mut Ui){
+    let trigger=crate::button::action(ui,"단축키",theme::ButtonRole::Standard,true);
+    crate::overlay::show_menu(&trigger,None,|popup|{
+        popup.label(typography::body("Win + Shift + S"));
+        popup.label(typography::body("Print Screen"));
     });
-    if !wide{
-        ui.add_space(theme::SPACE_4);
-        ui.horizontal(alternative);
-    }
 }
 
 /// Draw BEFORE TextEdit renders its glyphs: egui's normal TextEdit background
@@ -845,29 +728,19 @@ mod delivery_layout_tests{
     use serde_json::json;
 
     #[test]
-    fn intake_guidance_keeps_shared_route_alignment_and_visible_shortcuts(){
+    fn intake_guidance_keeps_shared_route_alignment(){
         for width in [320.0,465.0]{
             let ctx=test_context();
             let mut baselines=Vec::new();
             for tab in 0..4{
                 let screen=Rect::from_min_size(egui::Pos2::ZERO,Vec2::new(width,360.0));
-                let drawn=ctx.run(RawInput{screen_rect:Some(screen),..Default::default()},|ctx|{
+                let _=ctx.run(RawInput{screen_rect:Some(screen),..Default::default()},|ctx|{
                     CentralPanel::default().show(ctx,|ui|{
                         crate::ui_layout::apply_spacing_role(ui,crate::ui_layout::SpacingRole::DocumentBody);
                         intake_description_slot(ui,&crate::IntakeMethod::DESCRIPTIONS,tab);
                         baselines.push(ui.cursor().top());
-                        if tab!=3{intake_ocr_caution(ui);}
-                        if tab==0{reception_capture_shortcut_hint(ui);}
                     });
                 });
-                if tab==0{
-                    let labels=["이미지 캡처","Shift","S","또는","Print Screen"];
-                    for label in labels{
-                        assert!(painted_text_rects(&drawn,label).iter().any(|(r,clip)|
-                            r.left()>=clip.left()-0.5 && r.right()<=clip.right()+0.5
-                        ),"{label} clipped at {width}");
-                    }
-                }
             }
             assert!(baselines.iter().all(|y|(*y-baselines[0]).abs()<0.5));
         }

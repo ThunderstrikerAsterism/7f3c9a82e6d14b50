@@ -2082,10 +2082,16 @@ pub(crate) mod general_screen_geometry_tests {
                 .unwrap_or_else(||panic!("missing visible action {label}")).0.center()
         };
         let open_menu=|page:&mut crate::settings_view::SettingsView|{
-            let (_,geometry)=draw(page,vec![]);
+            let (output,geometry)=draw(page,vec![]);
             let menu=geometry.iter().find(|sample|sample.role=="channel row menu").unwrap();
             let edit=geometry.iter().find(|sample|sample.role=="registry row").unwrap();
-            assert!(edit.rect.right()<=menu.rect.left());
+            let cells=geometry.iter().filter(|sample|sample.role=="registry detail cell"
+                &&sample.rect.center().y==edit.rect.center().y).collect::<Vec<_>>();
+            assert_eq!(cells.len(),5,"four data columns and one separate management column");
+            assert!(cells[3].rect.right()<=cells[4].rect.left());
+            assert!(cells[4].rect.contains_rect(menu.rect),"button must sit wholly inside its own column");
+            assert!(edit.rect.right()<=cells[4].rect.left(),"management cell is not part of the edit target");
+            assert!(menu.rect.contains(painted(&output,"관리")));
             click(page,menu.rect.center());
             assert!(!page.has_channel_modal(),"menu must not open the editor");
             draw(page,vec![]).0
@@ -2771,9 +2777,16 @@ pub(crate) mod general_screen_geometry_tests {
                         assert_eq!(detail.len(),grid.len(),"one actual row target per rendered row");
                         if count==0{assert!(detail.is_empty());}
                         if count==2{assert_eq!(detail.len(),2);}
-                        for (hit,row) in detail.iter().zip(&grid){
+                        let cells=samples.iter().filter(|s|s.role=="registry detail cell").collect::<Vec<_>>();
+                        let column_count=data_columns+usize::from(tab==4);
+                        assert_eq!(cells.len(),detail.len()*column_count,"one rectangle for each native column");
+                        for ((hit,row),row_cells) in detail.iter().zip(&grid).zip(cells.chunks_exact(column_count)){
                             let mut expected=row.rect;
-                            if tab==4{expected.max.x-=theme::WORKFLOW_MENU_WIDTH+2.0*theme::SPACE_4;}
+                            if tab==4{
+                                let action=row_cells[data_columns].rect;
+                                expected.max.x=action.left();
+                                assert_eq!(action.right(),row.rect.right(),"action column must end with the table");
+                            }
                             crate::ui_test_support::assert_rect_geometry("registry data edit target",hit.rect,expected,0.5);
                             let native=hit.control_hit_rect().expect("native registry row response");
                             let visible=expected.intersect(row.clip);
@@ -2784,12 +2797,10 @@ pub(crate) mod general_screen_geometry_tests {
                             }
                         }
                         complete_rows=detail.iter().filter(|hit|hit.rect.intersect(hit.clip).is_positive()).count();
-                        let cells=samples.iter().filter(|s|s.role=="registry detail cell").collect::<Vec<_>>();
-                        assert_eq!(cells.len(),detail.len()*data_columns,"each native row must own only data columns");
-                        for (cells,hit) in cells.chunks_exact(data_columns).zip(&detail){
+                        for (cells,hit) in cells.chunks_exact(column_count).zip(&detail){
                             assert!((cells[0].rect.left()-hit.rect.left()).abs()<=0.5
-                                &&(cells[data_columns-1].rect.right()-hit.rect.right()).abs()<=0.5,
-                                "data columns must span the data row without an empty action column");
+                                &&cells[data_columns-1].rect.right()<=hit.rect.right()+0.5,
+                                "the edit target spans every data cell, but not management controls");
                         }
                         if frame==12{
                             target=if column==data_columns{

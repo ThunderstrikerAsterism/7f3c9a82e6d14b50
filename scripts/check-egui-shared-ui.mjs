@@ -1444,7 +1444,6 @@ const compositeContracts = {
     "popup::bounded_modal_window":1,"popup::modal_flow_workspace":1,".fixed_form_region":1,".body_region":1
   },"modal"),
   "freight_manager.rs:show_combination_detail":reviewedComposition({"table::registry_table_reserved_rows_with_budget":1}),
-  "freight_manager.rs:show_basis_management":reviewedComposition({"table::registry_table_reserved_rows_with_budget":1}),
   "dropdown/mod.rs:management_input_suggestions":{"scrollbar::fixed_result_viewport":1},
   "ui_layout.rs:fixed_row":{"geometry::fixed_detached_row":1},
   "ui_layout.rs:fixed_result_viewport":{"scrollbar::fixed_result_viewport":1},
@@ -1502,7 +1501,7 @@ const compositeContracts = {
   "freight_manager.rs:show_groups":{"table::management_data_cell":2,"table::management_category_cell":1,"table::freight_selector_cell":1,"table::freight_settings_cell":1,"status_notice::management_body_state_overlay":1,"ui_layout::freight_assignment_toolbar_slot":2},
   "freight_manager.rs:show_rates":{"table::management_data_cell":2,"table::management_membership_cell":1,"status_notice::management_body_state_overlay":1},
   "freight_manager.rs:show_history":{"table::management_shortened_data_cell":9},
-  "settings_view.rs:channel_row_menu":{"button::workflow_fixed_action":1,"overlay::show_menu":1,"button::action":2},
+  "settings_view.rs:channel_row_menu":{"table::registry_actions":1,"overlay::show_menu":1,"button::action":3},
   "settings_view.rs:show_channel_delete_confirmation":reviewedComposition({"popup::show_delete_confirmation":1}),
   "freight_manager.rs:show_amount_delete_confirmation":reviewedComposition({"popup::show_delete_confirmation":1}),
   "freight_manager.rs:show_amount_registry":reviewedComposition({"popup::bounded_modal_window":1,"popup::modal_flow_workspace":1,".header_with_status_actions":1,".toolbar_body_region":1,"table::registry_table_reserved_rows_with_budget":1},"modal"),
@@ -1564,7 +1563,7 @@ const compositeContracts = {
   "settings_layout.rs:card_surface":{"card::measured_management_section_card":1,".apply_shared_width":1},
   "settings_layout.rs:card_header":{"ui_layout::fixed_row":1,"settings_help::card_heading":1,"button::action":1,"ui_primitives::section_divider_with_top_gap":1},
   "settings_registry.rs:rows":{"table::registry_table_reserved_rows":1,"measured_action_width":1,".with_registry_action_minimum":1},
-  "settings_registry.rs:detail_rows":{"table::registry_table_reserved_rows_with_budget":1,"table::registry_row_hit":1},
+  "settings_registry.rs:detail_rows":{"table::registry_table_reserved_rows_with_budget":1,"table::registry_row_hit":1,"button::registry_action_width":1,".with_registry_action_minimum":1},
   "settings_layout.rs:detail_actions":{"detail_action_min":1,"popup::modal_grid_row":1,"button::action_with_min_width":1},
   "settings_layout.rs:detail_action_min":{"detail_action_min_at":1},
   "settings_layout.rs:detail_action_min_at":{"button::registry_action_width_at":1},
@@ -1772,7 +1771,7 @@ export function auditComposite(source,file,requireCalls=false,review=null,contex
       "settings_view.rs:show_dispatch_locations":'["입출고지 명칭","주소","출고 처리 방식","상품 인계 방식"]',
       "settings_view.rs:show_business_registry":'["상호명","사업자등록번호","대표자"]',
       "settings_view.rs:sender_registry_rows":'["송하인","주소","연락처","상태"]',
-      "settings_view.rs:show_channel_registry":'["판매 경로 명칭","주문을 받는 곳","거래 형태","기본 출고지"]',
+      "settings_view.rs:show_channel_registry":'["판매 경로 명칭","주문을 받는 곳","거래 형태","기본 출고지",""]',
     };
     if(detailHeadings[scope]&&match(i,"settings_registry::detail_rows")){
       const code=tokens.map(t=>t.literal??t.v);

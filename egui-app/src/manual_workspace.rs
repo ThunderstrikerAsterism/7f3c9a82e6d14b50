@@ -1472,9 +1472,9 @@ fn manual_workspace_columns_height()->f32{
         +theme::MANUAL_ITEMS_CARD_MIN_HEIGHT
 }
 
-fn manual_workspace_dialog_size(work_area:egui::Rect)->egui::Vec2{
-    let width=(work_area.width()-theme::MANUAL_DIALOG_SIDE_GAP)
-        .min(theme::MANUAL_DIALOG_MAX_WIDTH).max(0.0);
+fn manual_workspace_dialog_size(work_area:egui::Rect,direct_input:bool)->egui::Vec2{
+    let max_width=if direct_input{theme::DIRECT_INPUT_DIALOG_MAX_WIDTH}else{theme::MANUAL_DIALOG_MAX_WIDTH};
+    let width=(work_area.width()-theme::MANUAL_DIALOG_SIDE_GAP).min(max_width).max(0.0);
     // Status and shipment count sit below the shared title divider.
     // The card body begins one 12pt master gap below the toolbar.
     let body=manual_workspace_columns_height();
@@ -2405,7 +2405,7 @@ impl ManualWorkspace {
         let mut remove_item:Option<(String,String)>=None;
         let workspace_title=if self.direct_input{"직접 입력"}else{"수동 분류"};
         crate::popup::modal_window(ctx,workspace_title,"bando-native-manual-classification",work_area)
-            .fixed_size(manual_workspace_dialog_size(work_area))
+            .fixed_size(manual_workspace_dialog_size(work_area,self.direct_input))
             .show(ctx,|ui|{
                 crate::floating_notice::section(ctx,"reception.manual",ui.available_rect_before_wrap());
 
@@ -5109,13 +5109,16 @@ mod manual_workspace_layout_tests{
         let work_area=egui::Rect::from_min_size(
             egui::Pos2::ZERO,egui::vec2(1400.0,1000.0)
         );
-        let size=manual_workspace_dialog_size(work_area);
+        let size=manual_workspace_dialog_size(work_area,false);
+        let direct=manual_workspace_dialog_size(work_area,true);
+        assert_eq!(direct.x,theme::DIRECT_INPUT_DIALOG_MAX_WIDTH);
+        assert_eq!(direct.y,size.y);
         assert_eq!(size.x,1364.0);
         assert_eq!(size.y,808.0);
         let short_area=egui::Rect::from_min_size(
             egui::Pos2::ZERO,egui::vec2(1400.0,700.0)
         );
-        assert_eq!(manual_workspace_dialog_size(short_area).y,700.0);
+        assert_eq!(manual_workspace_dialog_size(short_area,false).y,700.0);
     }
 
     #[test]
@@ -5236,7 +5239,7 @@ mod manual_workspace_layout_tests{
         assert!(render.contains(".show(ui,&mut draw_columns)"));
         assert!(render.contains("|outer|draw_columns(outer)"));
         assert!(render.contains("manual_workspace_columns_height()"));
-        assert!(render.contains(".fixed_size(manual_workspace_dialog_size(work_area))"));
+        assert!(render.contains(".fixed_size(manual_workspace_dialog_size(work_area,self.direct_input))"));
         let main=include_str!("main.rs");
         assert!(main.contains("self.layout.widths(content_width)[1]"));
         assert!(main.contains("editor.show("));

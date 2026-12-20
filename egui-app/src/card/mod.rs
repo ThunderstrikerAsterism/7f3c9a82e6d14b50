@@ -575,6 +575,7 @@ pub(crate) fn reception_section_with_delivery_state(
             Vec2::new(ui.available_width(),theme::SECTION_HEADER_HEIGHT),
             Layout::left_to_right(Align::Center),|header|{
                 crate::ui_layout::geometry::reserve_min_height(header,theme::SECTION_HEADER_HEIGHT);
+                header.spacing_mut().item_spacing.x=theme::SPACE_8;
                 reception_header_title(header,title);
                 if show_delivery_switch{delivery_tabs(header);}
                 header.with_layout(Layout::right_to_left(Align::Center),header_right);

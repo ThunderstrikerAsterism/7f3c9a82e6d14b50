@@ -233,11 +233,15 @@ fn action_with_palette(
             _ => 6.0,
         };
         ui.spacing_mut().button_padding = Vec2::new(padding_x, padding_y);
-        // Equal flexible atoms center the native caption within its actual
-        // minimum-width allocation, retaining native accessibility and focus.
-        let mut button = egui::Button::new((
+        // Keep native size/interaction while centering the visible glyphs,
+        // not the font's asymmetric line box.
+        let galley=egui::WidgetText::from(typography::action_label(label,font_size,important,color))
+            .into_galley_impl(ui.ctx(),ui.style(),egui::text::TextWrapping::no_max_width(),
+                egui::TextStyle::Button.into(),egui::Align::Center);
+        let caption=egui::Id::new("action-caption");
+        let mut button=egui::Button::new((
             egui::Atom::grow(),
-            typography::action_label(label, font_size, important, color),
+            egui::Atom::custom(caption,galley.size()),
             egui::Atom::grow(),
         ))
             .corner_radius(geometry.corners())
@@ -248,7 +252,18 @@ fn action_with_palette(
             let (fill,stroke)=crate::highlight::persistent_surface(fill,stroke,emphasis);
             button=button.fill(fill).stroke(stroke);
         }
-        ui.add_enabled(enabled, button)
+        ui.add_enabled_ui(enabled,|ui|{
+            let layout=button.atom_ui(ui);
+            if let Some(slot)=layout.rect(caption).filter(|_|galley.mesh_bounds.is_positive()){
+                let ink=galley.mesh_bounds.center();
+                let pos=egui::pos2(slot.center().x-galley.size().x*0.5,
+                    layout.response.rect.center().y-ink.y);
+                ui.painter().galley(pos,galley,color);
+            }
+            let response=layout.response;
+            response.widget_info(||egui::WidgetInfo::labeled(egui::WidgetType::Button,effective_enabled,label));
+            response
+        }).inner
     }).inner;
     #[cfg(test)]
     crate::ui_test_support::record_control_response("button",&response,ui.clip_rect(),Some(height));

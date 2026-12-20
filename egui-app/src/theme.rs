@@ -291,13 +291,6 @@ pub const SETTINGS_CHANNEL_COLUMNS:[f32;4]=[180.0,140.0,160.0,140.0];
 pub const SETTINGS_SENDER_COLUMNS:[f32;4]=[160.0,300.0,240.0,78.0];
 pub const SPACING: f32 = SPACE_8;
 const HEADER_PADDING_X: i8 = SPACE_16 as i8;
-pub const BRAND_ICON_SIZE: f32 = 38.0;
-// Optical alignment of the visible red glyph within the PNG canvas.
-// Keep text and navigation on the original header centerline.
-pub const BRAND_ICON_OPTICAL_CENTER_Y: f32 = 2.0;
-// A small positive gap keeps the wordmark visually separate from the logo.
-// This affects only the brand slot, not navigation or header geometry.
-pub const BRAND_WORDMARK_GAP: f32 = 3.0;
 pub const HEADER_DRAG_STRIP: f32 = 8.0;
 // Semantic spacing contracts; existing values are deliberately unchanged.
 pub const MANAGEMENT_TITLE_TOP_INSET: f32 = SPACE_12;
@@ -348,21 +341,6 @@ const RECEPTION_SECTION_DIVIDER_HEIGHT: f32 =
     2.0 * RECEPTION_SECTION_DIVIDER_GAP + SOFT_DIVIDER_WIDTH;
 // Canvas/footer clearance must be counted in the message editor's height.
 pub const RECEPTION_MESSAGE_ACTION_GAP: f32 = RECEPTION_SECTION_DIVIDER_HEIGHT;
-// One 13pt shortcut label with 3pt keycap top/bottom padding and border.
-// The reception intake free-space calculator uses this instead of a plain
-// metadata text line, keeping three section groups vertically balanced.
-pub const RECEPTION_SHORTCUT_ROW_HEIGHT:f32 = 30.0;
-pub const RECEPTION_SHORTCUT_SINGLE_ROW_WIDTH:f32 = 380.0;
-// Passive, low-angle 3D keycap illustrations. The 5pt exposed bottom lip
-// makes their underside visible, unlike the flat reception action buttons.
-pub const RECEPTION_KEYCAP_HEIGHT:f32 = 27.0;
-pub const RECEPTION_KEYCAP_DEPTH:f32 = 5.0;
-pub const RECEPTION_KEYCAP_RADIUS:u8 = 4;
-const RECEPTION_KEYCAP_FACE:Color32 = Color32::from_rgb(82,82,82);
-const RECEPTION_KEYCAP_SIDE:Color32 = Color32::from_rgb(34,34,34);
-const RECEPTION_KEYCAP_EDGE:Color32 = Color32::from_rgb(112,112,112);
-const RECEPTION_KEYCAP_HIGHLIGHT:Color32 = Color32::from_rgb(150,150,150);
-const RECEPTION_KEYCAP_BOTTOM_HIGHLIGHT:Color32 = Color32::from_rgb(70,70,70);
 // Delivery detail grid: full-width rows and paired contact cells.
 // The address label column stays aligned with the first contact input.
 pub const RECIPIENT_LABEL_WIDTH: f32 = 56.0;
@@ -502,6 +480,7 @@ pub fn management_primary_card_top_offset(available_width: f32) -> f32 {
 // than a separate percentage. The right worksheet receives the remaining
 // width and scrolls only when the viewport cannot fit both minimums.
 pub const MANUAL_DIALOG_MAX_WIDTH: f32 = 1760.0;
+pub const DIRECT_INPUT_DIALOG_MAX_WIDTH: f32 = 1024.0;
 pub const MANUAL_DIALOG_SIDE_GAP: f32 = 36.0;
 pub const MANUAL_SOURCE_MIN_WIDTH: f32 = 250.0; // Reception source-pane minimum
 pub const MANUAL_SHEET_MIN_WIDTH: f32 = RECEPTION_VAT_TABLE_MIN_WIDTH + RECEPTION_ITEM_REMOVE_WIDTH
@@ -1556,19 +1535,6 @@ pub(crate) const fn category_ink(role:CategoryInkRole)->Color32 {
 }
 
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
-pub(crate) enum KeycapPart { Face, Side, Edge, Highlight, BottomHighlight }
-
-pub(crate) const fn keycap_ink(part:KeycapPart)->Color32 {
-    match part {
-        KeycapPart::Face=>RECEPTION_KEYCAP_FACE,
-        KeycapPart::Side=>RECEPTION_KEYCAP_SIDE,
-        KeycapPart::Edge=>RECEPTION_KEYCAP_EDGE,
-        KeycapPart::Highlight=>RECEPTION_KEYCAP_HIGHLIGHT,
-        KeycapPart::BottomHighlight=>RECEPTION_KEYCAP_BOTTOM_HIGHLIGHT,
-    }
-}
-
-#[derive(Clone,Copy,Debug,PartialEq,Eq)]
 pub(crate) enum KakaoIconPart { Background, Bubble }
 
 pub(crate) const fn kakao_icon_ink(part:KakaoIconPart)->Color32 {
@@ -1582,14 +1548,10 @@ pub(crate) const fn kakao_icon_ink(part:KakaoIconPart)->Color32 {
 mod icon_role_color_tests {
     use super::*;
     #[test]
-    fn category_keycap_and_kakao_roles_keep_existing_colors() {
+    fn category_and_kakao_roles_keep_existing_colors() {
         assert_eq!(category_ink(CategoryInkRole::Current),Color32::from_rgb(255,228,188));
         assert_eq!(category_ink(CategoryInkRole::Ancestor),Color32::from_gray(153));
         assert_eq!(category_ink(CategoryInkRole::Separator),Color32::from_gray(110));
-        for (part,gray) in [(KeycapPart::Face,82),(KeycapPart::Side,34),(KeycapPart::Edge,112),
-            (KeycapPart::Highlight,150),(KeycapPart::BottomHighlight,70)] {
-            assert_eq!(keycap_ink(part),Color32::from_gray(gray));
-        }
         assert_eq!(kakao_icon_ink(KakaoIconPart::Background),Color32::from_rgb(254,229,0));
         assert_eq!(kakao_icon_ink(KakaoIconPart::Bubble),Color32::from_rgb(40,35,36));
     }

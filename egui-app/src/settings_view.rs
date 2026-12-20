@@ -2438,18 +2438,15 @@ impl SettingsView{
     }
     fn channel_row_menu(ui:&mut Ui,slot:egui::Rect,id:&str,editable:bool,permissions:&DirectoryDetail)->Option<settings_layout::DetailAction>{
         if !slot.is_positive(){return None;}
-        let rect=slot.shrink(theme::SPACE_4);
-        if !rect.is_positive(){return None;}
-        let id=ui.id().with(("channel-row-menu",id));
-        let response=crate::button::workflow_fixed_action(ui,id,rect,crate::button::WorkflowFixedAction::More,editable);
-        response.widget_info(||egui::WidgetInfo::labeled(egui::WidgetType::Button,editable,"판매 경로 관리 메뉴"));
+        let response=crate::table::registry_actions(ui,slot,|actions|
+            actions.push_id(("channel-row-menu",id),|actions|
+                crate::button::action(actions,"관리",ButtonRole::Standard,editable)).inner);
         #[cfg(test)]
         crate::ui_test_support::record_control_response("channel row menu",&response,ui.clip_rect(),None);
         if !editable{
             crate::overlay::dismiss_input_menu(ui.ctx(),crate::overlay::input_menu_id(&response));
             return None;
         }
-        let response=crate::ui_primitives::overflow_tooltip(response,true,"판매 경로 관리 메뉴");
         crate::overlay::show_menu(&response,Some(egui::RectAlign::BOTTOM_END),|ui|{
             let toggle=crate::button::action(ui,if permissions.active{"일시 중지"}else{"사용 재개"},
                 ButtonRole::Standard,permissions.toggle_reason.is_none());
@@ -2476,8 +2473,9 @@ impl SettingsView{
                 }
             let [name_width,platform_width,business_width,origin_width]=theme::SETTINGS_CHANNEL_COLUMNS;
             settings_registry::detail_rows(form,settings_registry::Role::Channel,"channel-registry",
-                ["판매 경로 명칭","주문을 받는 곳","거래 형태","기본 출고지"],
-                crate::table::RegistryColumns::balanced_text([name_width,platform_width,business_width,origin_width],4).left_text_headings(),
+                ["판매 경로 명칭","주문을 받는 곳","거래 형태","기본 출고지",""],
+                crate::table::RegistryColumns::balanced_text([name_width,platform_width,business_width,origin_width,0.0],4)
+                    .left_text_headings(),
                 rows.len(),editable,None,|ui,cells,i,clicked,trailing|{
                     let row=&rows[i];let id=field(row,"id");let active=row["active"]!=false;
                     let origin=locations.as_array().into_iter().flatten().find(|r|r["id"]==row["defaultDispatchLocationId"])
