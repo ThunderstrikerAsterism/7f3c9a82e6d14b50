@@ -1921,7 +1921,11 @@ pub fn sales_channel_error(settings:&Value,rows:&[Value],row:&Value)->Option<&'s
     }
     if interview&&old.is_none_or(|r|r.get("intakeSources")!=row.get("intakeSources")){
         let sources=row["intakeSources"].as_array().expect("validated order sources");
-        if sources.iter().filter(|source|matches!(source.as_str(),Some("cafe24"|"smartstore"|"coupang"|"online"))).count()>1{
+        let malls=sources.iter().filter(|source|matches!(source.as_str(),Some("cafe24"|"smartstore"|"coupang"|"online"))).count();
+        if malls>0&&malls<sources.len(){
+            return Some("쇼핑몰 주문과 직접 받은 주문은 별도 판매 경로로 등록하세요.");
+        }
+        if malls>1{
             return Some("판매 경로마다 온라인 쇼핑몰을 하나만 선택하세요.");
         }
         if sources.iter().any(|source|source=="online")&&dispatch_text(row,"onlineMallName").trim().is_empty(){
@@ -2304,7 +2308,7 @@ fn interview_channel_validates_multiple_intake_sources_and_businessless_existing
         "salesChannels":[]},"orders":[],"shipping":{}});
     let mut next=state["settings"].clone();
     next["salesChannels"]=json!([{"id":"c","name":"Route","active":true,"showInReception":true,
-        "accountId":"a","intakeSources":["sms","cafe24"],"mallId":"test-mall","shopNo":"7",
+        "accountId":"a","intakeSources":["cafe24"],"mallId":"test-mall","shopNo":"7",
         "customerDisplayName":"Example store","policy":{"version":2,"transactionType":"B2C","orderType":"RETAIL",
         "fulfillmentMethods":["PARCEL"],"pricing":"MANUAL_QUOTE","sender":"REGISTERED_SENDER",
         "freight":"DELIVERY_GROUP","vat":{"enabled":false,"rateBps":1000}}}]);
@@ -2314,13 +2318,19 @@ fn interview_channel_validates_multiple_intake_sources_and_businessless_existing
     assert_eq!(saved["settings"]["salesChannels"],next["salesChannels"]);
     next["salesChannels"][0]["name"]=json!("Route renamed");
     assert_eq!(validate_sales_channel_transition(&saved,&next),Ok(()));
-    next["salesChannels"][0]["intakeSources"]=json!(["sms","cafe24","coupang"]);
+    next["salesChannels"][0]["intakeSources"]=json!(["sms","cafe24"]);
+    assert!(validate_sales_channel_transition(&saved,&next).is_err());
+    let combined=json!({"settings":next.clone(),"orders":[]});
+    assert!(validate_sales_channel_transition(&combined,&next).is_ok());
+    next["salesChannels"][0]["intakeSources"]=json!(["cafe24","coupang"]);
     assert!(validate_sales_channel_transition(&saved,&next).is_err());
     let legacy=json!({"settings":next.clone(),"orders":[]});
     assert!(validate_sales_channel_transition(&legacy,&next).is_ok());
-    next["salesChannels"][0]["intakeSources"]=json!(["sms","online"]);
+    next["salesChannels"][0]["intakeSources"]=json!(["online"]);
     assert!(validate_sales_channel_transition(&saved,&next).is_err());
     next["salesChannels"][0]["onlineMallName"]=json!("별무리상사");
+    assert_eq!(validate_sales_channel_transition(&saved,&next),Ok(()));
+    next["salesChannels"][0]["intakeSources"]=json!(["sms","kakao"]);
     assert_eq!(validate_sales_channel_transition(&saved,&next),Ok(()));
     next["salesChannels"][0]["intakeSources"]=json!(["sms","sms"]);
     assert!(validate_sales_channel_transition(&saved,&next).is_err());

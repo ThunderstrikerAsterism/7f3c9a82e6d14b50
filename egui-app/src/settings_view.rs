@@ -84,8 +84,8 @@ struct DispatchTransfer{
 struct ChannelModal{row:Value,#[cfg(test)] other_platform:bool,business_locked:bool,
     tab:usize,vat_example:settings_vat::VatExampleDisclosure,freight_example:settings_vat::VatExampleDisclosure,#[cfg(test)] tab_reveal_started:Option<f64>,
     amount_manager:Option<crate::freight_manager::FreightManager>,amount_management_open:bool,
-    pending_direct_tariff:bool,intake_committed:bool,online_pending:bool,registration_committed:bool,
-    price_special_answered:bool, product_vat:settings_vat::InterviewAnswers, freight_vat:settings_vat::InterviewAnswers,
+    pending_direct_tariff:bool,intake_committed:bool,intake_kind:String,registration_committed:bool,
+    product_vat:settings_vat::InterviewAnswers, freight_vat:settings_vat::InterviewAnswers,
     locations_committed:bool, default_location_answered:bool, free_parcel_answered:bool}
 // Clock time belongs to the draft's availability transition, never the
 // active tab. A fresh editor with all tabs available has no start time.
@@ -112,8 +112,8 @@ impl ChannelModal{
         let existing=row["id"].as_str().is_some_and(|id|!id.is_empty());
         let mut modal=Self{row,#[cfg(test)] other_platform,business_locked,
             tab:0,vat_example:Default::default(),freight_example:Default::default(),#[cfg(test)] tab_reveal_started:None,amount_manager:None,amount_management_open:false,
-            pending_direct_tariff:pending.as_deref()==Some(bando_data_access::native_rules::sales_channel_policy::LEGACY_DIRECT_ROUTE),intake_committed,online_pending:false,registration_committed:existing,
-            price_special_answered:existing,product_vat:settings_vat::InterviewAnswers::new(existing),
+            pending_direct_tariff:pending.as_deref()==Some(bando_data_access::native_rules::sales_channel_policy::LEGACY_DIRECT_ROUTE),intake_committed,intake_kind:String::new(),registration_committed:existing,
+            product_vat:settings_vat::InterviewAnswers::new(existing),
             freight_vat:settings_vat::InterviewAnswers::new(existing),
             locations_committed:existing,default_location_answered:existing,free_parcel_answered:existing};
         if let Some(key)=pending{
@@ -244,9 +244,10 @@ fn interview_name_suggestion(row:&Value)->String{
     }
     (*base).into()
 }
-fn interview_sender(row:&mut Value,settings:&Value,kind:&str){
+fn interview_sender(row:&mut Value,kind:&str){
     if !channel_uses_parcel_policy(row){
         row["policy"]["sender"]=Value::Null;
+        row.as_object_mut().expect("channel row").remove("senderId");
         return;
     }
     if kind=="AGENCY"{
@@ -254,11 +255,7 @@ fn interview_sender(row:&mut Value,settings:&Value,kind:&str){
         row.as_object_mut().expect("channel row").remove("senderId");
     }else{
         row["policy"]["sender"]=json!("REGISTERED_SENDER");
-        if field(row,"senderId").trim().is_empty(){
-            if let Some(id)=bando_data_access::native_rules::sender_profile::selectable_legacy_sender_id(settings){
-                row["senderId"]=json!(id);
-            }
-        }
+
     }
     if row["policy"]["freight"].is_null(){
         row["policy"]["freight"]=json!("DELIVERY_GROUP");
@@ -278,7 +275,7 @@ fn interview_agency_uses_recognized_sender_without_invalid_reference(){
     row["senderId"]=json!("old-sender");
     bando_data_access::native_rules::sales_channel_policy::project_channel_location_methods(
         &mut row,settings["dispatchLocations"].as_array().unwrap()).unwrap();
-    interview_sender(&mut row,&settings,"AGENCY");
+    interview_sender(&mut row,"AGENCY");
     assert_eq!(row["policy"]["sender"],"RECOGNIZED_CLIENT");
     assert!(row.get("senderId").is_none());
     bando_data_access::validate_channel_policy_refs(&settings,&row).unwrap();
@@ -311,7 +308,7 @@ const INTERVIEW_MALLS:[(&str,&str);4]=[
     ("online","다른 쇼핑몰에서 받습니다."),
 ];
 const INTERVIEW_DIRECT_SOURCES:[(&str,&str);6]=[
-    ("kakao","카카오톡으로 받습니다."),("sms","문자로 받습니다."),
+    ("kakao","카카오톡으로 받습니다."),("sms","휴대전화 문자로 받습니다."),
     ("phone","전화로 받습니다."),("in_person","대면으로 받습니다."),
     ("paper","종이 발주서나 쪽지로 받습니다."),("email","이메일로 받습니다."),
 ];
@@ -319,80 +316,91 @@ fn interview_is_mall(key:&str)->bool{
     INTERVIEW_MALLS.iter().any(|(candidate,_)|*candidate==key)
 }
 fn interview_paper_source(key:&str)->bool{matches!(key,"paper"|"order_document")}
-fn update_interview_mall(sources:&mut Vec<String>,mall:&str){
-    sources.retain(|key|!interview_is_mall(key));
-    if !mall.is_empty(){sources.push(mall.into());}
+fn interview_intake_kind(sources:&[String])->&'static str{
+    match sources.iter().filter(|key|interview_is_mall(key)).count(){
+        0 if !sources.is_empty()=>"direct",
+        1 if sources.len()==1=>"mall",
+        _=>"",
+    }
 }
 fn show_intake_sources(ui:&mut Ui,modal:&mut ChannelModal){
     let mut selected=interview_sources(&modal.row);
-    let mut changed=false;
-    let mall_count=selected.iter().filter(|key|interview_is_mall(key)).count();
-    let mut online=mall_count>0||modal.online_pending;
-    let mut entries=INTERVIEW_DIRECT_SOURCES.to_vec();
-    entries.push(("","온라인 쇼핑몰에서 받습니다."));
-    let columns=if ui.available_width()>=350.0{2}else{1};
-    for group in entries.chunks(columns){
-        ui.columns(columns,|columns|{
-            for (column,(key,caption)) in columns.iter_mut().zip(group.iter().copied()){
-                if key.is_empty(){
-                    if crate::checkbox::checkbox(column,&mut online,caption,true).changed(){
-                        modal.online_pending=online;
-                        if !online{update_interview_mall(&mut selected,"");}
-                        changed=true;
-                    }
-                }else{
-                    let matches=|source:&str|source==key||key=="paper"&&interview_paper_source(source)||key=="in_person"&&source=="offline";
-                    let mut checked=selected.iter().any(|source|matches(source));
-                    if crate::checkbox::checkbox(column,&mut checked,caption,true).changed(){
-                        changed=true;
-                        if checked{selected.push(key.into());}else{selected.retain(|source|!matches(source));}
-                    }
-                }
-            }
-        });
-    }
-    let mut mall=if online&&mall_count==1{selected.iter().find(|key|interview_is_mall(key)).cloned().unwrap_or_default()}else{String::new()};
-    let slot=egui::vec2(ui.available_width(),3.0*(theme::INPUT_HEIGHT+theme::SPACE_8));
-    crate::ui_layout::fixed_row(ui,slot,Layout::top_down(Align::Min),|ui|{
-    if online{
-        let previous=mall.clone();
-        let malls=INTERVIEW_MALLS.map(|(key,label)|(key.to_owned(),label.to_owned()));
-        interview_dropdown(ui,"channel-online-mall","온라인 주문은","어느 쇼핑몰에서 받나요?",&mut mall,&malls);
-        if mall!=previous{
-            update_interview_mall(&mut selected,&mall);
-            modal.online_pending=false;
-            changed=true;
+    let inferred=interview_intake_kind(&selected);
+    let mut kind=if modal.intake_kind.is_empty(){inferred.to_owned()}else{modal.intake_kind.clone()};
+    let previous=kind.clone();
+    interview_dropdown(ui,"channel-intake-kind","이 경로의 주문은","어디에서 받나요?",&mut kind,
+        &[("mall".into(),"쇼핑몰 주문 내역에서 확인합니다.".into()),
+          ("direct".into(),"거래처나 고객에게 직접 받습니다.".into())]);
+    let mut changed=kind!=previous;
+    if changed{
+        selected.retain(|key|interview_is_mall(key)==(kind=="mall"));
+        if kind=="mall"&&selected.len()>1{selected.clear();}
+        modal.intake_kind=kind.clone();
+        if kind=="direct"{
+            for key in ["mallId","shopNo","onlineMallName"]{modal.row.as_object_mut().expect("channel row").remove(key);}
         }
-        if mall=="online"{
-            let mut name=field(&modal.row,"onlineMallName");
-            if settings_layout::form_text_controls(ui,"쇼핑몰 이름",FieldRow::Editor,FormTextRole::Full,&mut name,false).changed(){
-                modal.row["onlineMallName"]=json!(name.trim());
+    }
+    let lines=if ui.available_width()>=350.0{4.0}else{7.0};
+    let slot=egui::vec2(ui.available_width(),lines*(theme::INPUT_HEIGHT+theme::SPACE_8));
+    let mut mall_ready=false;
+    let mut all=false;
+    crate::ui_layout::fixed_row(ui,slot,Layout::top_down(Align::Min),|ui|{
+        if kind=="direct"{
+            crate::popup::interview_multi_title(ui,"어떤 방법으로 주문을 받나요?");
+            let columns=if ui.available_width()>=350.0{2}else{1};
+            for group in INTERVIEW_DIRECT_SOURCES.chunks(columns){
+                ui.columns(columns,|columns|{
+                    for (column,(key,caption)) in columns.iter_mut().zip(group.iter().copied()){
+                        let matches=|source:&str|source==key||key=="paper"&&interview_paper_source(source)||key=="in_person"&&source=="offline";
+                        let mut checked=selected.iter().any(|source|matches(source));
+                        if crate::checkbox::checkbox(column,&mut checked,caption,true).changed(){
+                            changed=true;
+                            if checked{selected.push(key.into());}else{selected.retain(|source|!matches(source));}
+                        }
+                    }
+                });
+            }
+            all=INTERVIEW_DIRECT_SOURCES.iter().all(|(key,_)|
+                selected.iter().any(|source|source==key||*key=="paper"&&interview_paper_source(source)||*key=="in_person"&&source=="offline"));
+        }else if kind=="mall"{
+            let mut mall=selected.first().cloned().unwrap_or_default();
+            let old=mall.clone();
+            let malls=INTERVIEW_MALLS.map(|(key,label)|(key.to_owned(),label.to_owned()));
+            interview_dropdown(ui,"channel-online-mall","온라인 주문은","어느 쇼핑몰에서 받나요?",&mut mall,&malls);
+            if mall!=old{
+                selected=vec![mall.clone()];
+                for key in ["mallId","shopNo","onlineMallName"]{modal.row.as_object_mut().expect("channel row").remove(key);}
                 changed=true;
             }
-        }
-        if mall=="cafe24"{
+            if mall=="online"{
+                let mut name=field(&modal.row,"onlineMallName");
+                if settings_layout::form_text_controls(ui,"쇼핑몰 이름",FieldRow::Editor,FormTextRole::Full,&mut name,false).changed(){
+                    modal.row["onlineMallName"]=json!(name.trim());
+                    changed=true;
+                }
+            }
+            if mall=="cafe24"{
                 for (key,label) in [("mallId","카페24 쇼핑몰 ID"),("shopNo","카페24 멀티쇼핑몰 번호")]{
                     let mut value=field(&modal.row,key);
                     if settings_layout::form_text_controls(ui,label,FieldRow::Editor,FormTextRole::Full,&mut value,false).changed(){
                         modal.row[key]=json!(value.trim());
+                        changed=true;
                     }
                 }
+            }
+            mall_ready=!mall.is_empty()&&(mall!="online"||!field(&modal.row,"onlineMallName").is_empty());
         }
-    }
     });
-    let ready=!selected.is_empty()&&(!online||!mall.is_empty()&&(mall!="online"||!field(&modal.row,"onlineMallName").is_empty()));
     if changed{
-        // A change to order sources may correct older multi-mall rows, but
-        // merely opening or cancelling an old route does not rewrite it.
-        if field(&modal.row,"id").is_empty() || mall_count>0 || online {
-            modal.row["platform"]=json!(if mall.is_empty(){"order_document"}else{mall.as_str()});
-        }
-        let all=online&&INTERVIEW_DIRECT_SOURCES.iter().all(|(key,_)|
-            selected.iter().any(|source|source==key||*key=="paper"&&interview_paper_source(source)||*key=="in_person"&&source=="offline"));
+        modal.row["platform"]=json!(if kind=="mall"{selected.first().map(String::as_str).unwrap_or("")}else{"order_document"});
         modal.row["intakeSources"]=json!(selected);
-        modal.intake_committed=ready&&all;
+        modal.intake_committed=mall_ready||all;
     }
-    crate::ui_layout::interview_multiselect_footer(ui,&mut modal.intake_committed,ready);
+    crate::ui_layout::fixed_row(ui,egui::vec2(ui.available_width(),theme::INPUT_HEIGHT+theme::SPACE_8),Layout::top_down(Align::Min),|ui|{
+        if kind=="direct"{
+            crate::ui_layout::interview_multiselect_footer(ui,&mut modal.intake_committed,!selected.is_empty());
+        }
+    });
 }
 fn show_registration_methods(ui:&mut Ui,modal:&mut ChannelModal,editing:bool){
     let row=&mut modal.row;
@@ -413,19 +421,16 @@ fn show_registration_methods(ui:&mut Ui,modal:&mut ChannelModal,editing:bool){
     if !editing{crate::ui_layout::interview_multiselect_footer(ui,&mut modal.registration_committed,selected.iter().any(|checked|*checked));}
 }
 
-fn show_interview_price(ui:&mut Ui,row:&mut Value,settings:&Value,special_answered:&mut bool)->bool{
+fn show_interview_price(ui:&mut Ui,row:&mut Value,settings:&Value)->bool{
     let mut selected=if row["policy"]["pricing"].is_null(){String::new()}else{channel_price_selection(&row["policy"]["pricing"])};
     let before=selected.clone();
-    let mut choices=channel_price_choices(row,settings);
-    for (id,caption) in &mut choices{
-        *caption=if id=="CLIENT_TIER"{"거래처별 단가를 사용합니다.".into()}
-            else{format!("{} 따릅니다.",caption.strip_suffix(" 사용").unwrap_or(caption))};
-    }
+    let mut choices=channel_price_choices(settings);
     choices.push(("MANUAL_QUOTE".into(),"주문마다 견적을 내서 정합니다.".into()));
-    interview_dropdown(ui,"channel-price-interview","상품 가격은","어떻게 정하나요?",&mut selected,&choices);
+    // Existing CLIENT_TIER rows keep their pricing unless the operator changes it.
+    let question=if before=="CLIENT_TIER"{"기존 거래처별 단가를 유지합니다."}else{"어떻게 정하나요?"};
+    interview_dropdown(ui,"channel-price-interview","상품 가격은",question,&mut selected,&choices);
     let changed=selected!=before;
     if changed{
-        *special_answered=false;
         let previous_special=row["policy"]["pricing"].get("respectClientSpecialPrices").cloned();
         row["policy"]["pricing"]=if let Some(id)=selected.strip_prefix("tier:"){
             let mut pricing=json!({"kind":"REGISTERED_TIER","tierId":id});
@@ -435,34 +440,20 @@ fn show_interview_price(ui:&mut Ui,row:&mut Value,settings:&Value,special_answer
             pricing
         }else{json!(selected)};
     }
-    if row["policy"]["transactionType"]=="B2B" && row["policy"]["pricing"]["kind"]=="REGISTERED_TIER" {
-        let mut special=if *special_answered{
-            if row["policy"]["pricing"]["respectClientSpecialPrices"]==true{"different"}else{"same"}
-        }else{""}.to_owned();
-        let before=special.clone();
-        interview_dropdown(ui,"channel-client-pricing","같은 상품의 가격은","거래처에 따라 달라지나요?",&mut special,
-            &[("different".into(),"거래처에 따라 다르기도 합니다.".into()),("same".into(),"항상 같습니다.".into())]);
-        if special!=before{
-            *special_answered=true;
-            row["policy"]["pricing"]["respectClientSpecialPrices"]=json!(special=="different");
-        }
-    }
     changed
 }
 fn channel_price_ready(modal:&ChannelModal)->bool{
     let pricing=&modal.row["policy"]["pricing"];
-    if pricing=="MANUAL_QUOTE"{return true;}
-    !pricing.is_null()&&modal.product_vat.ready()&&
-        (modal.row["policy"]["transactionType"]!="B2B"||pricing["kind"]!="REGISTERED_TIER"||modal.price_special_answered)
+    pricing=="MANUAL_QUOTE"||!pricing.is_null()&&modal.product_vat.ready()
 }
 fn show_interview_account(ui:&mut Ui,row:&mut Value,accounts:&[Value]){
     if accounts.is_empty()&&field(row,"accountId").is_empty(){return;}
     let mut selected=field(row,"accountId");
     let before=selected.clone();
     let mut choices=accounts.iter().filter(|account|account["active"]!=false&&account_complete(account))
-        .map(|account|(field(account,"id"),format!("{} 계좌를 안내합니다.",account_display(account)))).collect::<Vec<_>>();
+        .map(|account|(field(account,"id"),format!("{} 계좌로 받습니다.",account_display(account)))).collect::<Vec<_>>();
     if !selected.is_empty(){choices.insert(0,(String::new(),"주문에서 정합니다.".into()));}
-    interview_dropdown(ui,"channel-account-interview","계좌 입금이 필요할 때","어느 계좌를 안내하나요?",&mut selected,&choices);
+    interview_dropdown(ui,"channel-account-interview","주문 대금은","어느 계좌로 받나요?",&mut selected,&choices);
     if selected!=before{row["accountId"]=json!(selected);}
 }
 fn show_interview_names(ui:&mut Ui,row:&mut Value){
@@ -471,9 +462,10 @@ fn show_interview_names(ui:&mut Ui,row:&mut Value){
     if response.changed(){row["customerDisplayName"]=json!(customer);}
     let suggestion=interview_name_suggestion(row);
     let mut name=field(row,"name");
-    let response=crate::popup::modal_grid_row(ui,FormLabel::required("판매 경로 이름",name.trim().is_empty()),|line|{
+    let required=name.trim().is_empty();
+    let response=settings_layout::selection_sentence(ui,"이 판매 경로의 이름은","입니다.",|line|{
         let width=line.available_width();
-        crate::input::flexible_text_field(line,&mut name,width,&suggestion)
+        crate::input::flexible_text_field_with_required(line,&mut name,(width-60.0).max(40.0).min(280.0),&suggestion,required)
     });
     if response.changed(){row["name"]=json!(name);}
     if !suggestion.is_empty()&&crate::button::action(ui,"이 이름 쓰기",ButtonRole::Standard,name.trim().is_empty()).clicked(){
@@ -497,14 +489,13 @@ fn channel_price_selection(pricing:&Value)->String{
     if pricing=="RETAIL_PRICE"{"tier:retail".into()}
     else{pricing.as_str().map(str::to_owned).unwrap_or_else(||format!("tier:{}",field(pricing,"tierId")))}
 }
-fn channel_price_choices(row:&Value,settings:&Value)->Vec<(String,String)>{
-    let mut choices=Vec::new();
-    if row["policy"]["transactionType"]=="B2B"{choices.push(("CLIENT_TIER".to_owned(),"거래처별 가격 사용".to_owned()));}
-    choices.extend(bando_data_access::price_tiers::registered(settings).into_iter()
-        .map(|(id,label)|(format!("tier:{id}"),if matches!(id,"wholesale"|"retail"|"semi")&&!label.contains("가격")&&!label.ends_with('가'){format!("{label} 가격표를 사용")}else{
-            format!("{label}{} 사용",object_particle(&label))
-        })));
-    choices
+fn channel_price_choices(settings:&Value)->Vec<(String,String)>{
+    bando_data_access::price_tiers::registered(settings).into_iter().map(|(id,label)|{
+        let label=if matches!(id,"wholesale"|"retail"|"semi")&&!label.contains("가격표")&&!label.ends_with('가'){
+            format!("{label} 가격표")
+        }else{label.to_owned()};
+        (format!("tier:{id}"),format!("{label}{} 따릅니다.",object_particle(&label)))
+    }).collect()
 }
 #[cfg(test)]
 fn channel_set_fulfillment(row:&mut Value,selected:&str){
@@ -578,14 +569,13 @@ fn new_channel_editor_requires_explicit_policy_and_keeps_legacy_unchanged(){
     assert!(modal.row["policy"]["sender"].is_null());
     modal.row["policy"]["pricing"]=json!("RETAIL_PRICE");
     let before=modal.row.clone();
-    let choices=channel_price_choices(&modal.row,&json!({}));
+    let choices=channel_price_choices(&json!({}));
     assert_eq!(choices.iter().map(|(id,_)|id.as_str()).collect::<Vec<_>>(),
         vec!["tier:wholesale","tier:retail","tier:semi"]);
     assert_eq!(channel_price_selection(&modal.row["policy"]["pricing"]),"tier:retail");
     assert_eq!(channel_price_selection(&json!({"kind":"REGISTERED_TIER","tierId":"retail"})),"tier:retail");
     assert_eq!(modal.row,before);
-    let b2b=json!({"policy":{"transactionType":"B2B"}});
-    assert_eq!(channel_price_choices(&b2b,&json!({}))[0].0,"CLIENT_TIER");
+    assert!(!channel_price_choices(&json!({})).iter().any(|(key,_)|key=="CLIENT_TIER"));
     channel_set_fulfillment(&mut modal.row,"PICKUP");
     assert!(modal.row["policy"]["freight"].is_null());
     assert!(read_channel_policy(&modal.row).is_ok());
@@ -2459,12 +2449,12 @@ impl SettingsView{
                                         channel_set_transaction(&mut modal.row,if kind=="RETAIL"{"B2C"}else{"B2B"});
                                         modal.row["policy"]["orderType"]=json!(kind);
                                         adopt_interview_sources(&mut modal.row);
-                                        interview_sender(&mut modal.row,&self.draft,&kind);
+                                        interview_sender(&mut modal.row,&kind);
                                     }
                                 });
                                 if !interview_order_type(&modal.row).is_empty()||original.is_some(){
                                     sections.interview_question(!editing&&!modal.intake_committed,|ui|{
-                                        crate::popup::interview_multi_title(ui,"이 경로의 주문은 어디에서 받습니까?");
+
                                         show_intake_sources(ui,modal);
                                     });
                                 }
@@ -2491,12 +2481,11 @@ impl SettingsView{
                             if modal.tab==1{
                                 if channel_current_policy(&modal.row){
                                     sections.section("상품 가격",|ui|{
-                                        if show_interview_price(ui,&mut modal.row,&self.draft,&mut modal.price_special_answered)&&!editing{
+                                        if show_interview_price(ui,&mut modal.row,&self.draft)&&!editing{
                                             modal.product_vat=settings_vat::InterviewAnswers::new(false);
                                         }
                                         let pricing=&modal.row["policy"]["pricing"];
-                                        if !pricing.is_null()&&pricing!="MANUAL_QUOTE"&&
-                                            (modal.row["policy"]["transactionType"]!="B2B"||pricing["kind"]!="REGISTERED_TIER"||modal.price_special_answered){
+                                        if !pricing.is_null()&&pricing!="MANUAL_QUOTE"{
                                             settings_vat::interview_product(ui,&mut modal.row["policy"],&mut modal.vat_example,&mut modal.product_vat,editing);
                                             if modal.product_vat.ready(){settings_vat::interview_preview(ui,&modal.row["policy"],&mut modal.vat_example,false);}
                                         }
@@ -2513,7 +2502,7 @@ impl SettingsView{
                                             &mut modal.default_location_answered,editing){
                                             modal.pending_direct_tariff=false;
                                             let kind=interview_order_type(&modal.row);
-                                            interview_sender(&mut modal.row,&self.draft,&kind);
+                                            interview_sender(&mut modal.row,&kind);
                                         }
                                     });
                                     if (editing||channel_locations_ready(modal))&&channel_uses_parcel_policy(&modal.row){
@@ -2542,7 +2531,7 @@ impl SettingsView{
                                     }
                                     if editing||channel_free_parcel_ready(modal){
                                         settings_vat::interview_freight(ui,&mut modal.row["policy"],&mut modal.freight_example,&mut modal.freight_vat,editing);
-                                        if modal.freight_vat.ready(){
+                                        if editing&&modal.freight_vat.ready(){
                                             settings_vat::interview_preview(ui,&modal.row["policy"],&mut modal.freight_example,true);
                                             show_channel_freight_reference(ui,&modal.row,&locations,
                                                 modal.amount_manager.as_ref().and_then(|manager|manager.channel_shipping_snapshot()));
