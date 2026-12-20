@@ -264,27 +264,35 @@ pub(crate) fn paint_management_table_row_rule(painter:&egui::Painter,rect:Rect){
 /// Inline lists mask the parent capture and keep their own direct renderer.
 #[derive(Clone)]
 struct DeferredGridEdge{painter:egui::Painter,slot:egui::layers::ShapeIdx,rect:Rect,rule:theme::TableRule}
-type GridEdgeStack=Vec<Option<Vec<DeferredGridEdge>>>;
+#[derive(Clone)]
+struct DeferredSelection{painter:egui::Painter,slot:egui::layers::ShapeIdx,rect:Rect,caps:SelectionCaps}
+#[derive(Clone,Default)]
+struct CapturedEdges{grid:Vec<DeferredGridEdge>,selection:Vec<DeferredSelection>}
+type GridEdgeStack=Vec<Option<CapturedEdges>>;
 fn grid_edge_stack_id()->egui::Id{egui::Id::new("shared-table-grid-edge-stack")}
 struct GridEdgeCapture{ctx:egui::Context,active:bool}
 impl GridEdgeCapture{
-    fn begin(ui:&Ui)->Self{Self::push(ui,Some(Vec::new()))}
+    fn begin(ui:&Ui)->Self{Self::push(ui,Some(CapturedEdges::default()))}
     fn direct(ui:&Ui)->Self{Self::push(ui,None)}
-    fn push(ui:&Ui,edges:Option<Vec<DeferredGridEdge>>)->Self{
+    fn push(ui:&Ui,edges:Option<CapturedEdges>)->Self{
         ui.ctx().data_mut(|data|data.get_temp_mut_or_default::<GridEdgeStack>(grid_edge_stack_id()).push(edges));
         Self{ctx:ui.ctx().clone(),active:true}
     }
-    fn take(&mut self)->Vec<DeferredGridEdge>{
+    fn take(&mut self)->CapturedEdges{
         self.active=false;
         self.ctx.data_mut(|data|data.get_temp_mut_or_default::<GridEdgeStack>(grid_edge_stack_id()).pop().flatten().unwrap_or_default())
     }
-    fn finish(mut self,frame:Rect){
+    fn finish(mut self,frame:Rect,separator:Option<Rect>){
         let interior=frame.shrink(theme::FRAME_STROKE_WIDTH);
-        for edge in self.take(){
+        let edges=self.take();
+        for edge in edges.grid{
             let rect=edge.rect.intersect(interior);
             if rect.is_positive(){
                 edge.painter.set(edge.slot,theme::management_table_rule_shape(rect,edge.rule));
             }
+        }
+        for edge in edges.selection{
+            edge.painter.set(edge.slot,selection_edge_shape(edge.rect,edge.caps,Some((frame,separator))));
         }
     }
 }
@@ -298,7 +306,7 @@ fn paint_grid_rule(ui:&Ui,painter:&egui::Painter,rect:Rect,rule:theme::TableRule
     let painter=painter.clone();
     ui.ctx().data_mut(|data|{
         if let Some(Some(edges))=data.get_temp_mut_or_default::<GridEdgeStack>(grid_edge_stack_id()).last_mut(){
-            edges.push(DeferredGridEdge{painter,slot,rect,rule});
+            edges.grid.push(DeferredGridEdge{painter,slot,rect,rule});
         }
     });
 }
@@ -405,7 +413,7 @@ pub(crate) fn show<R>(
             body.inner_rect.min,egui::pos2(layout.header_rect.right(),body.outer_bottom)));
     }
     let geometry=TableGeometry::new(layout,body);
-    edges.finish(geometry.frame);
+    edges.finish(geometry.frame,geometry.separator);
     geometry.paint(ui);
     result
 }
@@ -569,7 +577,7 @@ fn registry_table_inner<const N:usize>(
                     theme::MANAGEMENT_COMPACT_ROW_HEIGHT);
                 row_left.get_or_insert(rect.left());
                 let real=index<count;
-                let presentation=if real{tone(index)}else{RowTone::Alternating};
+                let presentation=if real{RowTone::in_sequence(index,count,&tone)}else{RowTone::Alternating};
                 crate::table::fixed_row(body,index,rect,index,&widths,gap,presentation,|row,cells|{
                     if real{
                         #[cfg(test)]
@@ -874,7 +882,76 @@ pub(crate) fn row_scope<R>(
         })
 }
 #[derive(Clone,Copy)]
-pub(crate) enum RowTone{Alternating,Interactive(bool),SelectedIf(bool)}
+pub(crate) struct SelectionCaps{top:bool,bottom:bool}
+
+#[derive(Clone,Copy)]
+pub(crate) enum RowTone{Alternating,Interactive(bool),SelectedIf(bool),SelectedRun(SelectionCaps)}
+impl RowTone{
+    fn selection_caps(self)->Option<SelectionCaps>{
+        match self{
+            Self::SelectedIf(true)=>Some(SelectionCaps{top:true,bottom:true}),
+            Self::SelectedRun(caps)=>Some(caps),
+            _=>None,
+        }
+    }
+    /// Use data order, not just currently visible rows, to find the run edges.
+    pub(crate) fn in_sequence(index:usize,count:usize,tone:impl Fn(usize)->Self)->Self{
+        let current=tone(index);
+        if current.selection_caps().is_none(){return current;}
+        Self::SelectedRun(SelectionCaps{
+            top:index==0||tone(index-1).selection_caps().is_none(),
+            bottom:index+1==count||tone(index+1).selection_caps().is_none(),
+        })
+    }
+}
+
+fn selection_edge_shape(rect:Rect,caps:SelectionCaps,frame:Option<(Rect,Option<Rect>)>)->egui::Shape{
+    let Some(stroke)=crate::highlight::palette(crate::highlight::Role::Selected).stroke
+        else{return egui::Shape::Noop;};
+    let mut border=rect;
+    let mut left=true;
+    let mut right=true;
+    if let Some((frame,separator))=frame{
+        let inset=theme::FRAME_STROKE_WIDTH;
+        let data_right=separator.map_or(frame.right(),|rail|rail.center().x);
+        // Only inset edges that meet table chrome. Do not invent a new side
+        // where the real edge has scrolled beyond the viewport.
+        left=rect.left()>=frame.left()-0.5;
+        right=rect.right()<=data_right+0.5;
+        border.min.x=rect.left().max(frame.left()+inset);
+        border.max.x=rect.right().min(separator.map_or(frame.right()-inset,|rail|rail.left()));
+        if (rect.bottom()-frame.bottom()).abs()<=0.5{border.max.y=frame.bottom()-inset;}
+    }else if caps.top&&caps.bottom{
+        return crate::highlight::outline_shape(rect,crate::highlight::Geometry::TableRow,stroke);
+    }
+    if !border.is_positive(){return egui::Shape::Noop;}
+    let w=stroke.width.min(border.width()*0.5).min(border.height()*0.5);
+    let x=border.left();let r=border.right();let y=border.top();let b=border.bottom();
+    let side_top=if caps.top{y+w}else{y};
+    let side_bottom=if caps.bottom{b-w}else{b};
+    let mut parts=Vec::with_capacity(4);
+    for (enabled,rect) in [
+        (caps.top,Rect::from_min_max(border.min,egui::pos2(r,y+w))),
+        (caps.bottom,Rect::from_min_max(egui::pos2(x,b-w),border.max)),
+        (left,Rect::from_min_max(egui::pos2(x,side_top),egui::pos2(x+w,side_bottom))),
+        (right,Rect::from_min_max(egui::pos2(r-w,side_top),egui::pos2(r,side_bottom))),
+    ]{
+        if enabled&&rect.is_positive(){parts.push(egui::Shape::rect_filled(rect,0.0,stroke.color));}
+    }
+    egui::Shape::Vec(parts)
+}
+
+fn paint_table_selection_edge(ui:&Ui,rect:Rect,caps:SelectionCaps){
+    let active=ui.ctx().data_mut(|data|data.get_temp_mut_or_default::<GridEdgeStack>(grid_edge_stack_id()).last().is_some_and(Option::is_some));
+    if !active{ui.painter().add(selection_edge_shape(rect,caps,None));return;}
+    let painter=ui.painter().clone();
+    let slot=painter.add(egui::Shape::Noop);
+    ui.ctx().data_mut(|data|{
+        if let Some(Some(edges))=data.get_temp_mut_or_default::<GridEdgeStack>(grid_edge_stack_id()).last_mut(){
+            edges.selection.push(DeferredSelection{painter,slot,rect,caps});
+        }
+    });
+}
 pub(crate) fn fixed_row<const N:usize>(
     ui:&mut Ui,id:impl std::hash::Hash,rect:Rect,index:usize,
     widths:&[f32;N],gap:f32,tone:RowTone,draw:impl FnOnce(&mut Ui,[Rect;N]),
@@ -883,7 +960,8 @@ pub(crate) fn fixed_row<const N:usize>(
         row.shared_allocate_exact_size(rect.size(),egui::Sense::hover());
         #[cfg(test)]
         crate::ui_test_support::record_highlight_target("table row",rect,row.clip_rect());
-        let selected=matches!(tone,RowTone::SelectedIf(true));
+        let selection=tone.selection_caps();
+        let selected=selection.is_some();
         let hovered=matches!(tone,RowTone::SelectedIf(false)|RowTone::Interactive(true))&&row.is_enabled()&&row.rect_contains_pointer(rect);
         paint_management_row_surface(row.painter(),rect,index,selected,hovered);
         let cells=management_table_cells(rect.min,widths,rect.height(),gap);
@@ -891,9 +969,9 @@ pub(crate) fn fixed_row<const N:usize>(
         // A horizontal edge owns the last point of every grid intersection.
         let grid=body_column_region(rect);
         management_table_column_rules(row,grid,&cells,gap);
-        // A selected outline replaces its ordinary edge; only structural rules
-        // are clipped against the measured native perimeter.
-        paint_management_row_edge(row,rect,selected.then_some(crate::highlight::Role::Selected));
+        // Interior seams keep their ordinary grid rule, never a selection cap.
+        if selection.is_none_or(|caps|!caps.bottom){paint_management_row_edge(row,rect,None);}
+        if let Some(caps)=selection{paint_table_selection_edge(row,rect,caps);}
     });
 }
 /// Only column content and business sort state are supplied by the caller.

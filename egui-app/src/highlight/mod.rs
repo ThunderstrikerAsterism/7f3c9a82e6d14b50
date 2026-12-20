@@ -86,9 +86,13 @@ pub(crate) fn field_background(ui:&Ui,rect:Rect,role:Role,opaque:bool){
 pub(crate) fn field_outline(ui:&Ui,rect:Rect,role:Role){
     paint_outline(ui.painter(),rect,field_geometry(role),role);
 }
-/// Required form inputs replace the native perimeter, not selection ink.
-pub(crate) fn required_input_frame(rect:Rect,fill:Color32)->egui::Shape{
-    let stroke=prioritized_stroke(Stroke::NONE,States{required:true,..Default::default()});
+/// Form inputs share one perimeter. Only its ink changes between the
+/// required and focused highlights; native caret and selection stay untouched.
+pub(crate) fn form_input_frame(rect:Rect,fill:Color32,rest:Stroke,required:bool,focused:bool)->egui::Shape{
+    let ink=if required{Some(theme::required_input_palette().border)}
+        else if focused{Some(theme::border_ink(theme::BorderRole::Focus))}
+        else{None};
+    let stroke=ink.map_or(rest,|ink|Stroke::new(theme::INPUT_HIGHLIGHT_STROKE_WIDTH,ink));
     egui::Shape::Rect(egui::epaint::RectShape::new(
         rect,Geometry::Control.corners(),fill,stroke,egui::StrokeKind::Inside))
 }

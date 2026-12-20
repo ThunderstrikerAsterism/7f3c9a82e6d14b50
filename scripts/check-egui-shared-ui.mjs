@@ -4212,16 +4212,18 @@ const tableGeometryFingerprints=Object.freeze({
   "paint_rail_separator": "f47720124379dfdceca9a100e696e74714893ae8d154d59ad2486801d92f00c8",
   "strict_viewport_clip": "ac5a13a1d316a85872914fef61b2ad19e912922787d0e5141ceaf381bad674d9",
   "paint_management_row_surface": "bda8150f47ffeeeddeb6b1861226021a9d9c31b49a04ddbd6de31c18d141b0ba",
-  "GridEdgeCapture::finish": "9b36be6bfebced28d7d0bc0ae2398578e52e890dbbe6ddf5ac060f3eef80d3fa",
-  "paint_grid_rule": "1017e88ddf0d0f27d171f7b9797a0124ade9be939de7689c6123e9ef1ac150f9",
+  "GridEdgeCapture::finish": "1a7ea4a9fd4fd89309c040c9d6236b87ee3df013e2272d7d15d14cc403a49275",
+  "paint_grid_rule": "392e7cc65c29e90768bdcf51f7ef1273e936e60ab4aba0288c6e59ae14b58f1a",
   "paint_management_row_edge": "9ad47f423058e2243a52e67148c6806c5d0d6c3c7cda37f4c2e6cd75d60b995d",
-  "show": "7a490316796d3276ee64360e754d6be4480f584cd18b9112b7ac8ca215aefe93",
+  "show": "7f80943c867aea145a6df1bfa28eb1a83c47a69119bc1941b78707243b38fac7",
   "registry_table_reserved_rows": "1b9006fa92b821b7536fcc89b9e55932bd83069224f945e235326762dc6469c5",
-  "registry_table_inner": "64c6778dab4f590d75e2de88914f149415152f2c21e0c44a9cf3e6bd9919bb60",
+  "registry_table_inner": "1e349fac2333b09c200376b7b486d2b4a386cc2fa136f174236304882b4afebd",
   "ReceptionInlineRail::paint": "3f534f12f25b10ff4dcc22dd442fdfbaa075e0e8b74f0ac21874c424f78abeb9",
   "variable_rows_snapshot": "76a5d9a16be957022744a995b1520eda74b6e0af74a8dd82bf1dba834270c840",
   "row_scope": "b1f7fe938ebe5ffa5d384668205580535dc49125aedeb53589c715c018d08eea",
-  "fixed_row": "6b58d5d5409f4ef5536c199bf0ab3dbb9bea99d4aad7e1b0607b9ecd5af3f06c",
+  "fixed_row": "677aa016fdc10d37047ede305aebb291582607f9b0162fbf9f2b73fed2980a2f",
+  "selection_edge_shape": "f128ff264818c8f87e558aefb72f8e88075e0e419627954b5737351d2fd3e83e",
+  "paint_table_selection_edge": "ecef27f9a987c357b5d417f6297b4529106c3d6723eeb5f71c3fc0ed89c50d03",
   "history_row": "8728334e6cb518157903326a548803b48cf47bb220d607ef450f1c345f03c177",
   "virtual_fixed_rows": "9fa5d7a0fc1cc122de8f573ea5abe3a1407dc9f6eb0d29d58449af75020ed56d",
   "management_readonly_table": "e7cdfadaac0347061e7dfd933796490d460daea9c7c33c178806edfedcfd6e43"
@@ -4418,7 +4420,7 @@ function auditMigratedSourceContracts(sources,ids=["B","C","D"],contexts=new Map
       forbidden(source(screen),["paint_management_row_surface(","paint_management_row_edge("]);
     }
     required(tableSource,["management_table_row_body(visible,content_width);","let mut cells=column_rects(origin,widths,height,gap);","let columns=column_rects(row_rect.min,&widths,row_height,theme::SPACE_8).collect::<Vec<_>>();","restore_management_table_style(ui,spacing);","restore_management_table_style(ui,original_spacing);","ui.spacing_mut().scroll=previous.scroll;","row.restrict_shared_clip(rect);","let grid=body_column_region(rect);","management_table_column_rules(row,body_column_region(rect),&cells,gap);","management_table_column_rules(row,body_column_region(row_rect),&columns,theme::SPACE_8);","paint_rail_separator(&painter,separator,frame,header.bottom());"]);
-    required(tableSource,["let edges=GridEdgeCapture::begin(ui);","let geometry=TableGeometry::new(layout,body);","edges.finish(geometry.frame);","geometry.paint(ui);","let interior=frame.shrink(theme::FRAME_STROKE_WIDTH);","let rect=edge.rect.intersect(interior);","let _direct_edges=GridEdgeCapture::direct(ui);","paint_grid_rule(ui,ui.painter(),row_rule_rect(rect),theme::TableRule::Row);","edge.painter.set(edge.slot,theme::management_table_rule_shape(rect,edge.rule));","paint_management_row_edge(row,rect,selected.then_some(crate::highlight::Role::Selected));","management_table_column_rules(row,grid,&cells,gap);","theme::TableRule::Row","theme::TableRule::Column"]);
+    required(tableSource,["let edges=GridEdgeCapture::begin(ui);","let geometry=TableGeometry::new(layout,body);","edges.finish(geometry.frame,geometry.separator);","geometry.paint(ui);","let interior=frame.shrink(theme::FRAME_STROKE_WIDTH);","let rect=edge.rect.intersect(interior);","let _direct_edges=GridEdgeCapture::direct(ui);","paint_grid_rule(ui,ui.painter(),row_rule_rect(rect),theme::TableRule::Row);","edge.painter.set(edge.slot,theme::management_table_rule_shape(rect,edge.rule));","paint_management_row_edge(row,rect,None);","paint_table_selection_edge(row,rect,caps);","RowTone::in_sequence(index,count,&tone)","management_table_column_rules(row,grid,&cells,gap);","theme::TableRule::Row","theme::TableRule::Column"]);
     forbidden(tableSource,["frame_owns_bottom","RowPresentation"]);
     required(page,["settings_layout::page_width(scroll,self.tab.page_role(),|scroll|"]);
     required(basic,["settings_layout::page_width(body,SettingsTab::Basic.page_role(),|body|"]);
@@ -4602,7 +4604,7 @@ function auditRegistryInputContracts(sources,onlyFile=null){
     ["let width=if inline{width}else{form_field_width(ui,width)};",1],
     ["let margin=registry_margin.unwrap_or_else(typography::form_input_text_margin);",1],
     ["singleline_editor(value,egui::TextStyle::Body,width,Align::LEFT,margin).frame(!inline).id(id)",1],["let mut layouter=typography::registry_input_galley;",1],["if inline{edit=edit.layouter(&mut layouter);}",1],
-    ["allocate_singleline_field_with_required(ui,Vec2::new(width,height),edit,required&&!inline)",1],
+    ["if inline{allocate_singleline_field(ui,size,edit,None)}",1], ["else{allocate_singleline_field_with_required(ui,size,edit,required)}",1],
     [".frame(true)",0],["highlight::field_outline(",0]
   ]);
   // Same money-cell owner in both actual screens; preserve the approved
@@ -4659,17 +4661,18 @@ function auditRegistryInputContracts(sources,onlyFile=null){
     ["flexible_text_field_with_required(ui,value,width,placeholder,false)",1]
   ]);
   check("input/mod.rs","flexible_text_field_with_required",[
-    ["allocate_singleline_field_with_required(ui,Vec2::new(width,theme::INPUT_HEIGHT),edit,required)",1],
+    ["allocate_singleline_field_with_required(ui,size,edit,required)",1],
     ["highlight::field_outline(",0]
   ]);
   check("input/mod.rs","allocate_singleline_field_with_required",[
-    ["if !required{return allocate_singleline_field(ui,size,edit,None);}",1],
     ["allocate_singleline_field(ui,size,edit.frame(false),None)",1],
-    ["ui.painter().set(background,crate::highlight::required_input_frame(response.rect,fill))",1],
+    ["ui.painter().set(background,crate::highlight::form_input_frame(response.rect,fill,rest,required,response.has_focus()))",1],
     ["highlight::field_outline(",0]
   ]);
-  check("highlight/mod.rs","required_input_frame",[
-    ["prioritized_stroke(Stroke::NONE,States{required:true,..Default::default()})",1],
+  check("highlight/mod.rs","form_input_frame",[
+    ["if required{Some(theme::required_input_palette().border)}",1],
+    ["if focused{Some(theme::border_ink(theme::BorderRole::Focus))}",1],
+    ["Stroke::new(theme::INPUT_HIGHLIGHT_STROKE_WIDTH,ink)",1],
     ["Geometry::Control.corners()",1],["egui::StrokeKind::Inside",1]
   ]);
   check("input/mod.rs","fixed_hyphen_field",[
@@ -4881,8 +4884,8 @@ function registryInputMutationSelfTest(sources){
     ["required native frame","input/mod.rs","allocate_singleline_field_with_required",
       "allocate_singleline_field(ui,size,edit.frame(false),None)","allocate_singleline_field(ui,size,edit,None)"],
     ["direct adapter bypass","input/mod.rs","reception_text_editor_at_click",adapter,"edit.show(&mut placed)"],
-    ["required role dropped","highlight/mod.rs","required_input_frame",
-      "States{required:true,..Default::default()}","States{required:false,..Default::default()}"],
+    ["required role dropped","highlight/mod.rs","form_input_frame",
+      "if required{Some(theme::required_input_palette().border)}","if false{Some(theme::required_input_palette().border)}"],
     ["missing source","automatic_message_manager.rs","message_editor_surface",null,null],
     ["comment substitute","input/mod.rs","reception_text_editor_at_click",adapter,"/*"+adapter+"*/edit.show(&mut placed)"],
     ["test substitute","input/mod.rs","reception_text_editor_at_click",adapter,"edit.show(&mut placed)"],

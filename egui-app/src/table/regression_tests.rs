@@ -1121,6 +1121,57 @@ mod shared_table_rendered_geometry_tests{
             });
         }
     }
+
+    #[test]
+    fn registry_selection_keeps_visible_sides_and_only_caps_the_run(){
+        fn collect(shape:&egui::Shape,clip:Rect,ink:egui::Color32,rects:&mut Vec<Rect>){
+            match shape{
+                egui::Shape::Vec(parts)=>for part in parts{collect(part,clip,ink,rects);},
+                egui::Shape::Rect(part) if part.fill==ink=>{
+                    let visible=part.rect.intersect(clip);
+                    if visible.is_positive(){rects.push(visible);}
+                }
+                _=>{}
+            }
+        }
+        for scale in [1.0,1.25,1.5]{
+            let ctx=test_context();
+            ctx.set_pixels_per_point(scale);
+            let mut rows=Vec::new();
+            TRACE.with(|trace|*trace.borrow_mut()=Some(Vec::new()));
+            let output=ctx.run(egui::RawInput{
+                screen_rect:Some(Rect::from_min_size(egui::Pos2::ZERO,Vec2::new(960.0,640.0))),
+                ..Default::default()
+            },|ctx|{
+                egui::CentralPanel::default().show(ctx,|ui|{
+                    rows.clear();
+                    crate::table::registry_table(ui,"selection-run-geometry",["Use","Location"],
+                        [60.0,120.0],205.0,4,|i|i!=2,|_,_,_,rect|rows.push(rect));
+                });
+            });
+            let trace=TRACE.with(|trace|trace.borrow_mut().take()).unwrap();
+            let frame=trace.iter().rev().find(|(label,_)|*label=="table perimeter").unwrap().1;
+            let mut edges=Vec::new();
+            for shape in &output.shapes{collect(&shape.shape,shape.clip_rect,theme::selected_palette().border,&mut edges);}
+            assert_eq!(rows.len(),4);
+            let has=|x,y|edges.iter().any(|rect|rect.contains(egui::pos2(x,y)));
+            let x=rows[0].center().x;
+            assert!(has(x,rows[0].top()+0.5),"first cap ({scale}): {edges:?}");
+            assert!(!has(x,rows[0].bottom()-0.5)&&!has(x,rows[1].top()+0.5),
+                "an adjacent selected seam acquired an orange edge ({scale})");
+            assert!(has(x,rows[1].bottom()-0.5),"last cap of the run ({scale})");
+            assert!(!has(x,rows[2].center().y),"unselected row ({scale})");
+            assert!(has(x,rows[3].top()+0.5)&&has(x,rows[3].bottom()-0.5),"isolated row ({scale})");
+            for i in [0,1,3]{
+                let y=rows[i].center().y;
+                assert!(!has(frame.left()+0.25,y),"selection covered native frame ({scale})");
+                assert!(has(frame.left()+theme::FRAME_STROKE_WIDTH+0.5,y),
+                    "left selection clipped ({scale}): frame {frame:?}, rows {rows:?}, edges {edges:?}");
+                assert!(edges.iter().any(|edge|edge.left()>x&&edge.contains(egui::pos2(edge.center().x,y))),
+                    "right selection clipped ({scale}): frame {frame:?}, rows {rows:?}, edges {edges:?}");
+            }
+        }
+    }
     #[test]
     fn registry_rows_keep_cell_edges_and_clipping_inside_the_painted_table(){
         let ctx=test_context();

@@ -1675,7 +1675,9 @@ impl FreightManager {
                         #[cfg(test)]
                         crate::ui_test_support::record("data row",row_rect);
                         first_row_left.get_or_insert(row_rect.left());
-                        crate::table::fixed_row(table,("freight-fixed-row",product_id),row_rect,row_index,&widths,theme::FREIGHT_ASSIGNMENT_COL_GAP,crate::table::RowTone::SelectedIf(selected.contains(product_id)),|row,cells|{
+                        let tone=crate::table::RowTone::in_sequence(row_index,filtered.len(),|index|
+                            crate::table::RowTone::SelectedIf(selected.contains(text(products[filtered[index]],"id"))));
+                        crate::table::fixed_row(table,("freight-fixed-row",product_id),row_rect,row_index,&widths,theme::FREIGHT_ASSIGNMENT_COL_GAP,tone,|row,cells|{
                         let product=products[filtered[row_index]];
                         let id=text(product,"id");
                         let committed=text(product,"shippingGroupId");

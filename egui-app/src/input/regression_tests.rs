@@ -403,7 +403,13 @@ mod shared_input_rendering_tests{
             assert!(focused.0.has_focus());check(&focused);
             let cleared=render(false,true,None);
             assert!(cleared.0.has_focus());
-            check_native_perimeter(&cleared);check_stable(&normal,&cleared);
+            let blue=egui::Stroke::new(theme::INPUT_HIGHLIGHT_STROKE_WIDTH,
+                theme::border_ink(theme::BorderRole::Focus));
+            let radius=crate::ui_test_support::assert_single_input_perimeter(
+                &cleared.3,required.0.rect,required.0.rect,Rect::EVERYTHING,Some(blue));
+            assert_eq!(radius,egui::CornerRadius::same(theme::CONTROL_RADIUS));
+            assert_eq!(blue.width,expected.width);
+            check_stable(&normal,&cleared);
             ctx.memory_mut(|memory|memory.surrender_focus(normal.0.id));
             let disabled=render(true,false,None);
             assert!(!disabled.0.enabled());

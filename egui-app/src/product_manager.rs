@@ -1728,8 +1728,10 @@ impl ProductManager {
                         crate::ui_test_support::record("data row",row_rect);
                         row_left.get_or_insert(row_rect.left());
                         if bulk{
+                            let tone=crate::table::RowTone::in_sequence(row_index,ordered.len(),|index|
+                                crate::table::RowTone::SelectedIf(self.bulk_selected.contains(field(&products[ordered[index]],"id"))));
                             crate::table::fixed_row(table,("product-table-fixed-row",product_id),row_rect,row_index,
-                                &bulk_widths,theme::SPACE_8,crate::table::RowTone::SelectedIf(self.bulk_selected.contains(product_id)),|row,cells|{
+                                &bulk_widths,theme::SPACE_8,tone,|row,cells|{
                             let mut checked=self.bulk_selected.contains(product_id);
                             if crate::checkbox::management_table_checkbox(row,cells[0],cells[0],
                                 &mut checked,bulk_ready,("product-bulk-checkbox",product_id)).changed(){

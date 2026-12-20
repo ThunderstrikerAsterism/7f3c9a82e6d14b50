@@ -723,21 +723,25 @@ pub(crate) fn flexible_text_field_with_required(
     ui:&mut Ui,value:&mut dyn egui::TextBuffer,width:f32,placeholder:&str,required:bool
 )->Response{
     let width=form_field_width(ui,width);
+    let mutable=value.is_mutable();
     let edit=singleline_editor(value,egui::TextStyle::Body,width,Align::LEFT,
         typography::form_input_text_margin()).hint_text(input_placeholder(placeholder));
-    allocate_singleline_field_with_required(ui,Vec2::new(width,theme::INPUT_HEIGHT),edit,required)
+    let size=Vec2::new(width,theme::INPUT_HEIGHT);
+    if mutable{allocate_singleline_field_with_required(ui,size,edit,required)}
+    else{allocate_singleline_field(ui,size,edit,None)}
 }
 
-/// One owner for the native or required perimeter, including explicit-ID
+/// One owner for the normal, focused and required perimeter, including explicit-ID
 /// suggestion fields. Replace the background in place; never add an overlay.
 fn allocate_singleline_field_with_required(
     ui:&mut Ui,size:Vec2,edit:egui::TextEdit<'_>,required:bool
 )->Response{
-    if !required{return allocate_singleline_field(ui,size,edit,None);}
     let fill=ui.visuals().text_edit_bg_color();
     let background=ui.painter().add(egui::Shape::Noop);
     let response=allocate_singleline_field(ui,size,edit.frame(false),None);
-    ui.painter().set(background,crate::highlight::required_input_frame(response.rect,fill));
+    let rest=ui.style().interact(&response).bg_stroke;
+    ui.painter().set(background,crate::highlight::form_input_frame(
+        response.rect,fill,rest,required,response.has_focus()));
     response
 }
 
@@ -849,7 +853,9 @@ fn suggestion_text_field_inner(ui:&mut Ui,value:&mut String,width:f32,registry_m
     if inline{edit=edit.layouter(&mut layouter);}
     if !hint.is_empty(){edit=edit.hint_text(input_placeholder(hint));}
     if ime_guard{edit=edit.return_key(None::<egui::KeyboardShortcut>);}
-    allocate_singleline_field_with_required(ui,Vec2::new(width,height),edit,required&&!inline)
+    let size=Vec2::new(width,height);
+    if inline{allocate_singleline_field(ui,size,edit,None)}
+    else{allocate_singleline_field_with_required(ui,size,edit,required)}
 }
 
 /// Shared date text field used inside the management date-group master.

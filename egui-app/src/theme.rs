@@ -395,7 +395,8 @@ pub const DOCK_SPLITTER_HOVER_LINE: f32 = 2.0;
 pub const SOFT_DIVIDER_WIDTH: f32 = 1.0;
 pub const FRAME_STROKE_WIDTH: f32 = 1.0;
 pub const SELECTION_STROKE_WIDTH:f32=1.0;
-pub const REQUIRED_INPUT_STROKE_WIDTH:f32=2.0;
+pub const INPUT_HIGHLIGHT_STROKE_WIDTH:f32=2.0;
+pub const REQUIRED_INPUT_STROKE_WIDTH:f32=INPUT_HIGHLIGHT_STROKE_WIDTH;
 // Radius hierarchy: modal shell 9pt, section cards 8pt, controls 6pt, source chips 4pt.
 pub const CONTROL_RADIUS: u8 = 6;
 pub const SECTION_RADIUS: u8 = 8;
