@@ -814,20 +814,30 @@ fn channel_offers_interview_sender(modal:&ChannelModal,locations:&[Value])->bool
         locations.iter().any(|location|location["active"]!=false&&
             bando_data_access::dispatch_supports_fulfillment(location,"PARCEL")))
 }
-fn show_interview_sender(ui:&mut Ui,modal:&mut ChannelModal,draft:&Value){
-    let (mut choices,_)=channel_sender_choices(&modal.row,draft);
+fn interview_sender_choices(row:&Value,draft:&Value,optional:bool)->Vec<(String,String)>{
+    let (mut choices,_)=channel_sender_choices(row,draft);
     choices.retain(|(key,_)|key.starts_with("registered:"));
+    for (_,caption) in &mut choices{
+        let name=caption.split_once(" (").map_or(caption.as_str(),|(name,_)|name);
+        let takes_euro=name.trim_end().chars().last().filter(|c|('가'..='힣').contains(c))
+            .is_some_and(|c|!matches!((c as u32-'가' as u32)%28,0|8));
+        let particle=if takes_euro{"으로"}else{"로"};
+        *caption=format!("{caption}{particle} 미리 선택합니다.");
+    }
+    if optional{choices.insert(0,("per-order".into(),"매 주문마다 직접 선택합니다.".into()));}
+    choices
+}
+fn show_interview_sender(ui:&mut Ui,modal:&mut ChannelModal,draft:&Value){
     let optional=field(&modal.row,"id").is_empty()||
         bando_data_access::native_rules::sales_channel_policy::uses_interview_intake(&modal.row);
-    if optional{choices.insert(0,("per-order".into(),"주문마다 고릅니다".into()));}
+    let choices=interview_sender_choices(&modal.row,draft,optional);
     let mut selected=modal.parcel_sender_draft.as_deref().map(str::to_owned)
         .unwrap_or_else(||field(&modal.row,"senderId"));
     selected=if selected.is_empty(){if optional{"per-order".into()}else{String::new()}}
         else{format!("registered:{selected}")};
     let previous=selected.clone();
-    let prefix=if channel_uses_parcel_policy(&modal.row){""}else{"택배를 쓰는 경우"};
-    crate::popup::interview_title(ui,"택배 송하인");
-    interview_dropdown(ui,"channel-sender-interview",prefix,"등록된 송하인 선택",&mut selected,&choices,None);
+    interview_dropdown(ui,"channel-sender-interview",crate::dropdown::SentencePrefix::Question("택배 송장의 보내는 사람은"),
+        "누구로 미리 선택할까요?",&mut selected,&choices,None);
     if previous!=selected{
         modal.parcel_sender_draft=Some(selected.strip_prefix("registered:").unwrap_or_default().to_owned());
         let kind=interview_order_type(&modal.row);
@@ -852,6 +862,17 @@ fn channel_sender_choice_preserves_parcel_scope_and_registered_identity(){
         {"id":"inactive","name":"송하인","address":"가상로 2","phone":"02-1234-5678","active":false}]});
     let mut row=json!({"policy":{"version":2,"transactionType":"B2B","fulfillmentMethod":"PARCEL","sender":"RECOGNIZED_CLIENT"}});
     let (choices,selected)=channel_sender_choices(&row,&draft);
+    let mut examples=draft.clone();
+    examples["senderProfiles"][0]["name"]=json!("반도스탠드");
+    examples["senderProfiles"].as_array_mut().unwrap().push(
+        json!({"id":"also","name":"별무리상점","alias":"매장","address":"중앙로 1","phone":"02-1234-5678","active":true}));
+    let interview_choices=interview_sender_choices(&row,&examples,true);
+    assert_eq!(interview_choices,vec![
+        ("per-order".into(),"매 주문마다 직접 선택합니다.".into()),
+        ("registered:s".into(),"반도스탠드로 미리 선택합니다.".into()),
+        ("registered:also".into(),"별무리상점 (매장)으로 미리 선택합니다.".into()),
+    ]);
+    assert_eq!(interview_sender_choices(&row,&examples,false),interview_choices[1..]);
     assert_eq!(selected,"client");
     assert!(choices.iter().any(|(id,_)|id=="client"));
     assert!(choices.iter().any(|(id,_)|id=="registered:s"));
