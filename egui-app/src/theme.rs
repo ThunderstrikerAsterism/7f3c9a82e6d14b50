@@ -10,15 +10,22 @@ use eframe::egui::{
     self, Color32, CornerRadius, Frame, Stroke, Ui, Vec2,
 };
 
+// Base neutral values shared by independent semantic roles. Equal values stay
+// centralized without making one component's role depend on another's.
+const NEUTRAL_1B: Color32 = Color32::from_gray(0x1B);
+const NEUTRAL_1E: Color32 = Color32::from_gray(0x1E);
+const NEUTRAL_33: Color32 = Color32::from_gray(0x33);
+const NEUTRAL_60: Color32 = Color32::from_gray(0x60);
+
 const CANVAS: Color32 = Color32::from_rgb(16, 16, 16);
-const HEADER_BG: Color32 = Color32::from_rgb(27, 27, 27);
+const HEADER_BG: Color32 = NEUTRAL_1B;
 // Level-2 / primary section surface. Darker than INPUT (#292929) so
 // repeated order cards remain distinguishable inside the workflow pane.
 // This shared token intentionally updates every egui panel using PANEL.
 const PANEL: Color32 = Color32::from_rgb(24, 24, 24);
 // Shared surface level 2.5: subtle alternate rows inside PANEL lists.
 // Never use INPUT/RAISED (fields/buttons) as a table zebra fill.
-const TABLE_ROW_ALT_BG: Color32 = Color32::from_rgb(30, 30, 30);
+const TABLE_ROW_ALT_BG: Color32 = NEUTRAL_1E;
 // Table-only contrast. Do not recolor modal sections or general dividers.
 const MANAGEMENT_TABLE_ALTERNATE_FILL:Color32=Color32::from_rgb(32,32,32);
 const MANAGEMENT_TABLE_ROW_RULE:Color32=Color32::from_rgb(54,54,54);
@@ -29,11 +36,11 @@ pub(crate) const fn management_table_row_fill(index:usize)->Color32{
 const INPUT: Color32 = Color32::from_rgb(34, 34, 34);
 // Strong disabled styling shared by management select and action controls.
 // Avoid changing the approved enabled #292929 field / #303030 button roles.
-const DISABLED_ACTION_BG: Color32 = Color32::from_rgb(30, 30, 30);
+const DISABLED_ACTION_BG: Color32 = NEUTRAL_1E;
 const DISABLED_ACTION_TEXT: Color32 = Color32::from_rgb(124, 124, 124);
 const DISABLED_ACTION_BORDER: Color32 = Color32::from_rgb(55, 55, 55);
 const RAISED: Color32 = Color32::from_rgb(41, 41, 41);
-const SELECTED_BUTTON_BG: Color32 = Color32::from_rgb(51, 51, 51);
+const SELECTED_BUTTON_BG: Color32 = NEUTRAL_33;
 // One component-wide floating feedback style; management screens never define
 // independent toast backgrounds, dimensions, type sizes or offsets.
 const FLOATING_NOTICE_BG: Color32 = RAISED;
@@ -45,7 +52,7 @@ const TABLE_HEADER_OUTLINE: Color32 = Color32::from_rgb(106, 106, 106);
 const TEXT: Color32 = Color32::from_rgb(237, 237, 237);
 const SECONDARY: Color32 = Color32::from_rgb(185, 185, 185);
 const MUTED: Color32 = Color32::from_rgb(153, 153, 153);
-const PLACEHOLDER_TEXT:Color32=Color32::from_gray(96);
+const PLACEHOLDER_TEXT:Color32=NEUTRAL_60;
 
 /// Information role is independent of typography, widget and business state.
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
@@ -232,7 +239,7 @@ const WORKFLOW_SIGNAL_CURRENT_BORDER: Color32 = Color32::from_rgb(245, 183, 96);
 // Initial order review: keep all four outlines visible with no status fill.
 const WORKFLOW_SIGNAL_EMPTY: Color32 = Color32::TRANSPARENT;
 const WORKFLOW_SIGNAL_EMPTY_BORDER: Color32 = DISABLED_ACTION_TEXT;
-const WORKFLOW_SIGNAL_PENDING: Color32 = Color32::from_rgb(51, 51, 51);
+const WORKFLOW_SIGNAL_PENDING: Color32 = NEUTRAL_33;
 const WORKFLOW_SIGNAL_PENDING_BORDER: Color32 = Color32::from_rgb(85, 85, 85);
 const WORKFLOW_VAT_TEXT: Color32 = Color32::from_rgb(185, 215, 246);
 // Preserve the existing primary control width at the reference card width.
@@ -326,8 +333,7 @@ const RECEPTION_RECIPIENT_NAV_NAME_WIDTH:f32 = 116.0;
 pub const RECEPTION_RECIPIENT_NAV_COUNT_WIDTH:f32 = 38.0;
 // Clear non-interactive end stops. Their darker face and near-background
 // vector chevrons are deliberately lower contrast than active arrows.
-const RECEPTION_RECIPIENT_NAV_DISABLED_BG:Color32 =
-    Color32::from_rgb(27,27,27);
+const RECEPTION_RECIPIENT_NAV_DISABLED_BG:Color32 = NEUTRAL_1B;
 const RECEPTION_RECIPIENT_NAV_DISABLED_ICON:Color32 =
     Color32::from_rgb(72,72,72);
 pub const RECEPTION_RECIPIENT_NAV_WIDTH:f32 =
@@ -774,7 +780,7 @@ pub const MANAGEMENT_MODAL_BODY_MAX_HEIGHT: f32 = 670.0;
 // (plus separators), and a tier badge followed by its transaction terms.
 // Recognized source tokens in Reception and classified manual blocks share
 // the same subdued gray 1pt outline. Focused blue evidence keeps its own 2pt stroke.
-const SOURCE_RECOGNIZED_BORDER: Color32 = Color32::from_rgb(96, 96, 96);
+const SOURCE_RECOGNIZED_BORDER: Color32 = NEUTRAL_60;
 pub const SOURCE_RECOGNIZED_BORDER_WIDTH: f32 = 1.0;
 // All source blocks (Reception, manual classification, and linked focus)
 // use one geometry regardless of state. Horizontal padding follows text;
@@ -965,14 +971,29 @@ pub(crate) fn role_surface_frame(role:SurfaceRole,state:VisualState,radius:u8)->
     }else{frame}
 }
 
+fn navigation_button_visual(
+    height:f32,active:bool,state:VisualState
+)->(f32,Color32,Color32,Stroke){
+    let fill=if active{ACTIVE_NAVIGATION_BG}else{RAISED};
+    let ink=match (active,state){
+        (_,VisualState::Disabled)=>text_ink(TextRole::Value,TextState::Disabled),
+        (true,_)=>text_ink(TextRole::Value,TextState::Normal),
+        (false,_)=>NAVIGATION_REST_TEXT,
+    };
+    (height,fill,ink,Stroke::NONE)
+}
+
 pub(crate) fn button_visual(
     role:ButtonRole,state:VisualState,review_white:bool
 )->(f32,Color32,Color32,Stroke){
     let enabled=state!=VisualState::Disabled;
+    let standard=surface_palette(SurfaceRole::Button,VisualState::Normal);
+    let disabled=surface_palette(SurfaceRole::Button,VisualState::Disabled);
+    let disabled_ink=text_ink(TextRole::Value,TextState::Disabled);
     let (height, fill, color, stroke): (f32, Color32, Color32, Stroke) = match role {
         ButtonRole::Primary => (ACTION_PRIMARY_HEIGHT, PRIMARY_ACTION_FILL, BRIGHT_TEXT, Stroke::NONE),
         ButtonRole::Progression => (ACTION_STANDARD_HEIGHT, ACTIVE_NAVIGATION_BG, TEXT, Stroke::NONE),
-        ButtonRole::Standard => (ACTION_STANDARD_HEIGHT, RAISED, TEXT, Stroke::new(FRAME_STROKE_WIDTH, BORDER)),
+        ButtonRole::Standard => (ACTION_STANDARD_HEIGHT, standard.fill, TEXT, surface_stroke(standard.border)),
         ButtonRole::TableSecondary => (
             ACTION_STANDARD_HEIGHT,
             PANEL,
@@ -984,10 +1005,11 @@ pub(crate) fn button_visual(
         #[cfg(test)]
         ButtonRole::Ghost => (ACTION_PRIMARY_HEIGHT, Color32::TRANSPARENT, if enabled {SECONDARY} else {DISABLED_ACTION_TEXT}, Stroke::NONE),
         ButtonRole::Danger => (ACTION_STANDARD_HEIGHT, DANGER_ACTION_BG, ERROR_TEXT, Stroke::new(FRAME_STROKE_WIDTH,DANGER_ACTION_BORDER)),
-        ButtonRole::Navigation => (NAV_HEIGHT, RAISED, if enabled{NAVIGATION_REST_TEXT}else{DISABLED_ACTION_TEXT}, Stroke::NONE),
-        ButtonRole::ActiveNavigation => (NAV_HEIGHT, ACTIVE_NAVIGATION_BG, if enabled{TEXT}else{DISABLED_ACTION_TEXT}, Stroke::NONE),
-        ButtonRole::ManagementTab => (MANAGEMENT_TAB_HEIGHT, RAISED, if enabled{NAVIGATION_REST_TEXT}else{DISABLED_ACTION_TEXT}, Stroke::NONE),
-        ButtonRole::ActiveManagementTab | ButtonRole::ActivePageTab => (MANAGEMENT_TAB_HEIGHT, ACTIVE_NAVIGATION_BG, if enabled{TEXT}else{DISABLED_ACTION_TEXT}, Stroke::NONE),
+        ButtonRole::Navigation => navigation_button_visual(NAV_HEIGHT,false,state),
+        ButtonRole::ActiveNavigation => navigation_button_visual(NAV_HEIGHT,true,state),
+        ButtonRole::ManagementTab => navigation_button_visual(MANAGEMENT_TAB_HEIGHT,false,state),
+        ButtonRole::ActiveManagementTab | ButtonRole::ActivePageTab =>
+            navigation_button_visual(MANAGEMENT_TAB_HEIGHT,true,state),
         ButtonRole::KakaoControl => (KAKAO_CONTROL_HEIGHT, Color32::TRANSPARENT, SECONDARY, Stroke::NONE),
         ButtonRole::ActiveKakaoControl => (KAKAO_CONTROL_HEIGHT, RAISED, TEXT, Stroke::new(FRAME_STROKE_WIDTH,BORDER)),
     };
@@ -998,15 +1020,14 @@ pub(crate) fn button_visual(
         if enabled {
             (BRIGHT, BRIGHT_TEXT, stroke)
         } else {
-            (DISABLED_ACTION_BG, DISABLED_ACTION_TEXT, stroke)
+            (disabled.fill, disabled_ink, stroke)
         }
     }else if !enabled
         && matches!(role,
             ButtonRole::Primary | ButtonRole::Progression | ButtonRole::Standard | ButtonRole::TableSecondary | ButtonRole::Emphasized | ButtonRole::Quiet | ButtonRole::Danger
         )
     {
-        (DISABLED_ACTION_BG,DISABLED_ACTION_TEXT,
-         Stroke::new(FRAME_STROKE_WIDTH,DISABLED_ACTION_BORDER))
+        (disabled.fill,disabled_ink,surface_stroke(disabled.border))
     }else{(fill,color,stroke)};
     (height,fill,color,stroke)
 }
@@ -1014,7 +1035,7 @@ pub(crate) fn button_visual(
 pub(crate) fn field_visual(state:VisualState,enabled_ink:Color32)->(Color32,Color32,Stroke){
     let p=surface_palette(SurfaceRole::FieldAction,state);
     if state==VisualState::Disabled{
-        (p.fill,text_ink(TextRole::Value,TextState::Disabled),Stroke::new(FRAME_STROKE_WIDTH,p.border))
+        (p.fill,text_ink(TextRole::Value,TextState::Disabled),surface_stroke(p.border))
     }else{
         (p.fill,enabled_ink,Stroke::new(SOFT_DIVIDER_WIDTH,p.border))
     }
@@ -1097,8 +1118,23 @@ mod shared_visual_role_contract_tests{
             SurfacePalette{fill:DISABLED_ACTION_BG,border:DISABLED_ACTION_BORDER});
     }
     #[test]
+    fn navigation_levels_keep_approved_appearances_and_heights(){
+        use ButtonRole::*;
+        let cases: [(ButtonRole, f32, bool); 5] = [
+            (Navigation,44.0,false),(ActiveNavigation,44.0,true),
+            (ManagementTab,38.0,false),(ActiveManagementTab,38.0,true),(ActivePageTab,38.0,true),
+        ];
+        for (role,height,active) in cases{
+            let fill=if active{Color32::from_rgb(0x32,0x49,0x62)}else{Color32::from_gray(0x29)};
+            let ink=Color32::from_gray(if active{0xED}else{0xCC});
+            assert_eq!(button_visual(role,VisualState::Normal,false),(height,fill,ink,Stroke::NONE));
+            assert_eq!(button_visual(role,VisualState::Disabled,false),
+                (height,fill,Color32::from_gray(0x7C),Stroke::NONE));
+        }
+    }
+    #[test]
     fn button_icon_and_field_states_preserve_shared_palette(){
-        for role in [ButtonRole::Primary,ButtonRole::Standard,ButtonRole::TableSecondary,
+        for role in [ButtonRole::Primary,ButtonRole::Progression,ButtonRole::Standard,ButtonRole::TableSecondary,
             ButtonRole::Emphasized,ButtonRole::Quiet,ButtonRole::Danger]{
             let (height,_,_,_)=button_visual(role,VisualState::Normal,false);
             let (disabled,fill,ink,stroke)=button_visual(role,VisualState::Disabled,false);
