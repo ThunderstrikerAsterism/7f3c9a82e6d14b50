@@ -18,17 +18,42 @@ fn editable_rule(rule:&Value)->Value {
     }
     next
 }
+pub fn combination_origin(record:&Value)->&str{
+    str_field(record,"key").split('|').next()
+        .filter(|s|!s.is_empty()).unwrap_or("FACTORY")
+}
+pub fn dispatch_basis(shipping:&Value,origin:&str)->i64{
+    field(field(field(shipping,"dispatchBases"),origin),"selected")
+        .as_i64().unwrap_or(1)
+}
+pub(super) fn combination_basis(record:&Value)->i64{
+    field(record,"dispatchBasis").as_i64().unwrap_or(1)
+}
+pub fn dispatch_basis_rows(shipping:&Value,origin:&str)->Value{
+    if let Some(ledger)=field(shipping,"dispatchBases").get(origin){
+        return field(ledger,"rows").clone();
+    }
+    let epoch=field(shipping,"epoch").as_i64().unwrap_or(1);
+    let at=field(field(shipping,"basisStartedAtByEpoch"),&epoch.to_string()).as_str()
+        .or_else(||(epoch==1).then_some(INITIAL_BASIS_STARTED_AT));
+    json!([{"id":1,"createdAt":at,"periods":[{"from":at,"until":null}]}])
+}
 pub(super) fn current_combination(record:&Value,state:&Value,shipping:&Value)->bool {
     if !shipping.is_object()||!flag(record,"active")||field(record,"epoch")!=field(shipping,"epoch"){
         return false;
     }
-    let Some(versions)=field(record,"versions").as_object() else{return false};
+    let historical_versions=field(record,"versions");
+    if !historical_versions.is_object(){return false;}
     let registered=|id:&str|!id.is_empty()&&find_by_id(field(state,"products"),id)
         .is_some_and(super::catalog_membership::registered_product);
     // The canonical key names each product even when an older version map
     // contains only group tariffs. Preserve the record, not its eligibility.
     let key=str_field(record,"key");
-    let origin=key.split('|').next().filter(|s|!s.is_empty()).unwrap_or("FACTORY");
+    let origin=combination_origin(record);
+    if combination_basis(record)!=dispatch_basis(shipping,origin){return false;}
+    let restored=field(field(field(shipping,"dispatchBases"),origin),"restoredVersions");
+    let versions=restored.get(str_field(record,"id")).unwrap_or(historical_versions);
+    let Some(versions)=versions.as_object() else{return false;};
     let custom=!origin.is_empty()&&!matches!(origin,"STORE"|"FACTORY");
     if custom&&!registered_dispatch_location(state,origin){return false;}
     for chunk in key.split('|').skip(1){
@@ -45,7 +70,8 @@ pub(super) fn current_combination(record:&Value,state:&Value,shipping:&Value)->b
         }
     }
     if custom{
-        return !versions.is_empty()&&field(record,"versions")==&versions_value(&combination_versions(key,shipping,state));
+        return !versions.is_empty()&&versions.iter().eq(
+            versions_value(&combination_versions(key,shipping,state)).as_object().into_iter().flatten());
     }
     for (key,version) in versions {
         if let Some(pid)=key.strip_prefix("product:").or_else(||key.strip_prefix("assignment:")){
@@ -696,8 +722,9 @@ fn recommend_for(order:&Value,state:&Value,recipient:Option<&Value>)->Result<Val
             let values = versions_value(&versions);
             let known = rows(field(shipping,"combinations")).iter()
                 .filter(|c| str_field(c,"key") == key &&
-                    field(c,"versions") == &values &&
-                    current_combination(c,state,shipping))
+                    current_combination(c,state,shipping) &&
+                    field(field(field(shipping,"dispatchBases"),origin),"restoredVersions")
+                        .get(str_field(c,"id")).unwrap_or_else(||field(c,"versions"))==&values)
                 .max_by(|a,b| str_field(a,"at").cmp(str_field(b,"at")));
             let (recommendation,reason,source): (Option<i64>,String,&str) =
                 if items.iter().any(|i| !valid_item(i) ||
@@ -808,6 +835,11 @@ fn recommend_for(order:&Value,state:&Value,recipient:Option<&Value>)->Result<Val
             // baseRecommendation field is emitted only when multiplying:
             // reconciliation must persist the undoubled base in ship.charges.
             if selected {bundle["baseRecommendation"]=json!(recommendation);}
+            let basis=dispatch_basis(shipping,origin);
+            if basis!=1{
+                bundle["dispatchBasis"]=json!(basis);
+                assign(&mut versions,format!("dispatchBasis:{origin}"),basis.to_string());
+            }
             versions_for_string.push(versions_json(&versions));
             bundles.push(bundle);
         }
@@ -969,6 +1001,65 @@ pub(super) fn shipping_action(payload: &Value) -> Result<Value, String> {
     use super::{req, required_str};
     let action=required_str(payload,"action")?;
     match action {
+        "create_dispatch_basis" | "apply_dispatch_basis" => {
+            let state=req(payload,"state")?;
+            let origin=required_str(payload,"dispatchLocationId")?;
+            if !active_dispatch_location(state,origin){return Err("사용 중인 출고지를 선택하세요.".into());}
+            let mut shipping=req(payload,"shipping")?.clone();
+            let now=required_str(payload,"now")?;
+            let records=dispatch_basis_rows(&shipping,origin);
+            if !field(&shipping,"dispatchBases").is_object(){shipping["dispatchBases"]=json!({});}
+            if shipping["dispatchBases"].get(origin).is_none(){
+                shipping["dispatchBases"][origin]=json!({"selected":1,"rows":records});
+            }
+            // Capture only valid learned amounts, not obsolete/deleted items.
+            // Fixed tariffs are edited in their own screen; this is the ledger
+            // for the previously observed combinations, not a tariff rollback.
+            let previous=rows(field(&shipping,"combinations")).iter()
+                .filter(|r|combination_origin(r)==origin && current_combination(r,state,&shipping))
+                .map(|r|json!(str_field(r,"id"))).collect::<Vec<_>>();
+            let old=dispatch_basis(&shipping,origin);
+            let restored=field(payload,"basisId").as_i64().filter(|id|*id!=old)
+                .and_then(|id|rows(&shipping["dispatchBases"][origin]["rows"]).iter().find(|r|r["id"]==id))
+                .into_iter().flat_map(|entry|rows(&entry["lastCurrentCombinations"])).filter_map(|id|{
+                    let id=id.as_str()?;
+                    let record=find_by_id(field(&shipping,"combinations"),id)?;
+                    if combination_origin(record)!=origin||!flag(record,"active"){return None;}
+                    let key=str_field(record,"key");
+                    let stored=field(record,"versions").as_object()?;
+                    let current=versions_value(&combination_versions(key,&shipping,state));
+                    let current_map=current.as_object()?;
+                    // Only amounts for the same product/group assignments apply
+                    // when an operator explicitly restores a prior basis.
+                    let assignments_match=current_map.iter().filter(|(k,_)|k.starts_with("assignment:"))
+                        .all(|(k,v)|stored.get(k)==Some(v));
+                    if !assignments_match || current_map.len()!=stored.len()
+                        || current_map.keys().any(|key|!stored.contains_key(key)){return None;}
+                    Some((id.to_owned(),current))
+                }).collect::<serde_json::Map<_,_>>();
+            let ledger=&mut shipping["dispatchBases"][origin];
+            let old=field(ledger,"selected").as_i64().ok_or("적용 중인 운임 기준을 확인하세요.")?;
+            let records=ledger["rows"].as_array_mut().ok_or("운임 기준 목록을 확인하세요.")?;
+            if action=="create_dispatch_basis"{
+                let id=records.iter().filter_map(|row|row["id"].as_i64()).max()
+                    .and_then(|id|id.checked_add(1)).ok_or("새 운임 기준을 만들 수 없습니다.")?;
+                records.push(json!({"id":id,"createdAt":now,"periods":[]}));
+                return Ok(json!({"shipping":shipping}));
+            }
+            let id=field(payload,"basisId").as_i64().filter(|v|*v>0).ok_or("운임 기준을 선택하세요.")?;
+            if !records.iter().any(|r|r["id"]==id){return Err("이 출고지의 운임 기준을 선택하세요.".into());}
+            if old==id{return Ok(json!({"shipping":shipping}));}
+            let old_row=records.iter_mut().find(|r|r["id"]==old).ok_or("적용 중인 운임 기준을 확인하세요.")?;
+            let period=old_row["periods"].as_array_mut().and_then(|v|v.last_mut())
+                .filter(|p|p["until"].is_null()).ok_or("운임 기준 사용 이력을 확인하세요.")?;
+            period["until"]=json!(now);
+            old_row["lastCurrentCombinations"]=json!(previous);
+            records.iter_mut().find(|r|r["id"]==id).and_then(|r|r["periods"].as_array_mut())
+                .ok_or("운임 기준 사용 이력을 확인하세요.")?.push(json!({"from":now,"until":null}));
+            ledger["selected"]=json!(id);
+            ledger["restoredVersions"]=Value::Object(restored);
+            Ok(json!({"shipping":shipping}))
+        }
         "upgrade" => {
             // src/shipping.ts::upgradeShipping: preserve every existing record
             // and append only missing historical base classifications.
@@ -1278,6 +1369,11 @@ pub(super) fn shipping_action(payload: &Value) -> Result<Value, String> {
                 .ok_or("수정할 예외 운임 기록이 없습니다.")?;
             let original=shipping["combinations"][index].clone();
             let key=str_field(&original,"key");
+            let basis=dispatch_basis(&shipping,combination_origin(&original));
+            if combination_basis(&original)!=basis
+                || field(&original,"epoch")!=field(&shipping,"epoch"){
+                return Err("적용 중인 운임 기준의 조합만 변경할 수 있습니다.".into());
+            }
             let versions=combination_versions(key,&shipping,state);
             let mut next=original.clone();
             let obj=next.as_object_mut().ok_or("예외 운임 기록 형식 오류")?;
@@ -1311,14 +1407,20 @@ pub(super) fn shipping_action(payload: &Value) -> Result<Value, String> {
                 return Err("운임 조합 ID가 중복됩니다.".into());
             }
             let key=str_field(bundle,"key");
+            let basis=dispatch_basis(&shipping,combination_origin(bundle));
+            if field(bundle,"dispatchBasis").as_i64().unwrap_or(1)!=basis{
+                return Err("운임 기준이 변경됐습니다. 다시 불러오세요.".into());
+            }
+            let epoch=field(&shipping,"epoch").clone();
             for previous in shipping["combinations"].as_array_mut()
                 .ok_or("운임 조합 목록 누락")? {
-                if str_field(previous,"key")==key && flag(previous,"active") {
+                if str_field(previous,"key")==key && flag(previous,"active") &&
+                    combination_basis(previous)==basis && field(previous,"epoch")==&epoch {
                     set(previous,"active",json!(false))?;
                 }
             }
             let combination=json!({
-                "id":id,"key":key,"epoch":field(&shipping,"epoch"),
+                "id":id,"key":key,"epoch":epoch,"dispatchBasis":basis,
                 "versions":field(bundle,"versions"),"charge":charge,
                 "actual":actual,"at":at,"active":true,
                 "description":field(bundle,"description")
@@ -1373,6 +1475,9 @@ pub(super) fn shipping_action(payload: &Value) -> Result<Value, String> {
                 }
             }
             if group_id.is_none() {
+                if field(&shipping,"dispatchBases").as_object().is_some_and(|m|!m.is_empty()){
+                    return Err("출고지별로 적용할 운임 기준을 선택하세요.".into());
+                }
                 let epoch=field(&shipping,"epoch").as_i64().unwrap_or(1);
                 let next_epoch=epoch.checked_add(1).ok_or("운임 기준 번호 범위 초과")?;
                 set(&mut shipping,"epoch",json!(next_epoch))?;
@@ -1542,6 +1647,108 @@ pub(super) fn shipping_action(payload: &Value) -> Result<Value, String> {
             Ok(json!({"current":current_combination(c,state,field(state,"shipping"))}))
         }
         _=>Err(format!("지원하지 않는 운임 action: {action}"))
+    }
+}
+
+#[cfg(test)]
+mod dispatch_basis_tests{
+    use super::*;
+    fn mutate(state:&mut Value,action:&str,origin:&str,id:i64,now:&str){
+        state["shipping"]=shipping_action(&json!({"action":action,"state":state,"shipping":state["shipping"],
+            "dispatchLocationId":origin,"basisId":id,"now":now})).unwrap()["shipping"].clone();
+    }
+    fn fixture()->(Value,Value,Value){
+        let order=|pid:&str,origin:&str|json!({"orderType":"AGENCY","freightCode":"010",
+            "recipients":[{"id":"r","items":[{"productId":pid,"variantId":"v","origin":origin,"quantity":1}]}]});
+        let factory=order("f","FACTORY");
+        let store=order("s","STORE");
+        let mut state=json!({"products":[{"id":"f","origin":"FACTORY","shippingGroupId":"gf","variants":[{"id":"v"}]},
+            {"id":"s","origin":"STORE","shippingGroupId":"gs","variants":[{"id":"v"}]}],
+            "orders":[{"id":"old","confirmedAt":"2026-12-02","shippingFee":7250}],
+            "workflow":{"shipments":[{"id":"old-s","confirmedFreightVersion":"booked","charges":{"FACTORY":7250}}]},
+            "shipping":{"epoch":1,"groups":[
+                {"id":"gf","dispatchLocationId":"FACTORY","current":{"version":"vf","fees":{"1":3100}}},
+                {"id":"gs","dispatchLocationId":"STORE","current":{"version":"vs","fees":{"1":4100}}}
+            ],"combinations":[]}});
+        let known=|order:&Value,state:&Value,id:&str,charge:i64,at:&str|{
+            let q=recommend(order,state).unwrap();
+            let bundle=&q["bundles"][0];
+            json!({"id":id,"key":bundle["key"],"versions":bundle["versions"],"epoch":1,
+                "active":true,"charge":charge,"at":at})
+        };
+        state["shipping"]["combinations"]=json!([
+            known(&factory,&state,"cf",3500,"2026-12-05"),known(&store,&state,"cs",4500,"2026-12-05")]);
+        (state,factory,store)
+    }
+    #[test]
+    fn dispatch_basis_round_trip_preserves_store_orders_and_all_use_periods(){
+        let (mut state,factory,store)=fixture();
+        let initial=state.clone();
+        let price=|order:&Value,state:&Value|recommend(order,state).unwrap()["total"].clone();
+        assert_eq!(price(&factory,&state),3500);
+        let store_before=recommend(&store,&state).unwrap();
+        assert_eq!(store_before["total"],4500);
+        mutate(&mut state,"create_dispatch_basis","FACTORY",0,"2026-12-20T09:00:00+09:00");
+        assert_eq!(price(&factory,&state),3500);
+        assert_eq!(dispatch_basis_rows(&state["shipping"],"FACTORY")[1]["periods"],json!([]));
+        assert!(shipping_action(&json!({"action":"apply_dispatch_basis","basisId":2,
+            "dispatchLocationId":"STORE","shipping":state["shipping"],"state":state,"now":"2026-12-21"})).is_err());
+        mutate(&mut state,"apply_dispatch_basis","FACTORY",2,"2026-12-22T09:00:00+09:00");
+        assert_eq!(price(&factory,&state),3100,"base tariff remains separately editable");
+        assert_eq!(recommend(&store,&state).unwrap(),store_before);
+        let quote=recommend(&factory,&state).unwrap();
+        assert_eq!(quote["bundles"][0]["dispatchBasis"],2);
+        state["shipping"]=shipping_action(&json!({"action":"save_combination","state":state,
+            "shipping":state["shipping"],"bundle":quote["bundles"][0],"charge":3800,
+            "combinationId":"cf2","now":"2026-12-23T09:00:00+09:00"})).unwrap()["shipping"].clone();
+        assert_eq!(price(&factory,&state),3800);
+        // The current basic rate can be edited independently of the archived learned rate.
+        state["shipping"]["groups"][0]["current"]=json!({"version":"vf2","fees":{"1":3200}});
+        mutate(&mut state,"apply_dispatch_basis","FACTORY",1,"2026-12-24T09:00:00+09:00");
+        assert_eq!(price(&factory,&state),3500);
+        assert_eq!(recommend(&store,&state).unwrap(),store_before);
+        assert_eq!(state["orders"],initial["orders"]);
+        assert_eq!(state["workflow"],initial["workflow"]);
+        assert_eq!(state["shipping"]["combinations"][0],initial["shipping"]["combinations"][0]);
+        let ledger=dispatch_basis_rows(&state["shipping"],"FACTORY");
+        assert_eq!(ledger[0]["createdAt"],INITIAL_BASIS_STARTED_AT);
+        assert_eq!(ledger[0]["periods"][0]["until"],"2026-12-22T09:00:00+09:00");
+        assert_eq!(ledger[0]["periods"][1],json!({"from":"2026-12-24T09:00:00+09:00","until":null}));
+        assert_eq!(ledger[1]["createdAt"],"2026-12-20T09:00:00+09:00");
+        assert_eq!(ledger[1]["periods"][0]["until"],"2026-12-24T09:00:00+09:00");
+        // A later edit invalidates the currently restored observation normally.
+        state["shipping"]["groups"][0]["current"]=json!({"version":"vf3","fees":{"1":3300}});
+        assert_eq!(price(&factory,&state),3300);
+    }
+    #[test]
+    fn late_delivery_from_old_dispatch_basis_never_replaces_new_basis_amount(){
+        let (mut state,mut factory,_)=fixture();
+        let applied=recommend(&factory,&state).unwrap();
+        factory["id"]=json!("order");
+        factory["confirmedAt"]=json!("2026-12-02");
+        factory["pricesLocked"]=json!(true);
+        state["orders"]=json!([factory]);
+        state["workflow"]=json!({"events":[],"queue":[],"deliveries":[],"shipments":[{
+            "id":"shipment","orderId":"order","recipientId":"r","groupId":"group",
+            "transferred":true,"step":4,"charges":{"FACTORY":3500},"appliedEpoch":1,
+            "appliedBundles":applied["bundles"],"confirmedFreightVersion":applied["version"]}]});
+        mutate(&mut state,"create_dispatch_basis","FACTORY",0,"2026-12-20");
+        mutate(&mut state,"apply_dispatch_basis","FACTORY",2,"2026-12-22");
+        let quoted=recommend(&factory,&state).unwrap();
+        state["shipping"]=shipping_action(&json!({"action":"save_combination","shipping":state["shipping"],
+            "bundle":quoted["bundles"][0],"charge":3800,"combinationId":"new","now":"2026-12-23"}))
+            .unwrap()["shipping"].clone();
+        let completed=super::super::workflow::apply(&json!({
+            "state":state,"action":"complete_delivery","shipmentId":"shipment",
+            "actual":{"FACTORY":4200},"eventId":"late","now":"2026-12-24T09:00:00+09:00",
+            "combinationIds":["late-combo"],"deliveryIds":["late-delivery"]
+        })).unwrap()["state"].clone();
+        assert_eq!(find_by_id(&completed["shipping"]["combinations"],"new").unwrap()["active"],true);
+        let late=find_by_id(&completed["shipping"]["combinations"],"late-combo").unwrap();
+        assert_eq!(late["dispatchBasis"],1);
+        assert_eq!(late["active"],false);
+        assert_eq!(recommend(&factory,&completed).unwrap()["total"],3800);
+        assert_eq!(completed["workflow"]["deliveries"][0]["actual"],4200);
     }
 }
 

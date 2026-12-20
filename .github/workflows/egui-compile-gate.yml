@@ -356,6 +356,9 @@ jobs:
             'freight_manager::group_editor_renames_and_changes_rates_in_one_command',
             'freight_manager::group_and_combination_tables_open_details_without_action_columns',
             'freight_manager::freight_group_and_combination_cell_click_opens_existing_record',
+            'freight_manager::dispatch_basis_popup_has_separate_create_apply_and_period_history',
+            'gateway::rules::shipping::dispatch_basis_tests::dispatch_basis_round_trip_preserves_store_orders_and_all_use_periods',
+            'gateway::rules::shipping::dispatch_basis_tests::late_delivery_from_old_dispatch_basis_never_replaces_new_basis_amount',
             'catalog_query_bridge::native_queries::tests::brand_filter_distinguishes_all_unassigned_and_registered',
             'popup::regression_tests::shared_editor_footer_keeps_delete_left_and_save_right',
             'excel_manager::table_state_tests::order_management_items_reserve_ten_rows_in_scrollable_popup',
@@ -504,6 +507,17 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           if (-not ($listed | Where-Object { $_ -like "*validation_transitions::tests::*: test" })) { throw "Missing business transition regression" }
           cargo test --locked --manifest-path crates/bando-data-access/Cargo.toml --target-dir "${{ env.LCI_EGUI_TARGET || 'egui-app/target' }}" --lib $filter -- --nocapture
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Mandatory dispatch freight basis SQLite round trip
+        if: ${{ !cancelled() && ((github.event_name == 'push' && github.ref == 'refs/heads/main' && (env.CI_DA_TEST_TARGET_READY == 'true')) || (!(github.event_name == 'push' && github.ref == 'refs/heads/main') && (success() || env.CI_EGUI_BIN_COMPILE_FAILED == 'true'))) }}
+        shell: pwsh
+        run: |
+          $filter = 'shipping_action::dispatch_basis_uses_production_sqlite_transaction_and_cas'
+          $target = "${{ env.LCI_EGUI_TARGET || 'egui-app/target' }}"
+          $listed = cargo test --locked --manifest-path crates/bando-data-access/Cargo.toml --target-dir $target --lib $filter -- --list
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (-not ($listed | Where-Object { $_ -eq "${filter}: test" })) { throw "Missing dispatch freight basis SQLite regression" }
+          cargo test --locked --manifest-path crates/bando-data-access/Cargo.toml --target-dir $target --lib $filter -- --exact --nocapture
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Mandatory legacy defect comparison
         if: ${{ !cancelled() && ((github.event_name == 'push' && github.ref == 'refs/heads/main' && (env.CI_DA_TEST_TARGET_READY == 'true')) || (!(github.event_name == 'push' && github.ref == 'refs/heads/main') && (success() || env.CI_EGUI_BIN_COMPILE_FAILED == 'true'))) }}

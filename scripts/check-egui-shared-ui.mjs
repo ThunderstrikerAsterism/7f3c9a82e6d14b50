@@ -878,6 +878,8 @@ const rejectedUiCopy=[
   "사업자번호만 입력하면 상태를 조회합니다. 상호명, 대표자, 개업일자까지 입력하면 등록정보를 확인합니다."
 ];
 const approvedUiCopy=new Map([
+  ['freight_manager.rs:show_basis_chooser:body:"택배비가 오르거나 내려 지금 쓰는 운임표가 택배사 요금과 달라졌을 때 사용합니다."',1],
+  ['freight_manager.rs:show_basis_chooser:body_with_state:"새 기준을 적용하면 기존 기록은 보관 처리하고, 더 이상 추천에 사용하지 않습니다."',1],
   ['ui_layout.rs:interview_multiselect_footer:caption:"선택을 완료했습니다."',1],
   ['settings_view.rs:show_channel_free_parcel_minimum:body:"이상이면 고객에게 택배비를 청구하지 않습니다."',1],
   ["freight_manager.rs:show_basis_management:body:\"전체 운임 기준을 변경하면 기존 운임의 자동 추천을 중단합니다. \\\n                 변경 후 그룹별, 상품별 운임을 다시 확인하여 등록해야 합니다.\"",1],
@@ -1440,6 +1442,10 @@ function compositionAdmissionSelfTest(){
 
 const compositeContracts = {
   "settings_vat.rs:show_table_scope":reviewedComposition({"table::registry_table_reserved_rows":1}),
+  "freight_manager.rs:show_basis_chooser":reviewedComposition({
+    "popup::bounded_modal_window":1,"popup::modal_flow_workspace":1,".scroll_region":1,
+    "table::registry_table_reserved_rows_with_budget":2
+  },"modal"),
   "freight_manager.rs:show_combination_modal":reviewedComposition({
     "popup::bounded_modal_window":1,"popup::modal_flow_workspace":1,".fixed_form_region":1,".body_region":1
   },"modal"),

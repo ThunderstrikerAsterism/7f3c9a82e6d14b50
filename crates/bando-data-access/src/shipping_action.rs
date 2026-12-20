@@ -189,6 +189,15 @@ pub fn action_payload(action: &str, data: &Value, before: &Value) -> Result<Valu
             payload["productIds"]=Value::Array(ids.clone());
             payload["versionIds"]=Value::Object(version_ids);
         }
+        "create_dispatch_basis" | "apply_dispatch_basis" => {
+            let origin=required(data,"dispatchLocationId")?;
+            if !crate::active_dispatch_location(before,origin){return Err("사용 중인 출고지를 선택하세요.".into());}
+            payload["dispatchLocationId"]=json!(origin);
+            if action=="apply_dispatch_basis"{
+                payload["basisId"]=json!(data["basisId"].as_i64().filter(|v|*v>0)
+                    .ok_or("운임 기준을 선택하세요.")?);
+            }
+        }
         "change_basis" => {
             let target=data.get("groupId").and_then(Value::as_str)
                 .filter(|s|!s.is_empty());
@@ -237,6 +246,57 @@ fn rate_input_supports_more_than_ten_quantities_and_rejects_out_of_bounds(){
     assert!(validate_rate_input(&json!({"maxBundle":12,"fees":{"1":2900,"11":null,"12":9000}})).is_ok());
     assert!(validate_rate_input(&json!({"maxBundle":MAX_BUNDLE_QUANTITY+1,"fees":{}})).is_err());
     assert!(validate_rate_input(&json!({"maxBundle":12,"fees":{"0":3000}})).is_err());
+}
+
+#[cfg(test)]
+#[test]
+fn dispatch_basis_uses_production_sqlite_transaction_and_cas(){
+    let mut conn=rusqlite::Connection::open_in_memory().unwrap();
+    conn.execute_batch("CREATE TABLE core_schema(key TEXT,version INTEGER);
+        INSERT INTO core_schema VALUES ('business-core',2);
+        CREATE TABLE app_state(id INTEGER PRIMARY KEY,payload TEXT);
+        CREATE TABLE core_products(id TEXT PRIMARY KEY,position INTEGER,payload TEXT);
+        CREATE TABLE core_product_prices(product_id TEXT,payload TEXT);
+        CREATE TABLE core_clients(id TEXT PRIMARY KEY,position INTEGER,payload TEXT);
+        CREATE TABLE core_orders(id TEXT PRIMARY KEY,position INTEGER,payload TEXT);
+        CREATE TABLE core_recipients(id TEXT PRIMARY KEY,order_id TEXT,position INTEGER,payload TEXT);
+        CREATE TABLE core_items(id TEXT PRIMARY KEY,recipient_id TEXT,position INTEGER,payload TEXT);").unwrap();
+    let root=json!({"revision":7,"settings":{"accounts":[],"dispatchLocations":[
+        {"id":"FACTORY","name":"공장","mode":"REQUEST","active":true},
+        {"id":"STORE","name":"매장","mode":"DIRECT","active":true}]},
+        "shipping":{"epoch":1,"groups":[],"combinations":[],"productRules":{},"productHistory":{}},
+        "aliases":[],"queue":[],"exports":[],"workflow":{"shipments":[]}});
+    conn.execute("INSERT INTO app_state VALUES (1,?1)",[root.to_string()]).unwrap();
+    let before=crate::read_v2_snapshot(&conn).unwrap();
+    let run=|conn:&mut rusqlite::Connection,revision:u64,action:&str,location:&str,id:i64|{
+        crate::update_v2_snapshot(conn,revision,true,|state|{
+            let data=json!({"dispatchLocationId":location,"basisId":id});
+            let payload=action_payload(action,&data,state)?;
+            let saved=crate::rules::execute("apply_shipping_action",payload)?;
+            let mut next=state.clone();
+            next["shipping"]=saved["shipping"].clone();
+            Ok(next)
+        })
+    };
+    let created=run(&mut conn,7,"create_dispatch_basis","FACTORY",0).unwrap();
+    assert_eq!(crate::dispatch_basis(&created["shipping"],"FACTORY"),1);
+    assert!(run(&mut conn,7,"apply_dispatch_basis","FACTORY",2).is_err());
+    assert!(run(&mut conn,8,"apply_dispatch_basis","STORE",2).is_err());
+    let active=run(&mut conn,8,"apply_dispatch_basis","FACTORY",2).unwrap();
+    assert_eq!(crate::dispatch_basis(&active["shipping"],"FACTORY"),2);
+    assert_eq!(crate::dispatch_basis(&active["shipping"],"STORE"),1);
+    let restored=run(&mut conn,9,"apply_dispatch_basis","FACTORY",1).unwrap();
+    assert_eq!(restored,crate::read_v2_snapshot(&conn).unwrap());
+    assert_eq!(crate::dispatch_basis_rows(&restored["shipping"],"FACTORY")[0]["periods"]
+        .as_array().unwrap().len(),2);
+    for key in ["orders","workflow","settings"]{assert_eq!(restored[key],before[key]);}
+    assert!(crate::update_v2_snapshot(&mut conn,10,true,|state|{
+        let mut next=state.clone();
+        next["shipping"]["dispatchBases"]["FACTORY"]["rows"][0]["periods"][0]["from"]=
+            json!("2026-01-01T00:00:00+09:00");
+        Ok(next)
+    }).is_err(),"basis dates may not be rewritten");
+    assert_eq!(restored,crate::read_v2_snapshot(&conn).unwrap());
 }
 
 #[cfg(test)]

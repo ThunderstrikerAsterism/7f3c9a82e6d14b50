@@ -1319,6 +1319,7 @@ fn dispatch_counts(state:&Value,catalog:&DispatchCatalogRefs<'_>,location:&Value
         +rules.into_iter().flatten().filter(|(pid,rule)|dispatch_text(rule,"dispatchLocationId")==id&&!dispatch_rule_owner(catalog,pid,rule,id)).count()
         +dispatch_list(&shipping["combinations"]).iter().filter(|r|dispatch_text(r,"key").split('|').next()==Some(id)).count()
         +usize::from(dispatch_history_reference(&shipping["productHistory"],id))
+        +usize::from(shipping["dispatchBases"].get(id).is_some())
         +groups.iter().filter(|g|dispatch_history_reference(&g["history"],id)).count()
         +["orders","queue","exports","workflow","factoryReplies","sourceLinks"].iter()
             .filter(|key|dispatch_history_reference(&state[**key],id)).count();

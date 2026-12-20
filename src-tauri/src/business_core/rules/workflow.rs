@@ -1154,6 +1154,7 @@ pub(super) fn apply(payload:&Value)->Result<Value,String> {
                         let applied=rows(field(&recommendation,"bundles")).iter().map(|bundle|
                             json!({"origin":field(bundle,"origin"),
                                 "key":field(bundle,"key"),
+                                "dispatchBasis":field(bundle,"dispatchBasis"),
                                 "versions":field(bundle,"versions"),
                                 "description":field(bundle,"description")}))
                             .collect::<Vec<_>>();
@@ -2362,26 +2363,28 @@ pub(super) fn apply(payload:&Value)->Result<Value,String> {
                 // reusable base tariff for this product combination.
                 let remote_candidate=matches!(str_field(&remote_state,"status"),"auto"|"review");
                 let eligible_base=learn && !remote_selected && !remote_candidate;
-                if eligible_base {
+                let current_basis=super::shipping::dispatch_basis(&state["shipping"],origin);
+                let basis=applied.and_then(|b|field(b,"dispatchBasis").as_i64()).unwrap_or(1);
+                let global_epoch=field(field(&state,"shipping"),"epoch").as_i64().unwrap_or(1);
+                let epoch=field(&ship,"appliedEpoch").as_i64().unwrap_or(global_epoch);
+                let active=eligible_base && epoch==global_epoch && basis==current_basis
+                    && basis_versions==*field(bundle,"versions");
+                if active {
                     for previous in state["shipping"]["combinations"].as_array_mut()
                         .ok_or("운임 조합 목록 오류")? {
-                        if field(previous,"key")==&key && flag(previous,"active") {
+                        if field(previous,"key")==&key && flag(previous,"active") &&
+                            field(previous,"epoch")==&json!(epoch) && super::shipping::combination_basis(previous)==basis {
                             set(previous,"active",json!(false))?;
                         }
                     }
                 }
-                let epoch=field(&ship,"appliedEpoch").as_i64()
-                    .unwrap_or_else(||field(field(&state,"shipping"),"epoch").as_i64().unwrap_or(1));
-                let active=eligible_base &&
-                    epoch==field(field(&state,"shipping"),"epoch").as_i64().unwrap_or(1)
-                    && basis_versions==*field(bundle,"versions");
                 let count=if learn{rows(field(&state["workflow"],"deliveries")).iter().filter(|d|{
                     let prior_combo=find_by_id(field(&state["shipping"],"combinations"),
                         str_field(d,"combinationId"));
-                    prior_combo.is_some_and(|c|field(c,"key")==&key) &&
+                    prior_combo.is_some_and(|c|field(c,"key")==&key && super::shipping::combination_basis(c)==basis) &&
                         field(d,"version")==&confirmed_version
                 }).count()+1}else{0};
-                let combination=json!({"id":combo_id,"key":key,"epoch":epoch,
+                let combination=json!({"id":combo_id,"key":key,"epoch":epoch,"dispatchBasis":basis,
                     "versions":basis_versions,"charge":amount,"actual":amount,
                     "observedCharge":charged,"shipmentId":shipment_id,
                     "verifiedAt":now,"at":now,"active":active,

@@ -581,6 +581,7 @@ fn finish_update_with_patch(tx:&Transaction<'_>,current:Value,mut state:Value,
 fn finish_validated_update(tx:&Transaction<'_>,current:Value,state:Value,
     expected_revision:u64,validate_orders:bool,prefer_workflow_patch:bool)->Result<Value,String>{
     crate::valid_state(&state)?;
+    crate::validation_transitions::dispatch_basis_history(&current,&state)?;
     let changes_before=total_changes(tx)?;
     let (written,scope)=write_validated(tx,&current,state,expected_revision,validate_orders,prefer_workflow_patch)?;
     verify_written(tx,current,written,scope,changes_before)

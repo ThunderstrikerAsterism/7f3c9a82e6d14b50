@@ -164,13 +164,19 @@ pub fn snapshot(state:&Value,client:&Value,order:&Value)->Value{
             "current":rule_inputs(group.map(|g|value(g,"current")).unwrap_or(&Value::Null))
         }));
     }
+    let dispatch_bases=combination_keys.iter().filter_map(|key|key.split_once('|').map(|(origin,_)|origin))
+        .filter_map(|origin|{
+            let basis=bando_data_access::dispatch_basis(shipping,origin);
+            (basis!=1||shipping["dispatchBases"][origin]["restoredVersions"].as_object().is_some_and(|m|!m.is_empty()))
+                .then(||(origin.to_owned(),json!(basis)))
+        }).collect::<serde_json::Map<_,_>>();
     let combinations=list(shipping,"combinations").iter()
         .filter(|row|combination_keys.contains(text(row,"key")))
         .map(|row|json!({
             "id":value(row,"id"),"key":value(row,"key"),
             "active":value(row,"active"),"epoch":value(row,"epoch"),
             "versions":value(row,"versions"),"charge":value(row,"charge"),
-            "at":value(row,"at")
+            "basis":value(row,"dispatchBasis"),"at":value(row,"at")
         })).collect::<Vec<_>>();
     let mut basis=json!({
         // Invalidate quotes calculated before the freight billing reason
@@ -189,6 +195,7 @@ pub fn snapshot(state:&Value,client:&Value,order:&Value)->Value{
             else{value(shipping,"epoch").clone()},
         "combinations":combinations
     });
+    if !dispatch_bases.is_empty(){basis["dispatchFreightBases"]=Value::Object(dispatch_bases);}
     if !decision.is_null(){basis["salesChannelDecision"]=decision;}
     if let Some(policy)=policy{
         basis["salesChannelPolicy"]=policy.clone();

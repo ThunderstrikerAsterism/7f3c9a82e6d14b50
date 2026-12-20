@@ -208,8 +208,35 @@ fn rate_history(old:&Value,new:&Value,history_old:&Value,history_new:&Value)->Ch
     }
     Ok(())
 }
+pub(super) fn dispatch_basis_history(before:&Value,next:&Value)->CheckResult {
+    let a=&before["shipping"];let b=&next["shipping"];
+    if a["dispatchBases"]==b["dispatchBases"]{return Ok(());}
+    let invalid=||"운임 기준 사용 이력을 확인하세요.".to_string();
+    let next_bases=b["dispatchBases"].as_object().ok_or_else(invalid)?;
+    if a["dispatchBases"].as_object().is_some_and(|old|old.keys().any(|id|!next_bases.contains_key(id))){
+        return Err(invalid());
+    }
+    // Replaying the one authoritative transition verifies the old periods,
+    // handles the implicit legacy initial basis, and rejects fabricated archives.
+    let mut scoped=next_bases.iter().filter(|(origin,new)|a["dispatchBases"][origin.as_str()]!=**new);
+    let (origin,ledger)=scoped.next().ok_or_else(invalid)?;
+    if scoped.next().is_some(){return Err(invalid());}
+    let selected=ledger["selected"].as_i64().ok_or_else(invalid)?;
+    let (action,event)=if selected==crate::dispatch_basis(a,origin){
+        ("create_dispatch_basis",list(&ledger["rows"]).last().map(|r|text(r,"createdAt")))
+    }else{
+        ("apply_dispatch_basis",list(&ledger["rows"]).iter().find(|r|r["id"]==selected)
+            .and_then(|r|list(&r["periods"]).last()).map(|p|text(p,"from")))
+    };
+    let at=event.filter(|at|chrono::DateTime::parse_from_rfc3339(at).is_ok()).ok_or_else(invalid)?;
+    let replay=crate::rules::execute("apply_shipping_action",serde_json::json!({"action":action,
+        "state":before,"shipping":a,"dispatchLocationId":origin,"basisId":selected,"now":at}))?;
+    if replay["shipping"]!=*b{return Err(invalid());}
+    Ok(())
+}
 pub(super) fn shipping_history(before:&Value,next:&Value)->CheckResult{
     let a=&before["shipping"];let b=&next["shipping"];if a==b{return Ok(());}
+    dispatch_basis_history(before,next)?;
     crate::rules::amount_freight::validate_amount_tariff_state_transition(before,next)?;
     for group in list(&a["groups"]){
         let new=find(&b["groups"],text(group,"id")).ok_or("기존 배송 그룹 이력 삭제")?;
@@ -242,7 +269,7 @@ pub(super) fn shipping_history(before:&Value,next:&Value)->CheckResult{
     for record in list(&a["combinations"]){
         let new=find(&b["combinations"],text(record,"id")).ok_or("기존 운임 조합 이력 삭제")?;
         // Operational observations and retirement are legitimate updates.
-        for key in ["key","epoch","versions","charge","actual","at","description"]{
+        for key in ["key","epoch","dispatchBasis","versions","charge","actual","at","description"]{
             if record[key]!=new[key]{return Err("기존 운임 조합 기준을 덮어쓸 수 없습니다.".into());}
         }
     }

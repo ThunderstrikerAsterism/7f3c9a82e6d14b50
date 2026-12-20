@@ -3290,7 +3290,7 @@ pub(crate) mod general_screen_geometry_tests {
             }
         }
     }
-    #[test] fn highlight_invariance_freight(){audit_highlight_page("freight",4);}
+    #[test] fn highlight_invariance_freight(){audit_highlight_page("freight",3);}
     #[test] fn highlight_invariance_history(){audit_highlight_page("history",1);}
     #[test] fn highlight_invariance_products(){audit_highlight_page("products",5);}
     #[test] fn highlight_invariance_clients(){audit_highlight_page("clients",3);}
@@ -3396,7 +3396,7 @@ pub(crate) mod general_screen_geometry_tests {
             }
         }
     }
-    #[test] fn unaligned_freight(){audit_unaligned_management("freight",4);}
+    #[test] fn unaligned_freight(){audit_unaligned_management("freight",3);}
     #[test] fn unaligned_history(){audit_unaligned_management("history",1);}
     #[test] fn unaligned_products(){audit_unaligned_management("products",5);}
     #[test] fn unaligned_clients(){audit_unaligned_management("clients",3);}
@@ -3442,7 +3442,7 @@ pub(crate) mod general_screen_geometry_tests {
 
     #[test]
     fn actual_management_pages_allocate_valid_geometry_at_three_work_area_sizes(){
-        let cases=[("freight",4),("history",1),("products",5),("clients",3),
+        let cases=[("freight",3),("history",1),("products",5),("clients",3),
             ("excel",3),("settings",3),("settlement",1)];
         for (screen,left) in [(Vec2::new(1920.0,1080.0),380.0),
             (Vec2::new(1366.0,768.0),320.0),(Vec2::new(1280.0,720.0),380.0)]{
@@ -3464,7 +3464,7 @@ pub(crate) mod general_screen_geometry_tests {
         // The compact populated pages exercise every management subtab.
         let screen=Vec2::new(1280.0,720.0);
         let work=Rect::from_min_max(egui::pos2(380.0,80.0),egui::pos2(1262.0,702.0));
-        let cases=[("freight",4),("history",1),("products",5),("clients",3),
+        let cases=[("freight",3),("history",1),("products",5),("clients",3),
             ("excel",3),("settings",3),("settlement",1)];
         for scale in [1.25_f32,1.5]{
             for (name,tabs) in cases{
@@ -3920,18 +3920,13 @@ pub(crate) mod general_screen_geometry_tests {
     fn actual_freight_subtabs_keep_fixed_slots_through_populated_reads(){
         for (screen,left) in data_geometry_dimensions(){
             let work=Rect::from_min_max(egui::pos2(left,80.0),egui::pos2(screen.x-18.0,screen.y-18.0));
-            for tab in 1..4{
+            for tab in 1..3{
                 let ctx=test_context();
                 let gateway:Arc<dyn BandoGateway>=Arc::new(GeometryGateway);
                 let mut page=crate::freight_manager::FreightManager::geometry_fixture(gateway,ctx.clone(),tab,false);
-                if tab==3{
-                    exercise_editor_transitions("freight basis",&ctx,screen,work,&mut page,|p,ui|p.show_page(ui),
-                        |p|p.geometry_begin_read(),|p|p.geometry_read_failed(),&[]);
-                }else{
-                    // Initial loading is the approved placeholder for both lists.
-                    exercise_data_transitions("freight",&ctx,screen,work,&mut page,|p,ui|p.show_page(ui),
-                        |p|p.geometry_begin_read(),|p|p.geometry_read_failed());
-                }
+                // Initial loading is the approved placeholder for both lists.
+                exercise_data_transitions("freight",&ctx,screen,work,&mut page,|p,ui|p.show_page(ui),
+                    |p|p.geometry_begin_read(),|p|p.geometry_read_failed());
             }
         }
     }

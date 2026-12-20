@@ -21,7 +21,19 @@ use std::sync::{
 
 // Temporary presentation-only switch. Keep shipping.groups[*].history
 // writes and archived records intact until the user chooses the final UI.
-/// Display the persisted global basis start in Korea business dates.
+/// Present dates in Korea business time, independently of the PC clock.
+fn basis_date(label:&Value)->String{
+    label.as_str().and_then(|at|freight_korea_datetime(at,"%Y.%m.%d"))
+        .unwrap_or_else(||"미확인".into())
+}
+
+fn basis_period(period:&Value)->String{
+    format!("{} ~ {}",basis_date(&period["from"]),if period["until"].is_null(){
+        "현재".to_owned()
+    }else{basis_date(&period["until"])})
+}
+
+#[cfg(test)]
 fn freight_basis_date(shipping:&Value)->Option<String>{
     let epoch=shipping["epoch"].as_i64().unwrap_or(1).to_string();
     let stored=shipping["basisStartedAtByEpoch"].get(&epoch);
@@ -32,6 +44,7 @@ fn freight_basis_date(shipping:&Value)->Option<String>{
     };
     at.and_then(|at|freight_korea_datetime(at,"%Y.%m.%d"))
 }
+#[cfg(test)]
 fn freight_basis_label(shipping:&Value)->String{
     format!("운임_기준_시작일_{}",freight_basis_date(shipping)
         .map(|date|date.replace('.',"_")).as_deref().unwrap_or("미확인"))
@@ -58,16 +71,17 @@ enum FreightTab {
     Groups,
     Rates,
     History,
-    Basis,
 }
 impl FreightTab {
-    const ALL: [Self; 4] = [
-        Self::Groups, Self::Rates, Self::History, Self::Basis
-    ];
-    const LABELS: [&'static str; 4] = [
-        "배송 그룹 편성", "배송 그룹 관리",
-        "조합 / 기준 이력", "운임 기준 관리"
-    ];
+    const ALL: [Self; 3] = [Self::Groups, Self::Rates, Self::History];
+    const LABELS: [&'static str; 3] = ["배송 그룹 편성", "배송 그룹 관리", "조합 / 기준 이력"];
+}
+
+struct BasisChooser {
+    origin:String,
+    name:String,
+    selected:i64,
+    periods:Option<i64>,
 }
 
 // Sort only meaningful text columns. No sorting control on selection or
@@ -482,7 +496,7 @@ fn freight_group_and_combination_cell_click_opens_existing_record(){
             let _=ctx.run(egui::RawInput{screen_rect:Some(screen),events,..Default::default()},|ctx|{
                 egui::CentralPanel::default().show(ctx,|ui|{
                     if history{
-                        FreightManager::show_history(ui,&shipping,&projection,&mut exception,&mut history_sort,true);
+                        FreightManager::show_history(ui,&shipping,&projection,&mut exception,&mut history_sort,"FACTORY",true,&mut false);
                     }else{
                         FreightManager::show_rates(ui,&groups,&[],&projection,&mut create,&mut editor,
                             &mut rate_sort,&mut search,&mut error,true);
@@ -594,7 +608,7 @@ impl AmountTariffEditor {
 
 pub struct FreightManager {
     tab: FreightTab,
-    tab_snapshots:crate::view_state::NavigationSnapshots<4>,
+    tab_snapshots:crate::view_state::NavigationSnapshots<3>,
     gateway: Arc<dyn BandoGateway>,
     write_receiver: Option<Receiver<Result<Value,String>>>,
     write_action: Option<String>,
@@ -608,7 +622,7 @@ pub struct FreightManager {
     create_group_open: bool,
     delete_target: Option<String>,
     rate_editor: Option<RateEditor>,
-    basis_target: Option<Option<String>>,
+    basis_target: Option<BasisChooser>,
     amount_editor: Option<AmountTariffEditor>,
     exception_target: Option<(String,String)>,
     product_reset_target: Option<String>,
@@ -831,7 +845,6 @@ impl FreightManager {
             FreightTab::Groups=>{self.search.clear();self.group_filter.clear();self.sort=None;}
             FreightTab::Rates=>{self.rate_search.clear();self.rate_sort=None;}
             FreightTab::History=>{self.history_sort=None;}
-            FreightTab::Basis=>{}
         }
     }
     pub(crate) fn reset_navigation(&mut self){
@@ -945,7 +958,8 @@ impl FreightManager {
                             "save_group_rule"=>"운임표를 저장했습니다. 변경 전 기준은 이력으로 보존됩니다.",
                             "save_product_rule"=>"기본 운임을 저장했습니다. 이전 기준은 이력으로 보존합니다.",
                             "reset_product_freight_rule"=>"새 운임 기준을 시작했습니다. 확인된 운임을 다시 입력하세요.",
-                            "change_basis"=>"운임 기준을 변경했습니다.",
+                            "create_dispatch_basis"=>"새 운임 기준을 만들었습니다.",
+                            "apply_dispatch_basis"=>"선택한 운임 기준을 적용했습니다.",
                             "revise_combination"=>"새 예외 운임을 저장하고 이전 값을 이력으로 보존했습니다.",
                             _=>"운임 변경사항을 저장했습니다."
                         }.into());
@@ -964,7 +978,7 @@ impl FreightManager {
                             }
                             "edit_group"|"save_group_rule"|"save_product_rule"=>self.rate_editor=None,
                             "reset_product_freight_rule"=>self.product_reset_target=None,
-                            "change_basis"=>{self.basis_target=None;self.rate_editor=None;},
+                            "apply_dispatch_basis"=>self.basis_target=None,
                             "save_amount_tariff"|"create_amount_tariff"|"set_amount_tariff_active"|"delete_amount_tariff"=>self.amount_editor=None,
                             "revise_combination"=>self.exception_target=None,
                             _=>{}
@@ -985,7 +999,8 @@ impl FreightManager {
                 }
                 Ok(Err(error))=>{
                     let conflict=error.contains("다른 작업에서 데이터가 수정되었습니다.")||
-                        (matches!(self.write_action.as_deref(),Some("save_amount_tariff"|"create_amount_tariff"|"set_amount_tariff_active"|"delete_amount_tariff"))&&error.contains("운임 기준 또는 배송 그룹 구성이 변경되었습니다."));
+                        (matches!(self.write_action.as_deref(),Some("save_amount_tariff"|"create_amount_tariff"|"set_amount_tariff_active"|"delete_amount_tariff"|
+                            "create_dispatch_basis"|"apply_dispatch_basis"))&&error.contains("운임 기준 또는 배송 그룹 구성이 변경되었습니다."));
                     self.error=Some(if conflict {
                         "운임 책정 기준이 변경되었습니다.\n편집을 취소한 후 다시 시도해 주세요.".into()
                     }else{error});
@@ -1063,10 +1078,9 @@ impl FreightManager {
             (FreightTab::LABELS[0], self.tab == FreightTab::Groups, true),
             (FreightTab::LABELS[1], self.tab == FreightTab::Rates, true),
             (FreightTab::LABELS[2], self.tab == FreightTab::History, true),
-            (FreightTab::LABELS[3], self.tab == FreightTab::Basis, true),
         ],|heading|{
             settings_help::icon(heading,"운임 관리");
-            if matches!(self.tab,FreightTab::Groups|FreightTab::Rates){
+            {
                 let options=self.state.as_ref().map(freight_dispatch_locations).unwrap_or_default();
                 if !options.iter().any(|(id,_)|id==&self.dispatch_location)&&!options.is_empty(){
                     self.dispatch_location=options[0].0.clone();
@@ -1076,7 +1090,8 @@ impl FreightManager {
                     .map(|(_,name)|name.as_str()).unwrap_or("출고지");
                 let can_switch=options.len()>1&&self.write_receiver.is_none()&&self.pending.is_empty()&&
                     !self.create_group_open&&self.rate_editor.is_none()&&self.delete_target.is_none()&&
-                    self.product_reset_target.is_none()&&!self.refresh_job.required();
+                    self.product_reset_target.is_none()&&self.basis_target.is_none()&&
+                    self.exception_target.is_none()&&!self.refresh_job.required();
                 crate::dropdown::management_dropdown(heading,caption,theme::MANAGEMENT_FILTER_DROPDOWN_WIDTH,
                     can_switch,|choices|{
                         for (id,name) in &options{
@@ -1091,9 +1106,10 @@ impl FreightManager {
                     self.assignment_cache.invalidate();
                 }
             }
-            if let Some(state)=self.state.as_ref().filter(|_|self.tab!=FreightTab::Basis){
+            if let Some(state)=self.state.as_ref(){
+                let active=bando_data_access::dispatch_basis(&state["shipping"],&self.dispatch_location);
                 heading.with_layout(egui::Layout::right_to_left(egui::Align::Center),|right|{
-                    right.label(typography::caption(&freight_basis_label(&state["shipping"])));
+                    right.label(typography::caption(&format!("적용 중: 기준 {active}")));
                 });
             }
         });
@@ -1114,11 +1130,6 @@ impl FreightManager {
         ui.push_id(("freight-navigation",self.tab as usize,self.tab_snapshots.epoch(self.tab as usize)),|ui|{
         let (Some(state), Some(projection)) = (self.state.as_ref(), self.projection.as_ref())
         else {
-            if self.tab==FreightTab::Basis{
-                ui.add_space(theme::SPACE_12);
-                crate::card::management_pending_primary_card(ui);
-                return;
-            }
             // Initial loading/error state gets the SAME four KPI footprints
             // and principal-card top edge; only the real table contents await
             // the native state/projection. Never represent missing data as 0.
@@ -1162,7 +1173,7 @@ impl FreightManager {
         let category_paths=&display.2;
         let assigned=display.3;
         let shipping=&state["shipping"];
-        if self.tab!=FreightTab::Basis{
+        {
             crate::ui_layout::management_top_content(ui,|top|{
                 top.horizontal_wrapped(|strip|{
                     crate::ui_layout::apply_spacing_role(strip,crate::ui_layout::SpacingRole::SummaryStrip);
@@ -1174,11 +1185,9 @@ impl FreightManager {
             });
             ui.add_space(theme::MANAGEMENT_AUXILIARY_BODY_GAP);
             crate::card::align_management_primary_card(ui,page_origin_y);
-        }else{
-            ui.add_space(theme::SPACE_12);
         }
         let enabled=self.gateway.shipping_write_enabled()&&!self.refresh_job.required()&&self.write_receiver.is_none()&&
-            (!matches!(self.tab,FreightTab::Groups|FreightTab::Rates)||bando_data_access::active_dispatch_location(state,&self.dispatch_location));
+            bando_data_access::active_dispatch_location(state,&self.dispatch_location);
         let mut action:Option<(String,Value)>=None;
         // The assignment tab owns its own scrollable *rows*. Do not wrap
         // the heading in a second page-wide vertical scroll, which previously
@@ -1204,6 +1213,8 @@ impl FreightManager {
                     &mut self.rate_search,&mut self.error,enabled
                 ),
                 FreightTab::History => {
+                    let origin=&self.dispatch_location;
+                    let mut open_basis=false;
                     if SHOW_PREVIOUS_GROUP_FREIGHT_HISTORY {
                         // Only a deliberately restored multi-card report may
                         // scroll the full page. This feature is currently off.
@@ -1213,7 +1224,7 @@ impl FreightManager {
                             .show(ui,|scroll|Self::show_history(
                                 scroll,shipping,projection,
                                 &mut self.exception_target,&mut self.history_sort,
-                                enabled
+                                origin,enabled,&mut open_basis
                             ));
                     }else{
                         // One visible table: its HEADER stays fixed and
@@ -1221,13 +1232,16 @@ impl FreightManager {
                         Self::show_history(
                             ui,shipping,projection,
                             &mut self.exception_target,&mut self.history_sort,
-                            enabled
+                            origin,enabled,&mut open_basis
                         );
                     }
+                    if open_basis&&self.basis_target.is_none(){
+                        let name=freight_dispatch_locations(state).into_iter()
+                            .find(|(id,_)|id==origin).map(|(_,name)|name).unwrap_or_else(||origin.clone());
+                        self.basis_target=Some(BasisChooser{origin:origin.clone(),name,
+                            selected:bando_data_access::dispatch_basis(shipping,origin),periods:None});
+                    }
                 }
-                FreightTab::Basis => Self::show_basis_management(
-                    ui,shipping,enabled&&self.basis_target.is_none(),&mut self.basis_target
-                ),
                 FreightTab::Groups => {}
             }
         }
@@ -1357,31 +1371,9 @@ impl FreightManager {
                     enabled,self.write_receiver.is_some(),true,&mut action);
                 close_editor=close;
                 if request_delete{self.delete_target=Some(editor.id.clone());}
-            }else if let Some(target)=self.basis_target.as_ref(){
-                let name=target.as_deref().map(|id|group_name(&groups,id));
-                crate::popup::modal_backdrop(ctx,"freight-basis-backdrop",false);
-                crate::popup::show_decision_window(ctx,"운임 기준 변경","freight-basis-confirm",area,|dialog|{
-                    crate::popup::decision_workspace(dialog,|decision|{
-                        if decision.header("운임 기준 변경","취소",self.write_receiver.is_none()
-                        ){close_basis=true;}
-                        decision.body(|dialog|{
-                            let warning=match name {
-                                None=>"전체 운임 기준을 변경하면 이전 운임의 자동 추천을 중단합니다. 새 운임을 다시 확인해 등록해야 합니다.",
-                                Some(_)=>"선택한 그룹의 이전 운임 추천을 중단하고 새 운임 기준으로 변경합니다."
-                            };
-                            dialog.add(egui::Label::new(typography::body(warning)).wrap());
-                        });
-                        decision.actions(|bar|{
-                            if crate::button::action(bar,"기준 변경",
-                                theme::ButtonRole::Danger,enabled).clicked(){
-                                action=Some(("change_basis".into(),match target{
-                                    Some(id)=>json!({"groupId":id}),
-                                    None=>json!({})
-                                }));
-                            }
-                        });
-                    });
-                });
+            }else if let Some(target)=self.basis_target.as_mut(){
+                close_basis=Self::show_basis_chooser(ctx,area,shipping,target,
+                    enabled,self.write_receiver.is_some(),&mut action);
             }
             if close_editor{self.rate_editor=None;}
             if close_basis{self.basis_target=None;}
@@ -1390,8 +1382,11 @@ impl FreightManager {
             if let Some((id,amount))=self.exception_target.as_mut(){
                 let record=rows(&shipping["combinations"]).iter().find(|r|text(r,"id")==id.as_str());
                 let status=projection["currentCombinations"].get(id.as_str()).and_then(Value::as_bool);
+                let editable=record.is_some_and(|r|r["dispatchBasis"].as_i64().unwrap_or(1)==
+                    bando_data_access::dispatch_basis(shipping,&self.dispatch_location) &&
+                    r["epoch"]==shipping["epoch"]);
                 if Self::show_combination_modal(ui.ctx(),work_area,id,amount,record,rows(&state["products"]),
-                    status,enabled,self.write_receiver.is_some(),&mut self.error,&mut action){
+                    status,enabled&&editable,self.write_receiver.is_some(),&mut self.error,&mut action){
                     self.exception_target=None;
                 }
             }
@@ -1913,8 +1908,7 @@ impl FreightManager {
     }
 
     /// Rate management has only the search field on the left and
-    /// group creation on the right. The destructive global basis command
-    /// is intentionally isolated in the fourth freight-management tab.
+    /// group creation on the right. Dispatch bases live in the history tab.
     fn rate_toolbar(
         section:&mut Ui,search:&mut String,enabled:bool
     )->(egui::Response,egui::Rect,Option<egui::Response>){
@@ -2422,25 +2416,125 @@ impl FreightManager {
         });
     }
 
-    fn show_basis_management(
-        ui:&mut Ui,shipping:&Value,enabled:bool,
-        basis:&mut Option<Option<String>>,
-    ){
-        crate::card::measured_management_section_card(ui,|section|{
-            crate::popup::modal_master_body_section(section,"전체 운임 기준",|body|{
-                body.horizontal(|row|{
-                    row.with_layout(egui::Layout::right_to_left(egui::Align::Center),|right|{
-                        if crate::button::action(right,"전체 운임 기준 변경",theme::ButtonRole::Danger,enabled).clicked(){
-                            *basis=Some(None);
+    fn show_basis_chooser(
+        ctx:&egui::Context,area:egui::Rect,shipping:&Value,chooser:&mut BasisChooser,
+        enabled:bool,writing:bool,action:&mut Option<(String,Value)>
+    )->bool{
+        let title=format!("{}에 적용할 운임 기준 선택",chooser.name);
+        let list=bando_data_access::dispatch_basis_rows(shipping,&chooser.origin);
+        let records=rows(&list);
+        let active=bando_data_access::dispatch_basis(shipping,&chooser.origin);
+        let history=chooser.periods.and_then(|id|records.iter().find(|r|r["id"]==id));
+        let mut close=false;
+        let mut next_history=chooser.periods;
+        let mut select=chooser.selected;
+        let window_id="freight-basis-chooser";
+        crate::popup::modal_backdrop(ctx,"freight-basis-backdrop",false);
+        let body_budget=crate::popup::modal_editor_body_max_height(area.height());
+        let window=crate::popup::bounded_modal_window(ctx,&title,window_id,area,668.0)
+            .resizable(false).show(ctx,|dialog|{
+                crate::popup::modal_flow_workspace(dialog,|workspace|{
+                    if workspace.header(&title,"닫기",!writing){close=true;}
+                    workspace.scroll_region("freight-basis-content",body_budget,|body|{
+                        if let Some(history)=history{
+                            let label=format!("기준 {} 사용 이력",history["id"]);
+                            let periods=rows(&history["periods"]);
+                            let periods=periods.iter().rev().collect::<Vec<_>>();
+                            crate::popup::modal_master_body_section(body,&label,|section|{
+                            crate::table::registry_table_reserved_rows_with_budget(
+                                section,"freight-basis-periods",["사용 시작","사용 종료"],
+                                [108.0,108.0],5,Some(body_budget.min(215.0)),periods.len(),None,
+                                |_|crate::table::RowTone::SelectedIf(false),
+                                |row,cells,index,_|{
+                                    let period=periods[index];
+                                    let until=if period["until"].is_null(){"현재".into()}else{basis_date(&period["until"])};
+                                    for (col,value) in [basis_date(&period["from"]),until].iter().enumerate(){
+                                        crate::table::registry_cell(row,cells[col],value,
+                                            typography::ManagementTableCellRole::Text,true,(index,col));
+                                    }
+                                });
+                            });
+                            return;
                         }
-                        right.with_layout(egui::Layout::top_down(egui::Align::Min),|left|{
-                            left.label(typography::caption("현재 기준 시작일"));
-                            left.label(typography::data_value_text(&freight_basis_date(shipping).unwrap_or_else(||"미확인".into()),typography::DataValueKind::Date,typography::DataValueContext::Summary));
-                        });
+                        body.add(egui::Label::new(typography::body(
+                            "택배비가 오르거나 내려 지금 쓰는 운임표가 택배사 요금과 달라졌을 때 사용합니다."
+                        )).wrap());
+                        body.add_space(theme::SPACE_8);
+                        let mut explanation=egui::text::LayoutJob::default();
+                        for (line,bold) in [("별무리는 그동안 쌓인 ",false),("발생운임",true),
+                            ("을 바탕으로 같은 상품 조합의 운임을 자동으로 불러옵니다.",false)]{
+                            (if bold{typography::body(line).strong()}else{typography::body(line)}).append_to(
+                                &mut explanation,body.style(),egui::FontSelection::Default,egui::Align::Center);
+                        }
+                        body.add(egui::Label::new(explanation).wrap());
+                        body.add(egui::Label::new(typography::body_with_state(
+                            "새 기준을 적용하면 기존 기록은 보관 처리하고, 더 이상 추천에 사용하지 않습니다.",
+                            theme::TextState::ActionRequired)).wrap());
+                        body.add_space(theme::SPACE_12);
+                        crate::table::registry_table_reserved_rows_with_budget(
+                            body,"freight-dispatch-basis-table",["선택","운임 기준","최초 등록일","사용 이력","상태"],
+                            crate::table::RegistryColumns::balanced_text([42.0,64.0,90.0,192.0,64.0],3),
+                            5,Some((body_budget-145.0).clamp(105.0,230.0)),records.len(),None,
+                            |i|crate::table::RowTone::SelectedIf(records[i]["id"].as_i64()==Some(chooser.selected)),
+                            |row,cells,index,rect|{
+                                let record=&records[index];
+                                let id=record["id"].as_i64().unwrap_or(0);
+                                let periods=rows(&record["periods"]);
+                                let mut picked=chooser.selected==id;
+                                if crate::checkbox::management_table_checkbox(row,cells[0],rect,&mut picked,
+                                    !writing,("freight-basis-choice",id)).changed()&&picked{select=id;}
+                                let more=periods.len().saturating_sub(1);
+                                let mut period=periods.last().map(basis_period).unwrap_or_else(||"미사용".into());
+                                if more>0{period.push_str(&format!("  외 {more}회"));}
+                                let state=if active==id{"적용 중"}else if periods.is_empty(){"미적용"}else{"보관 중"};
+                                for (col,value) in [(1,format!("기준 {id}")),(2,basis_date(&record["createdAt"])),
+                                    (3,period),(4,state.into())]{
+                                    crate::table::registry_cell(row,cells[col],&value,
+                                        typography::ManagementTableCellRole::Text,true,(id,col));
+                                }
+                                if more>0&&crate::table::registry_row_hit(row,cells[3],
+                                    row.make_persistent_id(("freight-more-periods",id)),!writing).clicked(){
+                                    next_history=Some(id);
+                                }
+                            });
                     });
+                    let mut leave_history=false;
+                    let mut create=false;
+                    let mut apply=false;
+                    let can_apply=enabled&&!writing&&select!=active&&records.iter().any(|r|r["id"]==select);
+                    workspace.footer(|left|{
+                        if history.is_none()&&crate::button::action(left,"새 기준 만들기",
+                            theme::ButtonRole::Standard,enabled&&!writing).clicked(){
+                            create=true;
+                        }
+                    },|right|{
+                        if history.is_some(){
+                            leave_history=crate::button::action(right,"기준 목록으로",theme::ButtonRole::Standard,!writing).clicked();
+                        }else{
+                            if crate::button::action(right,"선택한 기준 적용",theme::ButtonRole::Primary,can_apply).clicked(){
+                                apply=true;
+                            }
+                            close|=crate::button::action(right,"취소",theme::ButtonRole::Standard,!writing).clicked();
+                        }
+                    });
+                    if create{
+                        *action=Some(("create_dispatch_basis".into(),json!({"dispatchLocationId":chooser.origin})));
+                    }else if apply{
+                        *action=Some(("apply_dispatch_basis".into(),json!({"dispatchLocationId":chooser.origin,"basisId":select})));
+                    }
+                    if leave_history{next_history=None;}
                 });
             });
-        });
+        if let Some(window)=window{
+            crate::popup::modal_foreground_for_window(ctx,window_id);
+            #[cfg(test)]
+            crate::ui_test_support::record("freight basis chooser",window.response.rect);
+            #[cfg(not(test))]
+            let _=window;
+        }
+        chooser.selected=select;
+        chooser.periods=next_history;
+        close
     }
 
     /// Amount tariff registry and editor for sales path settings. Native FreightManager
@@ -2610,7 +2704,7 @@ impl FreightManager {
     fn show_history(
         ui: &mut Ui, shipping: &Value, projection: &Value,
         exception: &mut Option<(String,String)>,
-        sort:&mut Option<HistorySort>,_enabled:bool,
+        sort:&mut Option<HistorySort>,origin:&str,enabled:bool,open_basis:&mut bool,
     ) {
         // A single visible combination table must take the same full-height
         // primary card as the two freight master lists. When archived group
@@ -2626,14 +2720,19 @@ impl FreightManager {
             if single_list{
                 crate::card::fill_management_primary_card(section,card_min_height);
             }
-            // A missing toolbar is represented by one shared 69pt master
-            // transition, not an inert 36pt widget plus a second divider.
+            let (toolbar,_)=section.shared_allocate_exact_size(
+                egui::vec2(section.available_width(),theme::INPUT_HEIGHT),egui::Sense::hover());
+            *open_basis=crate::ui_layout::management_toolbar_slot(section,"freight-basis-toolbar",toolbar,
+                egui::Layout::right_to_left(egui::Align::Center),false,true,|tools|
+                    crate::button::action(tools,"적용할 운임 기준 선택",theme::ButtonRole::Standard,enabled)
+                ).clicked();
             let prior_gap=section.spacing().item_spacing.y;
             crate::ui_layout::apply_spacing_role(section,crate::ui_layout::SpacingRole::ExplicitVertical);
             let combinations=rows(&shipping["combinations"]);
             // Keep React's original newest-first order unless the user
             // explicitly sorts a meaningful column.
-            let mut ordered:Vec<&Value>=combinations.iter().rev().collect();
+            let mut ordered:Vec<&Value>=combinations.iter().rev()
+                .filter(|record|bando_data_access::combination_origin(record)==origin).collect();
             if let Some(active_sort)=*sort{
                 ordered.sort_by_cached_key(|record|{
                     let key=match active_sort.column{
@@ -2661,7 +2760,7 @@ impl FreightManager {
                 [1.0,0.0,0.0,0.0],ordered.len(),Some(sort),
                 if single_list{Some(card_min_height)}else{None},
                 true,exception.is_none(),
-                if combinations.is_empty(){
+                if ordered.is_empty(){
                     Some("등록된 배송 조합이 없습니다.")
                 }else{None},
                 |row,cells,index|{
@@ -2713,7 +2812,8 @@ impl FreightManager {
             // Preserve the existing group-by-group expand/collapse behavior.
             // Expanded histories become one-row-per-version fixed tables,
             // rather than unaligned long sentences.
-            for group in rows(&shipping["groups"]).iter().filter(|g|active(g)){
+            for group in rows(&shipping["groups"]).iter().filter(|g|
+                active(g)&&bando_data_access::shipping_group_origin(g)==origin){
                 let group_id=text(group,"id");
                 let history=rows(&group["history"]);
                 crate::button::collapsing_header(format!(
@@ -3030,9 +3130,10 @@ mod rate_toolbar_tests{
         assert!(!editor.contains("request_basis"));
         assert!(editor.contains("\"그룹 삭제\""));
         assert!(editor.contains("\"변경사항 저장\""));
-        let basis=source.split_once("    fn show_basis_management(").unwrap().1
-            .split_once("    fn show_history(").unwrap().0;
-        assert!(basis.contains("\"전체 운임 기준 변경\""));
+        let history=source.lines().skip_while(|line|line.trim()!="fn show_history(")
+            .skip(1).take_while(|line|*line!="    }").collect::<Vec<_>>().join("\n");
+        assert!(history.contains("\"적용할 운임 기준 선택\""));
+        assert!(!source.contains(&["전체 운임", " 기준 변경"].concat()));
     }
 
     #[test]
@@ -3142,16 +3243,10 @@ mod rate_toolbar_tests{
     }
 
     #[test]
-    fn four_tabs_preserve_order_and_isolate_global_basis_action(){
-        assert_eq!(FreightTab::ALL.len(),4);
-        assert!(matches!(FreightTab::ALL[0],FreightTab::Groups));
-        assert!(matches!(FreightTab::ALL[1],FreightTab::Rates));
+    fn three_tabs_keep_basis_in_scoped_history(){
+        assert_eq!(FreightTab::ALL.len(),3);
         assert!(matches!(FreightTab::ALL[2],FreightTab::History));
-        assert!(matches!(FreightTab::ALL[3],FreightTab::Basis));
-        assert_eq!(FreightTab::LABELS,[
-            "배송 그룹 편성","배송 그룹 관리",
-            "조합 / 기준 이력","운임 기준 관리"
-        ]);
+        assert_eq!(FreightTab::LABELS,["배송 그룹 편성","배송 그룹 관리","조합 / 기준 이력"]);
     }
 
     #[test]
@@ -3409,33 +3504,49 @@ fn freight_combination_popup_keeps_exact_shell_input_and_footer_across_item_coun
 
 #[cfg(test)]
 #[test]
-fn freight_basis_keeps_global_change_without_sales_path_policy_controls(){
+fn dispatch_basis_popup_has_separate_create_apply_and_period_history(){
     use crate::ui_test_support::{test_context,painted_text_rects};
     let screen=egui::Rect::from_min_size(egui::Pos2::ZERO,egui::vec2(1920.0,1080.0));
     let ctx=test_context();
-    let shipping=json!({"epoch":1,"amountTariffs":[{
-        "id":"a","name":"검증 정책","active":true,
-        "current":{"version":"v","at":"2026-12-14","baseFee":3000,"freeThreshold":50000},"history":[]
-    }]});
-    let initial=shipping.clone();
-    let draw=|events,basis:&mut Option<Option<String>>|ctx.run(
+    let shipping=json!({"epoch":1,"dispatchBases":{"FACTORY":{"selected":2,"rows":[
+        {"id":1,"createdAt":"2026-01-01T09:00:00+09:00","periods":[
+            {"from":"2026-01-01T09:00:00+09:00","until":"2026-03-01T09:00:00+09:00"},
+            {"from":"2026-04-01T09:00:00+09:00","until":"2026-06-01T09:00:00+09:00"}]},
+        {"id":2,"createdAt":"2026-03-01T09:00:00+09:00","periods":[
+            {"from":"2026-06-01T09:00:00+09:00","until":null}]},
+        {"id":3,"createdAt":"2026-10-01T09:00:00+09:00","periods":[]}
+    ]}}});
+    let mut chooser=BasisChooser{origin:"FACTORY".into(),name:"공장".into(),selected:2,periods:None};
+    let draw=|events,chooser:&mut BasisChooser,action:&mut Option<(String,Value)>|ctx.run(
         egui::RawInput{screen_rect:Some(screen),events,..Default::default()},|ctx|{
-            egui::CentralPanel::default().show(ctx,|ui|{
-                FreightManager::show_basis_management(ui,&shipping,true,basis);
-            });
+            FreightManager::show_basis_chooser(ctx,screen,&shipping,chooser,true,false,action);
         });
-    let mut basis=None;
-    for _ in 0..3{let _=draw(vec![],&mut basis);}
-    let out=draw(vec![],&mut basis);
-    for hidden in ["금액별 운임 정책","+ 정책 추가","검증 정책"]{
-        assert!(painted_text_rects(&out,hidden).is_empty(),"{hidden}");
+    let mut action=None;
+    for _ in 0..4{let _=draw(vec![],&mut chooser,&mut action);}
+    let out=draw(vec![],&mut chooser,&mut action);
+    for label in ["공장에 적용할 운임 기준 선택","최초 등록일","사용 이력","미적용"]{
+        assert!(!painted_text_rects(&out,label).is_empty(),"{label}");
     }
-    let action=painted_text_rects(&out,"전체 운임 기준 변경")[0].0.center();
-    let _=draw(vec![egui::Event::PointerMoved(action)],&mut basis);
-    for pressed in [true,false]{
-        let _=draw(vec![egui::Event::PointerButton{pos:action,button:egui::PointerButton::Primary,
-            pressed,modifiers:egui::Modifiers::NONE}],&mut basis);
-    }
-    assert_eq!(basis,Some(None));
-    assert_eq!(shipping,initial);
+    let click=|label:&str,chooser:&mut BasisChooser,action:&mut Option<(String,Value)>|{
+        let out=draw(vec![],chooser,action);
+        let pos=painted_text_rects(&out,label)[0].0.center();
+        let _=draw(vec![egui::Event::PointerMoved(pos)],chooser,action);
+        for pressed in [true,false]{
+            let _=draw(vec![egui::Event::PointerButton{pos,button:egui::PointerButton::Primary,
+                pressed,modifiers:egui::Modifiers::NONE}],chooser,action);
+        }
+    };
+    click("선택한 기준 적용",&mut chooser,&mut action);
+    assert!(action.is_none(),"the already active basis must not be written");
+    click("새 기준 만들기",&mut chooser,&mut action);
+    assert_eq!(action.take(),Some(("create_dispatch_basis".into(),json!({"dispatchLocationId":"FACTORY"}))));
+    assert_eq!(chooser.selected,2);
+    chooser.selected=1;
+    click("선택한 기준 적용",&mut chooser,&mut action);
+    assert_eq!(action.take(),Some(("apply_dispatch_basis".into(),json!({"dispatchLocationId":"FACTORY","basisId":1}))));
+    chooser.periods=Some(1);
+    let out=draw(vec![],&mut chooser,&mut action);
+    assert!(!painted_text_rects(&out,"2026.01.01").is_empty());
+    assert!(!painted_text_rects(&out,"2026.06.01").is_empty());
+    assert!(painted_text_rects(&out,"선택한 기준 적용").is_empty());
 }
