@@ -467,10 +467,12 @@ fn show_interview_account(ui:&mut Ui,row:&mut Value,accounts:&[Value]){
     interview_dropdown(ui,"channel-account-interview","주문 대금은","어느 계좌로 받나요?",&mut selected,&choices,None);
     if selected!=before{row["accountId"]=json!(selected);}
 }
-fn show_interview_names(ui:&mut Ui,row:&mut Value){
+fn show_interview_customer_name(ui:&mut Ui,row:&mut Value){
     let mut customer=field(row,"customerDisplayName");
     let response=crate::input::flexible_text_field(ui,&mut customer,ui.available_width(),"예: 별무리상사");
     if response.changed(){row["customerDisplayName"]=json!(customer);}
+}
+fn show_interview_route_name(ui:&mut Ui,row:&mut Value){
     let suggestion=interview_name_suggestion(row);
     let mut name=field(row,"name");
     let required=name.trim().is_empty();
@@ -479,9 +481,6 @@ fn show_interview_names(ui:&mut Ui,row:&mut Value){
         crate::input::flexible_text_field_with_required(line,&mut name,(width-60.0).max(40.0).min(280.0),&suggestion,required)
     });
     if response.changed(){row["name"]=json!(name);}
-    if !suggestion.is_empty()&&crate::button::action(ui,"이 이름 쓰기",ButtonRole::Standard,name.trim().is_empty()).clicked(){
-        row["name"]=json!(suggestion);
-    }
 }
 fn channel_set_transaction(row:&mut Value,selected:&str){
     row["policy"]["transactionType"]=json!(selected);
@@ -2554,7 +2553,16 @@ impl SettingsView{
                                     }
                                 }
                                 if editing||channel_shipping_ready(modal){
-                                    sections.interview_question(!editing&&modal.row["name"].as_str().unwrap_or("").trim().is_empty(),|ui|{crate::popup::interview_title(ui,"고객에게 보낼 메시지에 어떤 이름을 넣을까요?");show_interview_names(ui,&mut modal.row);});
+                                    let awaiting_customer_name=!editing&&field(&modal.row,"customerDisplayName").trim().is_empty();
+                                    sections.interview_question(awaiting_customer_name,|ui|{
+                                        crate::popup::interview_title(ui,"고객에게 보낼 메시지에 어떤 이름을 넣을까요?");
+                                        show_interview_customer_name(ui,&mut modal.row);
+                                    });
+                                    if editing||!field(&modal.row,"customerDisplayName").trim().is_empty(){
+                                        sections.interview_question(!editing&&field(&modal.row,"name").trim().is_empty(),|ui|{
+                                            show_interview_route_name(ui,&mut modal.row);
+                                        });
+                                    }
                                 }
                             }
                             if before!=modal.row{crate::floating_notice::clear_source(ctx,"settings.channel.apply");}
@@ -2576,6 +2584,7 @@ impl SettingsView{
                         let order_ready=channel_order_ready(&modal,editing);
                         let price_ready=channel_price_ready(&modal);
                         let complete=!field(&modal.row,"name").trim().is_empty()&&
+                            (editing||!field(&modal.row,"customerDisplayName").trim().is_empty())&&
                             (order_ready&&price_ready&&channel_shipping_ready(&modal)||editing&&(modal.intake_committed||modal.row.get("intakeSources").is_none())&&
                                 (methods_ready||modal.row.get("registrationMethods").is_none()))&&
                             (!current||(editing||modal.row.get("dispatchLocationIds").is_some())&&

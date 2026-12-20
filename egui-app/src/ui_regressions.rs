@@ -1700,6 +1700,7 @@ pub(crate) mod general_screen_geometry_tests {
         page.geometry_open_current_channel(false);
         for _ in 0..4{let _=draw(&mut page,vec![]);}
         let (initial,geometry)=draw(&mut page,vec![]);
+        assert!(painted_text_rects(&initial,"다음").is_empty());
         let form=geometry.iter().find(|sample|sample.role=="stable form viewport").and_then(|s|s.form).unwrap().outer;
         let original_heading=painted_text_rects(&initial,"이 판매 경로에서는")[0].0;
         assert!(painted_text_rects(&initial,"판매 경로 이름").is_empty());
@@ -1745,7 +1746,6 @@ pub(crate) mod general_screen_geometry_tests {
         assert!(painted_text_rects(&draw(&mut page,vec![]).0,"주문 파일을 불러옵니다.").is_empty());
         click(&mut page,"선택 완료");
         click(&mut page,"2  가격 및 결제");
-        click(&mut page,"다음");
         assert_eq!(page.geometry_current_channel_state().1.unwrap().0,0);
         let (registration,question_geometry)=draw(&mut page,vec![]);
         let question_groups=question_geometry.iter().filter(|s|s.role=="editor interview question").collect::<Vec<_>>();
@@ -1754,19 +1754,20 @@ pub(crate) mod general_screen_geometry_tests {
             let gap=groups[1].rect.top()-groups[0].rect.bottom();
             assert!(gap>=crate::theme::SPACE_24,"separate question groups need a visible gap: {gap}");
         }
-        let (next_button,_)=painted_text_rects(&registration,"다음")[0];
+        assert!(painted_text_rects(&registration,"다음").is_empty());
         let (apply_button,_)=painted_text_rects(&registration,"적용")[0];
-        let next_gap=next_button.top()-question_groups[2].rect.bottom();
-        assert!((0.0..=24.0).contains(&next_gap)&&next_button.bottom()<apply_button.top(),"next must sit directly underneath the last question: {next_gap}");
         assert!(painted_text_rects(&registration,"이전").is_empty());
         click(&mut page,"주문 파일을 불러옵니다.");
         assert_eq!(page.geometry_current_channel_state().1.unwrap().1["registrationMethods"],serde_json::json!(["file"]));
-        click(&mut page,"다음");
+        assert!(painted_text_rects(&draw(&mut page,vec![]).0,"다음").is_empty());
         assert_eq!(page.geometry_current_channel_state().1.unwrap().0,0);
         click(&mut page,"선택 완료");
         let (answered,answered_geometry)=draw(&mut page,vec![]);
         let answered_groups=answered_geometry.iter().filter(|s|s.role=="editor interview question").collect::<Vec<_>>();
         assert_eq!(answered_groups.len(),3);
+        let (next_button,_)=painted_text_rects(&answered,"다음")[0];
+        let next_gap=next_button.top()-answered_groups[2].rect.bottom();
+        assert!((0.0..=24.0).contains(&next_gap)&&next_button.bottom()<apply_button.top(),"next must sit directly underneath the last question: {next_gap}");
         let group_gap=answered_groups[2].rect.top()-answered_groups[1].rect.bottom();
         let choice_gap=painted_text_rects(&answered,"주문 파일을 불러옵니다.")[0].0.top()
             -painted_text_rects(&answered,"주문 내용을 복사하거나 화면을 캡처합니다.")[0].0.bottom();
@@ -1780,7 +1781,7 @@ pub(crate) mod general_screen_geometry_tests {
         assert!(!painted_text_rects(&price_question,"어떻게 정하나요?").is_empty());
         assert!(painted_text_rects(&price_question,"주문마다 견적을 내서 정합니다.").is_empty());
         assert!(page.geometry_current_channel_state().1.unwrap().1["policy"]["pricing"].is_null());
-        click(&mut page,"다음");
+        assert!(painted_text_rects(&price_question,"다음").is_empty());
         assert_eq!(page.geometry_current_channel_state().1.unwrap().0,1);
         assert!(painted_text_rects(&price_question,"부가세가 포함된 가격인가요?").is_empty());
         assert!(painted_text_rects(&price_question,"계산 예시 보기").is_empty());
@@ -1798,6 +1799,19 @@ pub(crate) mod general_screen_geometry_tests {
         click(&mut page,"가격표 금액 그대로 청구합니다.");
         click(&mut page,"계산 예시 보기");
         let (product_example,_)=draw(&mut page,vec![]);
+        let next_fill=crate::theme::button_visual(crate::theme::ButtonRole::ActiveManagementTab,crate::theme::VisualState::Normal,false).1;
+        let is_blue_next=|output:&egui::FullOutput|{
+            fn has_fill(shape:&egui::Shape,wanted:egui::Color32,center:egui::Pos2)->bool{
+                match shape{
+                    egui::Shape::Rect(rect)=>rect.fill==wanted&&rect.rect.contains(center),
+                    egui::Shape::Vec(children)=>children.iter().any(|shape|has_fill(shape,wanted,center)),
+                    _=>false,
+                }
+            }
+            painted_text_rects(output,"다음").iter().any(|(caption,_)|
+                output.shapes.iter().any(|shape|has_fill(&shape.shape,next_fill,caption.center())))
+        };
+        assert!(is_blue_next(&answered)&&is_blue_next(&product_example));
         assert!(painted_text_rects(&product_example,"운임").is_empty());
         click(&mut page,"계산 예시 보기");
         click(&mut page,"소매 가격표를 따릅니다.");
@@ -1821,7 +1835,7 @@ pub(crate) mod general_screen_geometry_tests {
         let draft=page.geometry_current_channel_state().1.unwrap().1.clone();
         let (_,geometry)=draw(&mut page,vec![]);
         let form=geometry.iter().find(|sample|sample.role=="stable form viewport").and_then(|s|s.form).unwrap().outer;
-        for (tab,label,expected) in [(1,"다음","상품 가격"),(2,"다음","이 판매 경로의 이름은")]{
+        for (tab,label,expected) in [(1,"다음","상품 가격"),(2,"다음","고객에게 보낼 메시지에 어떤 이름을 넣을까요?")]{
             click(&mut page,label);
             let (output,geometry)=draw(&mut page,vec![]);
             assert_eq!(page.geometry_current_channel_state().1.unwrap().0,tab);
@@ -1833,11 +1847,23 @@ pub(crate) mod general_screen_geometry_tests {
                 assert!(painted_text_rects(&output,removed).is_empty(),"removed question: {removed}");
             }
         }
+        let (blank_name,blank_geometry)=draw(&mut page,vec![]);
+        assert!(painted_text_rects(&blank_name,"이 판매 경로의 이름은").is_empty());
+        assert!(painted_text_rects(&blank_name,"이 이름 쓰기").is_empty());
+        click(&mut page,"적용");
+        assert!(page.geometry_current_channel_state().1.is_some(),"hidden name step cannot be skipped");
+        click(&mut page,"예: 별무리상사");
+        let (entered,entered_geometry)=draw(&mut page,vec![egui::Event::Text("별무리상사".into())]);
+        assert!(!painted_text_rects(&entered,"이 판매 경로의 이름은").is_empty());
+        assert!(painted_text_rects(&entered,"이 이름 쓰기").is_empty());
+        assert_eq!(entered_geometry.iter().filter(|s|s.role=="editor interview question").count(),
+            blank_geometry.iter().filter(|s|s.role=="editor interview question").count()+1);
         click(&mut page,"적용");
         let (rows,modal)=page.geometry_current_channel_state();
         assert!(modal.is_none(),"ready businessless route should apply");
         let row=rows.as_array().unwrap().last().unwrap();
         assert_eq!(row["active"],true);
+        assert_eq!(row["customerDisplayName"],"별무리상사");
         assert_eq!(row["showInReception"],true);
         assert_eq!(row["registrationMethods"],serde_json::json!(["direct"]));
         assert!(row.get("businessId").is_none());

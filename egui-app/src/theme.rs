@@ -818,6 +818,7 @@ pub const MANUAL_SOURCE_BLOCK_BORDER_WIDTH: f32 = SOURCE_RECOGNIZED_BORDER_WIDTH
 #[derive(Clone, Copy)]
 pub enum ButtonRole {
     Primary,
+    Progression,
     Standard,
     /// Subdued repeated row action: standard 34pt target, muted ink/surface.
     TableSecondary,
@@ -987,6 +988,7 @@ pub(crate) fn button_visual(
     let enabled=state!=VisualState::Disabled;
     let (height, fill, color, stroke): (f32, Color32, Color32, Stroke) = match role {
         ButtonRole::Primary => (ACTION_PRIMARY_HEIGHT, PRIMARY_ACTION_FILL, BRIGHT_TEXT, Stroke::NONE),
+        ButtonRole::Progression => (ACTION_STANDARD_HEIGHT, ACTIVE_NAVIGATION_BG, TEXT, Stroke::NONE),
         ButtonRole::Standard => (ACTION_STANDARD_HEIGHT, RAISED, TEXT, Stroke::new(FRAME_STROKE_WIDTH, BORDER)),
         ButtonRole::TableSecondary => (
             ACTION_STANDARD_HEIGHT,
@@ -1017,7 +1019,7 @@ pub(crate) fn button_visual(
         }
     }else if !enabled
         && matches!(role,
-            ButtonRole::Primary | ButtonRole::Standard | ButtonRole::TableSecondary | ButtonRole::Emphasized | ButtonRole::Quiet | ButtonRole::Danger
+            ButtonRole::Primary | ButtonRole::Progression | ButtonRole::Standard | ButtonRole::TableSecondary | ButtonRole::Emphasized | ButtonRole::Quiet | ButtonRole::Danger
         )
     {
         (DISABLED_ACTION_BG,DISABLED_ACTION_TEXT,

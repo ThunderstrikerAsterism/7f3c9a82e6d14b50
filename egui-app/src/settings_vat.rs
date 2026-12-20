@@ -135,10 +135,8 @@ fn interview_controls(ui:&mut Ui,policy:&mut Value,preview:&mut VatExampleDisclo
         let rate=policy["vat"]["rateBps"].as_i64().unwrap_or(1000) as f64/100.0;
         let charge_labels=if picked{
             [format!("{table}에서 부가세를 뺀 금액으로 청구합니다."),format!("{table} 금액 그대로 청구합니다.")]
-        }else if freight{
-            ["운임표 금액만 청구합니다.".into(),format!("운임표 금액 + 부가세 {rate}%를 청구합니다.")]
         }else{
-            [format!("{table} 금액 그대로 청구합니다."),format!("{table} 금액에 부가세 {rate}%를 더해 청구합니다.")]
+            [format!("{table} 금액만 청구합니다."),format!("{table} 금액 + 부가세 {rate}%를 청구합니다.")]
         };
         let current=answers.charge.then_some(*charge);
         let picked_charge=interview_boolean(ui,charge_key,&format!("거래처와 따로 정한 조건이 없으면 {subject}"),"어떻게 청구하나요?",current,charge_labels);
@@ -413,28 +411,33 @@ mod tests {
     }
 
     #[test]
-    fn interview_freight_shows_approved_charge_labels_for_tax_exclusive_rates() {
+    fn interview_product_and_freight_share_approved_charge_labels_for_tax_exclusive_rates() {
         use crate::ui_test_support::{painted_labels,test_context};
-        for (charge, rate, expected) in [
-            (false, 1000, "운임표 금액만 청구합니다."),
-            (true, 1000, "운임표 금액 + 부가세 10%를 청구합니다."),
-            (true, 750, "운임표 금액 + 부가세 7.5%를 청구합니다."),
+        for (freight, table, input_key, charge_key) in [
+            (false, "가격표", "itemInputIncluded", "itemDefaultIncluded"),
+            (true, "운임표", "freightInputIncluded", "freightDefaultIncluded"),
         ] {
-            let ctx=test_context();
-            let screen=egui::Rect::from_min_size(egui::Pos2::ZERO,egui::vec2(700.0,600.0));
-            let mut policy=json!({"vat":{"rateBps":rate,"lineRules":{
-                "freightInputIncluded":false,"freightDefaultIncluded":charge
-            }}});
-            let before=policy.clone();
-            let mut preview=VatExampleDisclosure::default();
-            let mut answers=InterviewAnswers::new(true);
-            let output=ctx.run(egui::RawInput{screen_rect:Some(screen),..Default::default()},|ctx|{
-                egui::CentralPanel::default().show(ctx,|ui|{
-                    interview_freight(ui,&mut policy,&mut preview,&mut answers,true);
+            for (charge, rate, expected) in [
+                (false, 1000, format!("{table} 금액만 청구합니다.")),
+                (true, 1000, format!("{table} 금액 + 부가세 10%를 청구합니다.")),
+                (true, 750, format!("{table} 금액 + 부가세 7.5%를 청구합니다.")),
+            ] {
+                let ctx=test_context();
+                let screen=egui::Rect::from_min_size(egui::Pos2::ZERO,egui::vec2(700.0,600.0));
+                let mut policy=json!({"vat":{"rateBps":rate,"lineRules":{}}});
+                policy["vat"]["lineRules"][input_key]=json!(false);
+                policy["vat"]["lineRules"][charge_key]=json!(charge);
+                let before=policy.clone();
+                let mut preview=VatExampleDisclosure::default();
+                let mut answers=InterviewAnswers::new(true);
+                let output=ctx.run(egui::RawInput{screen_rect:Some(screen),..Default::default()},|ctx|{
+                    egui::CentralPanel::default().show(ctx,|ui|{
+                        interview_controls(ui,&mut policy,&mut preview,&mut answers,freight,true);
+                    });
                 });
-            });
-            assert!(painted_labels(&output,screen).iter().any(|l|l.text==expected), "{expected}");
-            assert_eq!(policy,before);
+                assert!(painted_labels(&output,screen).iter().any(|l|l.text==expected), "{expected}");
+                assert_eq!(policy,before);
+            }
         }
     }
 
