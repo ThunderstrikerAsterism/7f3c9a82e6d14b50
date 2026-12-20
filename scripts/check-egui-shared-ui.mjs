@@ -3630,7 +3630,7 @@ function auditMaximumFormHeight(source,file){
       const body=scope("show_"+role+"_modal");
       expect(body,"let width=crate::popup::modal_bounded_content_width(area.width(),"+(role==="channel"?"724.0":"560.0")+");");
       expect(body,"let height=settings_layout::"+role+"_editor_body_height(ctx,area,width,original.is_some()"+(role==="channel"?",true":"")+");");
-      const enabled=role==="channel"?"true":"!busy";
+      const enabled=role==="channel"?"!modal.confirm_discard":"!busy";
       expect(body,'crate::popup::fixed_form_editor_window(ctx,title,"'+role+'-editor",area,width,height,'+enabled+',|workspace|{');
       expect(body,'settings_layout::editor_sections(workspace,"'+role+'-editor-body",height,');
       expect(body,"height",3);
@@ -4720,7 +4720,7 @@ function auditRegistryInputContracts(sources,onlyFile=null){
   check("settings_view.rs","show_channel_modal",[
     ['crate::floating_notice::clicked(ctx,"settings.channel.apply",&action)',1],
     ['crate::floating_notice::publish(ctx,"settings.channel.apply",crate::floating_notice::Tone::Validation,error)',1],
-    ['crate::floating_notice::clear_source(ctx,"settings.channel.apply")',5],
+    ['crate::floating_notice::clear_source(ctx,"settings.channel.apply")',6],
     ["modal.error=Some(error)",0],
     [".navigation_tabs(&tabs,None)",1],
     ["interview_dropdown(ui,",1],["show_intake_kind(ui,modal)",1],["show_intake_sources(ui,modal,&kind)",1],

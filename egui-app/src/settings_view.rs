@@ -81,7 +81,7 @@ struct AccountTransfer{
 struct DispatchTransfer{
     source:String,revision:u64,counts:[usize;6],selected:[bool;5],choice:String,
 }
-struct ChannelModal{row:Value,#[cfg(test)] other_platform:bool,business_locked:bool,
+struct ChannelModal{row:Value,opening_row:Option<Value>,confirm_discard:bool,#[cfg(test)] other_platform:bool,business_locked:bool,
     tab:usize,unlocked_tab:usize,vat_example:settings_vat::VatExampleDisclosure,parcel_freight_draft:Value,#[cfg(test)] tab_reveal_started:Option<f64>,
     amount_manager:Option<crate::freight_manager::FreightManager>,amount_management_open:bool,
     pending_direct_tariff:bool,intake_committed:bool,intake_kind:String,registration_committed:bool,
@@ -100,6 +100,21 @@ fn channel_current_policy(row:&Value)->bool{
     row["policy"]["version"].as_u64()==Some(bando_data_access::native_rules::sales_channel_policy::CURRENT_VERSION)
 }
 impl ChannelModal{
+    fn has_unsaved_changes(&self)->bool{
+        let Some(opening)=self.opening_row.as_ref()else{return false;};
+        if opening==&self.row{return false;}
+        // An erased field and an initially absent empty field display the same draft.
+        let comparable=|source:&Value|{
+            let mut row=source.clone();
+            for key in ["name","customerDisplayName","mallId","shopNo","onlineMallName"]{
+                if field(&row,key).trim().is_empty(){
+                    if let Some(object)=row.as_object_mut(){object.remove(key);}
+                }
+            }
+            row
+        };
+        comparable(opening)!=comparable(&self.row)
+    }
     fn from_row(row:Value,business_locked:bool)->Self{
         let pending=bando_data_access::native_rules::sales_channel_policy::pending_legacy_intake_route(&row)
             .or_else(||crate::business_state::bando_first_install_template(&row)).map(str::to_owned);
@@ -110,7 +125,7 @@ impl ChannelModal{
             !bando_data_access::CURRENT_PLATFORMS.iter().any(|(key,_)|*key==platform.as_str());
         let intake_committed=!interview_sources(&row).is_empty();
         let existing=row["id"].as_str().is_some_and(|id|!id.is_empty());
-        let mut modal=Self{row,#[cfg(test)] other_platform,business_locked,
+        let mut modal=Self{row,opening_row:None,confirm_discard:false,#[cfg(test)] other_platform,business_locked,
             tab:0,unlocked_tab:0,vat_example:Default::default(),parcel_freight_draft:Value::Null,#[cfg(test)] tab_reveal_started:None,amount_manager:None,amount_management_open:false,
             pending_direct_tariff:pending.as_deref()==Some(bando_data_access::native_rules::sales_channel_policy::LEGACY_DIRECT_ROUTE),intake_committed,intake_kind:String::new(),registration_committed:existing,
             product_vat:settings_vat::InterviewAnswers::new(existing),
@@ -553,6 +568,29 @@ fn channel_set_fulfillments(row:&mut Value,selected:[bool;5]){
         row["policy"]["freight"]=Value::Null;
         row["senderId"]=json!("");
     }
+}
+#[cfg(test)]
+#[test]
+fn channel_discard_guard_only_detects_changes_in_the_editor_draft(){
+    let mut new=ChannelModal::new_registration();
+    new.opening_row=Some(new.row.clone());
+    assert!(!new.has_unsaved_changes());
+    new.tab=2;
+    assert!(!new.has_unsaved_changes());
+    new.row["customerDisplayName"]=json!("별무리상사");
+    assert!(new.has_unsaved_changes());
+    new.row["customerDisplayName"]=json!("");
+    assert!(!new.has_unsaved_changes());
+    channel_set_transaction(&mut new.row,"B2C");
+    assert!(new.has_unsaved_changes());
+
+    let mut edit=ChannelModal::from_row(json!({"id":"sales-channel","name":"기존 경로"}),false);
+    edit.opening_row=Some(edit.row.clone());
+    assert!(!edit.has_unsaved_changes());
+    edit.row["name"]=json!("바뀐 경로");
+    assert!(edit.has_unsaved_changes());
+    edit.row["name"]=json!("기존 경로");
+    assert!(!edit.has_unsaved_changes());
 }
 #[cfg(test)]
 #[test]
@@ -2453,8 +2491,13 @@ impl SettingsView{
         if modal.pending_direct_tariff{
             if let Some(records)=modal.amount_manager.as_ref().and_then(|manager|manager.amount_policy_records()).cloned(){
                 modal.apply_legacy_direct_tariff_default(&records);
+                // Only the automatic default is part of the opening draft, not operator choices.
+                if let Some(opening)=modal.opening_row.as_mut(){
+                    opening["policy"]["freight"]=modal.row["policy"]["freight"].clone();
+                }
             }
         }
+        modal.opening_row.get_or_insert_with(||modal.row.clone());
         let rows=self.draft["salesChannels"].as_array().cloned().unwrap_or_default();
         let accounts=self.draft["accounts"].as_array().map(Vec::as_slice).unwrap_or(&[]);
         let locations=canonical("dispatchLocations",self.draft.get("dispatchLocations")).as_array().cloned().unwrap_or_default();
@@ -2468,7 +2511,7 @@ impl SettingsView{
         let width=crate::popup::modal_bounded_content_width(area.width(),724.0);
         let height=settings_layout::channel_editor_body_height(ctx,area,width,original.is_some(),true);
         crate::popup::modal_backdrop(ctx,"channel-editor-backdrop",false);
-        let close=crate::popup::fixed_form_editor_window(ctx,title,"channel-editor",area,width,height,true,|workspace|{
+        let close=crate::popup::fixed_form_editor_window(ctx,title,"channel-editor",area,width,height,!modal.confirm_discard,|workspace|{
                     settings_layout::editor_sections(workspace,"channel-editor-body",height,true,true,&mut modal,|sections,modal|{
 
                             let before=modal.row.clone();
@@ -2659,7 +2702,29 @@ impl SettingsView{
                     });
                 });
                 cancel|=close;
-        if cancel{crate::floating_notice::clear_source(ctx,"settings.channel.apply");return;}
+        if cancel{
+            if !modal.has_unsaved_changes(){
+                crate::floating_notice::clear_source(ctx,"settings.channel.apply");
+                return;
+            }
+            modal.confirm_discard=true;
+        }
+        if modal.confirm_discard{
+            crate::popup::modal_backdrop(ctx,"channel-discard-backdrop",true);
+            match crate::popup::show_discard_confirmation(
+                ctx,area,"channel-discard-confirm","적용하지 않은 변경사항",
+                "판매 경로 변경사항을 적용하지 않고 닫을까요?","계속 수정","적용하지 않고 닫기",true
+            ){
+                crate::popup::ChangeDecision::Cancel=>modal.confirm_discard=false,
+                crate::popup::ChangeDecision::Discard=>{
+                    crate::floating_notice::clear_source(ctx,"settings.channel.apply");
+                    return;
+                }
+                _=>{}
+            }
+            self.channel_modal=Some(modal);
+            return;
+        }
         if modal.amount_management_open{crate::floating_notice::clear_source(ctx,"settings.channel.apply");self.channel_modal=Some(modal);return;}
         if let (Some(action),Some(original))=(detail_action,original.as_ref()){
             if !manage_blocked&&original==&modal.row&&self.apply_directory_detail(settings_registry::Role::Channel,original,action){

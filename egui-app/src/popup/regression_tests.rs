@@ -1391,7 +1391,7 @@ fn change_confirmation_callers_use_shared_decision_and_keep_distinct_ids(){
     let callers=[
         // OCR discard and the autosave-failure close guard use the shared decision.
         (include_str!("../main.rs"),1,2),
-        (include_str!("../settings_view.rs"),0,0),
+        (include_str!("../settings_view.rs"),0,1),
         (include_str!("../automatic_message_manager.rs"),1,0),
         (include_str!("../freight_manager.rs"),2,0),
         (include_str!("../category_manager.rs"),1,0),
