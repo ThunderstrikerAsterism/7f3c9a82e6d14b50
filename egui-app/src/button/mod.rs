@@ -746,7 +746,7 @@ mod shared_action_style_tests{
         assert_eq!((fill,ink,stroke),(Color32::WHITE,Color32::from_gray(23),Stroke::NONE));
         for role in [ButtonRole::Standard,ButtonRole::Emphasized,ButtonRole::TableSecondary]{
             let (_,fill,ink,stroke)=action_style(role,false,false);
-            assert_eq!((fill,ink,stroke),(Color32::from_rgb(21,21,23),Color32::from_gray(124),
+            assert_eq!((fill,ink,stroke),(Color32::from_rgb(26,26,28),Color32::from_gray(124),
                 Stroke::new(FRAME_STROKE_WIDTH,Color32::from_rgb(59,57,65))));
         }
     }
@@ -756,12 +756,12 @@ mod shared_action_style_tests{
         let (_,fill,ink,stroke)=action_style(ButtonRole::Standard,true,true);
         assert_eq!((fill,ink,stroke),(Color32::WHITE,Color32::from_gray(23),Stroke::new(1.0_f32,Color32::from_rgb(85,83,91))));
         let (_,fill,ink,stroke)=action_style(ButtonRole::Standard,false,true);
-        assert_eq!((fill,ink,stroke),(Color32::from_rgb(21,21,23),Color32::from_gray(124),Stroke::new(1.0_f32,Color32::from_rgb(85,83,91))));
+        assert_eq!((fill,ink,stroke),(Color32::from_rgb(26,26,28),Color32::from_gray(124),Stroke::new(1.0_f32,Color32::from_rgb(85,83,91))));
         let (_,fill,ink,stroke)=action_style(ButtonRole::Ghost,false,false);
         assert_eq!((fill,ink,stroke),(Color32::TRANSPARENT,Color32::from_gray(124),Stroke::NONE));
         for ink in [Color32::from_gray(237),Color32::from_gray(185)]{
             assert_eq!(field_action_palette(true,ink),(Color32::from_rgb(44,44,46),ink,Stroke::new(SOFT_DIVIDER_WIDTH,Color32::from_rgb(85,83,91))));
-            assert_eq!(field_action_palette(false,ink),(Color32::from_rgb(21,21,23),Color32::from_gray(124),
+            assert_eq!(field_action_palette(false,ink),(Color32::from_rgb(26,26,28),Color32::from_gray(124),
                 Stroke::new(FRAME_STROKE_WIDTH,Color32::from_rgb(59,57,65))));
         }
     }

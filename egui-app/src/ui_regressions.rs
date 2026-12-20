@@ -920,7 +920,7 @@ mod shared_selection_interaction_tests {
                 fn collect(shape:&egui::Shape,clip:Rect,union:Rect,selected:Rect,expected_fill:egui::Color32,strip:&mut usize,active:&mut usize){
                     match shape{
                         egui::Shape::Rect(r)=>{
-                            if r.fill==egui::Color32::from_rgb(29,29,31)&&r.stroke.width==0.0
+                            if r.fill==egui::Color32::from_rgb(34,34,36)&&r.stroke.width==0.0
                                 &&r.rect.expand(0.5).contains_rect(union)&&clip.expand(0.5).contains_rect(union){
                                 let inset=f32::from(theme::NAVIGATION_STRIP_INSET);
                                 for gap in [union.left()-r.rect.left(),r.rect.right()-union.right(),
