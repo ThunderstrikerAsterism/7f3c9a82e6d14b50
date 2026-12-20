@@ -826,12 +826,13 @@ mod linked_highlight_palette_tests {
         assert_eq!(selected_card.border,theme::ReviewTone::Action.review_card_palette().1);
         assert_eq!(preview_card.border,theme::ReviewTone::Info.review_card_palette().1);
         assert_ne!(selected_card.fill,preview_card.fill);
-        assert_eq!(theme::surface_palette(theme::SurfaceRole::WorkflowCard,theme::VisualState::Normal).fill,theme::surface_palette(theme::SurfaceRole::Input,theme::VisualState::Normal).fill);
+        // The backdrop must stay darker than editable controls for visible separation.
+        assert_ne!(theme::surface_palette(theme::SurfaceRole::WorkflowCard,theme::VisualState::Normal).fill,theme::surface_palette(theme::SurfaceRole::Input,theme::VisualState::Normal).fill);
         assert_ne!(theme::surface_palette(theme::SurfaceRole::WorkflowCard,theme::VisualState::Normal).fill,theme::surface_palette(theme::SurfaceRole::Panel,theme::VisualState::Normal).fill);
         assert_eq!(theme::surface_palette(theme::SurfaceRole::Workspace,theme::VisualState::Normal).fill,Color32::from_rgb(20,19,24));
         assert_eq!(theme::surface_palette(theme::SurfaceRole::Panel,theme::VisualState::Normal).fill,Color32::from_rgb(29,27,35));
-        assert_eq!(theme::surface_palette(theme::SurfaceRole::Input,theme::VisualState::Normal).fill,Color32::from_rgb(40,38,46));
-        assert_eq!(theme::surface_palette(theme::SurfaceRole::Button,theme::VisualState::Normal).fill,Color32::from_rgb(45,43,51));
+        assert_eq!(theme::surface_palette(theme::SurfaceRole::Input,theme::VisualState::Normal).fill,Color32::from_rgb(49,47,55));
+        assert_eq!(theme::surface_palette(theme::SurfaceRole::Button,theme::VisualState::Normal).fill,Color32::from_rgb(49,47,55));
         assert_eq!(shipment_row_fill(true,false),Color32::from_rgb(48,42,34));
         let selected=crate::card::workflow_shipment_row_frame(shipment_row_fill(true,false),true);
         let normal=crate::card::workflow_shipment_row_frame(shipment_row_fill(false,false),false);

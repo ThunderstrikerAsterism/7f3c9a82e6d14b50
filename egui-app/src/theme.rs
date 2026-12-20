@@ -18,13 +18,14 @@ const NEUTRAL_60: Color32 = Color32::from_gray(0x60);
 
 const CANVAS: Color32 = Color32::from_rgb(0x14, 0x13, 0x18);
 const HEADER_BG: Color32 = Color32::from_rgb(0x1B, 0x19, 0x21);
-// Level-2 / primary section surface. Darker than INPUT so
+// Level-2 / primary section surface. Darker than the controls so
 // repeated order cards remain distinguishable inside the workflow pane.
 // This shared token intentionally updates every egui panel using PANEL.
 const PANEL: Color32 = Color32::from_rgb(0x1D, 0x1B, 0x23);
-const MODAL_BG: Color32 = Color32::from_rgb(0x24, 0x22, 0x2A);
+// Match the former modal header/footer tone across the entire base surface.
+const MODAL_BG: Color32 = Color32::from_rgb(0x1D, 0x1B, 0x23);
 // Shared surface level 2.5: subtle alternate rows inside PANEL lists.
-// Never use INPUT/RAISED (fields/buttons) as a table zebra fill.
+// Never use the field or raised surface as a table zebra fill.
 const TABLE_ROW_ALT_BG: Color32 = CHARCOAL_SOFT_SURFACE;
 // Table-only contrast. Do not recolor modal sections or general dividers.
 const MANAGEMENT_TABLE_ALTERNATE_FILL:Color32=CHARCOAL_SOFT_SURFACE;
@@ -35,7 +36,8 @@ const MANAGEMENT_TABLE_COLUMN_RULE: Color32 = SUBTLE_BOUNDARY;
 pub(crate) const fn management_table_row_fill(index:usize)->Color32{
     if index%2==0{PANEL}else{MANAGEMENT_TABLE_ALTERNATE_FILL}
 }
-const INPUT: Color32 = Color32::from_rgb(0x28, 0x26, 0x2E);
+const CONTROL_SURFACE: Color32 = Color32::from_rgb(0x31, 0x2F, 0x37);
+const INPUT_INSET: Color32 = Color32::from_rgb(0x28, 0x26, 0x2E);
 // Strong disabled styling shared by management select and action controls.
 // Disabled styling and enabled controls stay separate palette roles.
 const DISABLED_ACTION_BG: Color32 = CHARCOAL_SOFT_SURFACE;
@@ -206,7 +208,7 @@ pub fn workflow_selected_row_fill() -> Color32 {
 // The horizontal outer inset, inter-control gaps and vertical insets use
 // the same 6pt rhythm. Long dealer text cannot move any control.
 // Nested order cards use the internal-content tier; no second lower surface.
-const WORKFLOW_CARD_BG: Color32 = INPUT;
+const WORKFLOW_CARD_BG: Color32 = INPUT_INSET;
 const WORKFLOW_CARD_BORDER: Color32 = DIVIDER;
 pub const WORKFLOW_CARD_PADDING_X: f32 = SPACE_6;
 pub const WORKFLOW_CARD_PADDING_Y: f32 = SPACE_8;
@@ -223,7 +225,7 @@ pub const WORKFLOW_BAND_DIVIDER_HEIGHT: f32 = SOFT_DIVIDER_WIDTH;
 pub const WORKFLOW_CARD_SLOT_GAP: f32 = SPACE_6;
 pub const WORKFLOW_SIGNAL_WIDTH: f32 = 104.0;
 pub const WORKFLOW_SIGNAL_BLOCK_HEIGHT: f32 = 30.0;
-const WORKFLOW_SIGNAL_BLOCK_BG: Color32 = INPUT;
+const WORKFLOW_SIGNAL_BLOCK_BG: Color32 = INPUT_INSET;
 const WORKFLOW_SIGNAL_BLOCK_BORDER: Color32 = DIVIDER;
 // Square-ish four-stage indicators; group container remains 104×30pt.
 pub const WORKFLOW_SIGNAL_SIZE: f32 = 21.0;
@@ -318,7 +320,7 @@ pub const RECEPTION_PANE_PADDING_Y: f32 = SPACE_8;
 // the shared document viewport so edge tokens retain their complete border.
 pub const SOURCE_DOCUMENT_TEXT_MARGIN: i8 = 4;
 // Source's current-client summary is supporting information beside a
-// primary INPUT editor. Use master row/subsection roles, not a second editor.
+// primary editor. Use master row/subsection roles, not a second editor.
 const RECEPTION_CLIENT_SUMMARY_BG: Color32 = TABLE_ROW_ALT_BG;
 const RECEPTION_CLIENT_SUMMARY_BORDER: Color32 = DIVIDER;
 // The 34pt title row still fully accommodates the standard "+ 새 주문"
@@ -327,7 +329,7 @@ pub(crate) const JOINED_SELECTOR_OUTER_HEIGHT: f32 = 34.0;
 pub const SECTION_HEADER_HEIGHT: f32 = JOINED_SELECTOR_OUTER_HEIGHT;
 /// Structural section accent and heading row, shared with maximum form budgets.
 pub const MODAL_SECTION_TITLE_HEIGHT: f32 = 23.0;
-// Recipient navigator in a section title row: same segmented INPUT surface
+// Recipient navigator in a section title row: same segmented inset surface
 // and 28pt arrow targets as the Order History date picker, with the current
 // recipient name and 1/N progress between arrows. No extra tab/body row.
 pub const RECEPTION_RECIPIENT_NAV_ARROW_WIDTH:f32 = MANAGEMENT_DATE_NAV_BUTTON_WIDTH;
@@ -502,7 +504,7 @@ pub const MANUAL_ITEMS_CARD_MIN_HEIGHT: f32 = 340.0 + (RECEPTION_ITEMS_TO_FREIGH
 // inherit these values instead of locally painted one-off geometry.
 // Popup chrome uses the same neutral surface hierarchy as the Freight
 // Shipping-Group Assignment master. No independent popup color palette.
-const MODAL_SECTION_BG: Color32 = TABLE_ROW_ALT_BG;
+const MODAL_SECTION_BG: Color32 = Color32::from_rgb(0x21,0x1F,0x27);
 // Approved OCR review chrome is now the common popup structural master.
 // These are visual-role tokens; pane counts and OCR document gutters remain
 // content-specific. Changing one master token updates all adopted dialogs.
@@ -895,17 +897,17 @@ pub(crate) const fn surface_palette(role:SurfaceRole,state:VisualState)->Surface
         Section=>(PANEL,CARD_BORDER),
         Summary=>(PANEL,BORDER),
         Modal=>(MODAL_BG,BORDER),
-        Input|FieldAction=>(INPUT,BORDER),
-        Inset=>(INPUT,DIVIDER),
+        Input|FieldAction|Button=>(CONTROL_SURFACE,BORDER),
+        Inset=>(INPUT_INSET,DIVIDER),
         ModalSection=>(MODAL_SECTION_BG,DIVIDER),
-        Button|TableHeader=>(RAISED,BORDER),
+        TableHeader=>(RAISED,BORDER),
         RaisedInset=>(RAISED,DIVIDER),
         Notice=>(FLOATING_NOTICE_BG,BORDER),
         WorkflowCard=>(WORKFLOW_CARD_BG,WORKFLOW_CARD_BORDER),
         WorkflowSignalBlock=>(WORKFLOW_SIGNAL_BLOCK_BG,WORKFLOW_SIGNAL_BLOCK_BORDER),
         WorkflowDetailRow=>(WORKFLOW_DETAIL_ROW_BG,WORKFLOW_DETAIL_ROW_BORDER),
         ReceptionClientSummary=>(RECEPTION_CLIENT_SUMMARY_BG,RECEPTION_CLIENT_SUMMARY_BORDER),
-        NavigationSegment=>(INPUT,Color32::TRANSPARENT),
+        NavigationSegment=>(INPUT_INSET,Color32::TRANSPARENT),
     };
     let (fill,border)=match (role,state){
         (Button,VisualState::Selected)=>(SELECTED_BUTTON_BG,BORDER),
@@ -925,7 +927,7 @@ pub(crate) const fn interview_question_fill(current:bool)->Color32{
 #[cfg(test)]
 #[test]
 fn interview_question_surfaces_are_neutral_and_gently_layered(){
-    assert_eq!(interview_question_fill(false),Color32::from_rgb(35,33,41));
+    assert_eq!(interview_question_fill(false),Color32::from_rgb(33,31,39));
     assert_eq!(interview_question_fill(true),Color32::from_rgb(45,43,51));
 }
 
@@ -1049,6 +1051,30 @@ mod shared_visual_role_contract_tests{
     use super::*;
 
     #[test]
+    fn anchored_popup_uses_modal_backdrop_and_keeps_menu_geometry(){
+        let ctx=egui::Context::default();
+        install(&ctx);
+        let style=ctx.style();
+        let native=Frame::popup(&style);
+        let menu=crate::overlay::menu_popup_frame(&ctx);
+        let modal=crate::popup::modal_frame();
+        assert_eq!((menu.fill,menu.stroke),(modal.fill,modal.stroke));
+        assert_eq!((menu.inner_margin,menu.corner_radius),(native.inner_margin,native.corner_radius));
+    }
+
+    #[test]
+    fn modal_controls_match_and_stand_out_from_the_backdrop(){
+        let fill=|role|surface_palette(role,VisualState::Normal).fill;
+        let dropdown=field_visual(VisualState::Normal,TEXT);
+        let button=button_visual(ButtonRole::Standard,VisualState::Normal,false);
+        assert_eq!((dropdown.0,dropdown.2),(button.1,button.3));
+        assert_eq!(fill(SurfaceRole::Input),button.1);
+        for backdrop in [SurfaceRole::Modal,SurfaceRole::ModalSection,SurfaceRole::Panel]{
+            assert!(i16::from(button.1.g())-i16::from(fill(backdrop).g())>=16);
+        }
+    }
+
+    #[test]
     fn subtle_boundaries_match_without_losing_header_or_focus_contrast() {
         let subtle = Color32::from_rgb(59, 57, 65);
         let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(24.0, 1.0));
@@ -1125,9 +1151,9 @@ mod shared_visual_role_contract_tests{
             (SurfaceRole::Header,Color32::from_rgb(27,25,33),Color32::TRANSPARENT),
             (SurfaceRole::Section,Color32::from_rgb(29,27,35),CARD_BORDER),
             (SurfaceRole::Summary,PANEL,BORDER),
-            (SurfaceRole::Input,Color32::from_rgb(40,38,46),BORDER),
-            (SurfaceRole::Inset,INPUT,DIVIDER),
-            (SurfaceRole::Modal,Color32::from_rgb(36,34,42),BORDER),
+            (SurfaceRole::Input,Color32::from_rgb(49,47,55),BORDER),
+            (SurfaceRole::Inset,INPUT_INSET,DIVIDER),
+            (SurfaceRole::Modal,Color32::from_rgb(29,27,35),BORDER),
             (SurfaceRole::ModalSection,MODAL_SECTION_BG,DIVIDER),
             (SurfaceRole::TableHeader,Color32::from_rgb(45,43,51),BORDER),
             (SurfaceRole::RaisedInset,RAISED,DIVIDER),
@@ -1168,7 +1194,7 @@ mod shared_visual_role_contract_tests{
         assert_eq!(icon_ink(IconRole::Interactive,VisualState::Hovered),TEXT);
         assert_eq!(icon_ink(IconRole::Interactive,VisualState::Normal),SECONDARY);
         assert_eq!(icon_ink(IconRole::Navigation,VisualState::Disabled),RECEPTION_RECIPIENT_NAV_DISABLED_ICON);
-        assert_eq!(field_visual(VisualState::Normal,TEXT),(INPUT,TEXT,Stroke::new(SOFT_DIVIDER_WIDTH,BORDER)));
+        assert_eq!(field_visual(VisualState::Normal,TEXT),(CONTROL_SURFACE,TEXT,Stroke::new(SOFT_DIVIDER_WIDTH,BORDER)));
         assert_eq!(field_visual(VisualState::Disabled,TEXT),(DISABLED_ACTION_BG,DISABLED_ACTION_TEXT,Stroke::new(FRAME_STROKE_WIDTH,DISABLED_ACTION_BORDER)));
     }
 }
@@ -1177,7 +1203,9 @@ pub fn install(ctx: &egui::Context) {
     let mut style = (*ctx.style()).clone();
     style.visuals.dark_mode = true;
     style.visuals.panel_fill = surface_palette(SurfaceRole::Workspace,VisualState::Normal).fill;
-    style.visuals.window_fill = surface_palette(SurfaceRole::Modal,VisualState::Normal).fill;
+    let modal=surface_palette(SurfaceRole::Modal,VisualState::Normal);
+    style.visuals.window_fill = modal.fill;
+    style.visuals.window_stroke = surface_stroke(modal.border);
     style.visuals.faint_bg_color = surface_palette(SurfaceRole::Button,VisualState::Normal).fill;
     style.visuals.extreme_bg_color = surface_palette(SurfaceRole::Input,VisualState::Normal).fill;
     style.visuals.override_text_color = Some(text_ink(TextRole::Value,TextState::Normal));

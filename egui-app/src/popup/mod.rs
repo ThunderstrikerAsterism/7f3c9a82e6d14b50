@@ -713,7 +713,7 @@ pub(crate) fn modal_master_header_in_rect(
     let ppp=ui.ctx().pixels_per_point().max(1.0);
     let rect=crate::ui_layout::geometry::aligned_rect(rect);
     let paint_rect=crate::ui_layout::pixel_paint::snap_paint_rect(rect,ppp);
-    paint_rect.fill(ui.painter(),0.0,theme::surface_palette(theme::SurfaceRole::Panel,theme::VisualState::Normal).fill);
+    // The modal frame owns the background continuously through this row.
     // A centered line at rect.bottom() is half clipped and can appear
     // darker at one end. Fill exactly one pixel-aligned INNER rule instead.
     paint_rect.edge_rule(theme::SOFT_DIVIDER_WIDTH,theme::MODAL_MASTER_CONTENT_INSET,ppp,true).fill(
@@ -752,7 +752,7 @@ pub(crate) fn modal_master_header_with_toolbar_in_rect<R>(
     let ppp=ui.ctx().pixels_per_point().max(1.0);
     let rect=crate::ui_layout::geometry::aligned_rect(rect);
     let paint_rect=crate::ui_layout::pixel_paint::snap_paint_rect(rect,ppp);
-    paint_rect.fill(ui.painter(),0.0,theme::surface_palette(theme::SurfaceRole::Panel,theme::VisualState::Normal).fill);
+    // The modal frame owns the background continuously through this row.
     paint_rect.toolbar_rule(theme::MODAL_HEADER_HEIGHT,theme::SOFT_DIVIDER_WIDTH,theme::MODAL_MASTER_CONTENT_INSET,ppp).fill(
         ui.painter(),0.0,theme::border_ink(theme::BorderRole::Divider)
     );
@@ -780,7 +780,7 @@ pub(crate) fn modal_master_header_with_toolbar_in_rect<R>(
 fn paint_modal_master_footer_surface(ui:&Ui,rect:Rect) {
     let ppp=ui.ctx().pixels_per_point().max(1.0);
     let rect=crate::ui_layout::pixel_paint::snap_paint_rect(rect,ppp);
-    rect.fill(ui.painter(),0.0,theme::surface_palette(theme::SurfaceRole::Panel,theme::VisualState::Normal).fill);
+    // Keep the frame fill visible; only the separator belongs to the footer.
     rect.edge_rule(theme::SOFT_DIVIDER_WIDTH,theme::MODAL_MASTER_CONTENT_INSET,ppp,false).fill(
         ui.painter(),0.0,theme::border_ink(theme::BorderRole::Divider)
     );

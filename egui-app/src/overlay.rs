@@ -89,6 +89,12 @@ pub(crate) fn set_popup_trigger_for_test(ctx:&Context,rect:egui::Rect){
     let owner=modal_scope(ctx);
     with_scope(ctx,|s|s.popup_trigger=Some((rect,owner)));
 }
+/// Resolve anchored surfaces from the installed app-wide popup style,
+/// not a host control's locally overridden style.
+pub(crate) fn menu_popup_frame(ctx:&Context)->egui::Frame{
+    egui::Frame::popup(&ctx.style())
+}
+
 /// egui owns native outside-click and option-close behavior; all callers
 /// use the same owner registration and close policy.
 pub fn show_menu<R>(owner:&Response,align:Option<egui::RectAlign>,
@@ -98,6 +104,7 @@ pub fn show_menu<R>(owner:&Response,align:Option<egui::RectAlign>,
         return None;
     }
     let popup=egui::Popup::menu(owner)
+        .frame(menu_popup_frame(&owner.ctx))
         .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
     let popup=if let Some(align)=align{popup.align(align)}else{popup};
     popup.show(|ui|{record_popup(owner,ui);content(ui)})

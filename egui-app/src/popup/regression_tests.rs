@@ -502,6 +502,15 @@ mod modal_editor_workspace_geometry_tests {
         }
     }
 
+    fn collect_wide_fills(shape:&egui::Shape,fills:&mut Vec<Rect>){
+        match shape{
+            egui::Shape::Rect(rect) if rect.fill!=egui::Color32::TRANSPARENT
+                && rect.rect.width()>280.0 && rect.rect.height()>12.0=>fills.push(rect.rect),
+            egui::Shape::Vec(shapes)=>for shape in shapes{collect_wide_fills(shape,fills);},
+            _=>{}
+        }
+    }
+
     #[test]
     fn actual_flow_modal_keeps_chrome_and_action_rects_when_permission_changes(){
         for width in [440.0,720.0,880.0]{
@@ -510,6 +519,7 @@ mod modal_editor_workspace_geometry_tests {
             for enabled in [true,false,true]{
                 let mut measured=None;
                 let mut rules=Vec::new();
+                let mut fills=Vec::new();
                 for _ in 0..3{
                     let output=ctx.run(egui::RawInput{
                         screen_rect:Some(Rect::from_min_size(
@@ -536,7 +546,9 @@ mod modal_editor_workspace_geometry_tests {
                         });
                     });
                     rules.clear();
+                    fills.clear();
                     for shape in &output.shapes{
+                        collect_wide_fills(&shape.shape,&mut fills);
                         collect_modal_paint(&shape.shape,&mut rules,&mut Vec::new(),&mut Vec::new());
                     }
                 }
@@ -544,6 +556,10 @@ mod modal_editor_workspace_geometry_tests {
                 let header=geometry.header.unwrap();
                 let body=geometry.body.unwrap();
                 let footer=geometry.footer.unwrap();
+                for chrome in [header,footer]{
+                    assert!(!fills.iter().any(|r|r.contains(chrome.center())
+                        &&r.height()<=chrome.height()+1.0),"modal chrome may not repaint the base surface");
+                }
                 close_pt(body.top()-header.bottom(),12.0,"header/body gap");
                 close_pt(footer.top()-body.bottom(),12.0,"body/footer gap");
                 close_pt(input.left()-body.left(),12.0,"body left inset");
