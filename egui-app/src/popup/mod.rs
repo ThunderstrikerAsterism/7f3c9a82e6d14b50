@@ -1,4 +1,4 @@
-//! Modal presentation and geometry. Overlay owns window layers, input priority and lifetime.
+﻿//! Modal presentation and geometry. Overlay owns window layers, input priority and lifetime.
 use crate::ui_layout::geometry::{SharedUiClipExt as _,SharedPainterClipExt as _};
 use crate::ui_layout::geometry::SharedAllocationExt as _;
 use crate::ui_layout::geometry::AlignedUiBuilderExt as _;
@@ -1030,7 +1030,7 @@ impl ModalSectionFlow{
 pub(crate) fn interview_multi_title(ui:&mut Ui,title:&str){
     ui.horizontal_wrapped(|ui|{
         ui.label(typography::subsection_heading(title));
-        ui.label(typography::body("여러 개 선택 가능"));
+        ui.label(typography::caption("여러 개 선택 가능"));
     });
 }
 pub(crate) struct ModalSectionStack<'a>{
@@ -1040,7 +1040,7 @@ pub(crate) struct ModalSectionStack<'a>{
 }
 impl ModalSectionStack<'_>{
     pub(crate) fn interview_question<R>(&mut self,current:bool,contents:impl FnOnce(&mut Ui)->R)->R{
-        let _=self.flow.advance();
+        if self.flow.advance(){self.form.ui.add_space(theme::SPACE_8);}
         let width=self.content_width;
         self.form.compact_group(|group|{
             let palette=theme::workflow_card_palette(false,current);
@@ -1056,6 +1056,12 @@ impl ModalSectionStack<'_>{
                 "editor interview question",group.min_rect(),group.clip_rect(),None);
             panel.inner
         })
+    }
+    pub(crate) fn interview_next(&mut self,enabled:bool)->bool{
+        self.form.ui.add_space(theme::SPACE_8);
+        self.form.ui.allocate_ui_with_layout(egui::vec2(self.content_width,theme::ACTION_STANDARD_HEIGHT),egui::Layout::right_to_left(egui::Align::Center),|ui|{
+            crate::button::action(ui,"다음",theme::ButtonRole::Standard,enabled).clicked()
+        }).inner
     }
     pub(crate) fn navigation_tabs(&mut self,labels:&[(&str,bool,bool)],reveal:Option<f32>)->Option<usize>{
         let tabs=self.form.ui.scope(|ui|crate::button::management_tabs(ui,labels,reveal));

@@ -21,10 +21,26 @@ fn caption_top(rect: Rect, galley_height: f32) -> f32 {
 
 /// Sentence fragments share the adjacent dropdown's font, line box and baseline.
 /// The sentence owns composition; the existing dropdown still owns interaction.
-pub(crate) fn management_sentence_text(ui: &mut Ui, text: &str) {
+#[derive(Clone,Copy)]
+pub(crate) enum SentencePrefix<'a>{Plain(&'a str),Question(&'a str)}
+impl<'a> From<&'a str> for SentencePrefix<'a>{
+    fn from(text:&'a str)->Self{Self::Plain(text)}
+}
+impl<'a> SentencePrefix<'a>{
+    pub(crate) fn text(self)->&'a str{match self{Self::Plain(text)|Self::Question(text)=>text}}
+    pub(crate) fn galley(self,ui:&Ui,ink:Color32)->std::sync::Arc<egui::Galley>{
+        match self{
+            Self::Plain(text)=>typography::management_control_text_galley(ui,text,ink),
+            Self::Question(text)=>typography::management_question_text_galley(ui,text,ink),
+        }
+    }
+}
+pub(crate) fn management_sentence_text<'a>(ui:&mut Ui,prefix:impl Into<SentencePrefix<'a>>){
+    let prefix=prefix.into();
+    let text=prefix.text();
     let state = if ui.is_enabled() { TextState::Normal } else { TextState::Disabled };
     let ink = text_ink(TextRole::Value,state);
-    let galley = typography::management_control_text_galley(ui, text, ink);
+    let galley=prefix.galley(ui,ink);
     let (rect,response) = ui.shared_allocate_exact_size(Vec2::new(galley.size().x,trigger_height(ui)),egui::Sense::hover());
     response.widget_info(||egui::WidgetInfo::labeled(egui::WidgetType::Label,ui.is_enabled(),text));
     ui.painter().galley(egui::pos2(rect.left(),caption_top(rect,galley.size().y)),galley,ink);

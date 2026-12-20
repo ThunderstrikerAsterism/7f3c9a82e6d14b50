@@ -209,15 +209,15 @@ pub(super) fn managed_directory_controls<'a>(ui:&mut Ui,label:impl Into<crate::u
     }).1.clicked()
 }
 /// One sentence layout owns the common height, text baseline and spacing.
-pub(super) fn selection_sentence<R>(ui:&mut Ui,prefix:&str,suffix:&str,picker:impl FnOnce(&mut Ui)->R)->R{
+pub(super) fn selection_sentence<'a,R>(ui:&mut Ui,prefix:impl Into<crate::dropdown::SentencePrefix<'a>>,suffix:&str,picker:impl FnOnce(&mut Ui)->R)->R{
     ui.horizontal_wrapped(|line|{
         line.set_row_height(theme::ACTION_STANDARD_HEIGHT.max(line.spacing().interact_size.y));
-        inline_selection_sentence(line,prefix,suffix,picker)
+        inline_selection_sentence(line,prefix.into(),suffix,picker)
     }).inner
 }
 
-fn inline_selection_sentence<R>(line:&mut Ui,prefix:&str,suffix:&str,picker:impl FnOnce(&mut Ui)->R)->R{
-    if !prefix.is_empty(){crate::dropdown::management_sentence_text(line,prefix);}
+fn inline_selection_sentence<R>(line:&mut Ui,prefix:crate::dropdown::SentencePrefix<'_>,suffix:&str,picker:impl FnOnce(&mut Ui)->R)->R{
+    if !prefix.text().is_empty(){crate::dropdown::management_sentence_text(line,prefix);}
     let result=picker(line);
     if !suffix.is_empty(){crate::dropdown::management_sentence_text(line,suffix);}
     result

@@ -541,6 +541,9 @@ pub fn management_control_text_galley(
 )->std::sync::Arc<egui::Galley>{
     client_table_galley(ui,text,Role::Body,false,color)
 }
+pub(crate) fn management_question_text_galley(ui:&egui::Ui,text:&str,color:Color32)->std::sync::Arc<egui::Galley>{
+    client_table_galley(ui,text,Role::Body,true,color)
+}
 pub fn client_table_metadata_galley(
     ui: &egui::Ui, text: &str, color: Color32,
 ) -> std::sync::Arc<egui::Galley> {

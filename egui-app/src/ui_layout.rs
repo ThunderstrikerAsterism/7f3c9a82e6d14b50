@@ -285,7 +285,7 @@ pub(crate) fn fixed_row<R>(ui:&mut Ui,size:Vec2,layout:Layout,add_contents:impl 
 pub(crate) fn interview_multiselect_footer(ui:&mut Ui,complete:&mut bool,ready:bool){
     let size=egui::vec2(ui.available_width(),theme::ACTION_STANDARD_HEIGHT);
     fixed_row(ui,size,Layout::right_to_left(Align::Center),|ui|{
-        if *complete{ui.label(crate::typography::body("선택을 완료했습니다."));}
+        if *complete{ui.label(crate::typography::caption("선택을 완료했습니다."));}
         else if crate::button::action(ui,"선택 완료",theme::ButtonRole::Standard,ready).clicked(){*complete=true;}
     });
 }

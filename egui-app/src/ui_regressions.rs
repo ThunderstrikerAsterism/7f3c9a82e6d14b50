@@ -1,4 +1,4 @@
-#![cfg(test)]
+﻿#![cfg(test)]
 //! Cross-module UI regression contracts.
 
 use eframe::egui::{self,Align,Layout,Rect,Sense,Ui,Vec2};
@@ -1703,7 +1703,7 @@ pub(crate) mod general_screen_geometry_tests {
         let form=geometry.iter().find(|sample|sample.role=="stable form viewport").and_then(|s|s.form).unwrap().outer;
         let original_heading=painted_text_rects(&initial,"이 판매 경로에서는")[0].0;
         assert!(painted_text_rects(&initial,"판매 경로 이름").is_empty());
-        assert!(painted_text_rects(&initial,"적용").is_empty());
+        assert!(!painted_text_rects(&initial,"적용").is_empty());
         assert!(page.geometry_current_channel_state().1.is_some());
         assert_eq!(page.geometry_current_channel_state().0,&original);
         page.geometry_select_channel_transaction("B2C");
@@ -1713,7 +1713,7 @@ pub(crate) mod general_screen_geometry_tests {
         assert_rect_geometry("source reveal retains first question",original_heading,painted_text_rects(&sources,"이 판매 경로에서는")[0].0,0.5);
         assert!(painted_text_rects(&sources,"어느 쇼핑몰에서 받나요?").is_empty());
         assert!(painted_text_rects(&sources,"카페24 자사몰에서 받습니다.").is_empty());
-        let fixed_names=["이 판매 경로에서는","이 경로의 주문은","취소","다음","닫기"];
+        let fixed_names=["이 판매 경로에서는","이 경로의 주문은","취소","적용","닫기"];
         let assert_persistent=|output:&egui::FullOutput|{
             for label in fixed_names{
                 assert_rect_geometry(label,painted_text_rects(&sources,label)[0].0,painted_text_rects(output,label)[0].0,0.5);
@@ -1747,6 +1747,18 @@ pub(crate) mod general_screen_geometry_tests {
         click(&mut page,"2  가격 및 결제");
         click(&mut page,"다음");
         assert_eq!(page.geometry_current_channel_state().1.unwrap().0,0);
+        let (registration,question_geometry)=draw(&mut page,vec![]);
+        let question_groups=question_geometry.iter().filter(|s|s.role=="editor interview question").collect::<Vec<_>>();
+        assert_eq!(question_groups.len(),3);
+        for groups in question_groups.windows(2){
+            let gap=groups[1].rect.top()-groups[0].rect.bottom();
+            assert!(gap>=crate::theme::SPACE_8,"separate question groups need a visible gap: {gap}");
+        }
+        let (next_button,_)=painted_text_rects(&registration,"다음")[0];
+        let (apply_button,_)=painted_text_rects(&registration,"적용")[0];
+        let next_gap=next_button.top()-question_groups[2].rect.bottom();
+        assert!((0.0..=24.0).contains(&next_gap)&&next_button.bottom()<apply_button.top(),"next must sit directly underneath the last question: {next_gap}");
+        assert!(painted_text_rects(&registration,"이전").is_empty());
         click(&mut page,"주문 파일을 불러옵니다.");
         assert_eq!(page.geometry_current_channel_state().1.unwrap().1["registrationMethods"],serde_json::json!(["file"]));
         click(&mut page,"다음");
@@ -1786,9 +1798,9 @@ pub(crate) mod general_screen_geometry_tests {
         assert!(!painted_text_rects(&price_answer,"주문마다 견적을 내서 정합니다.").is_empty());
         click(&mut page,"다음");
         assert_eq!(page.geometry_current_channel_state().1.unwrap().0,2);
-        click(&mut page,"이전");
+        click(&mut page,"2  가격 및 결제");
         assert_eq!(page.geometry_current_channel_state().1.unwrap().0,1);
-        click(&mut page,"이전");
+        click(&mut page,"1  주문 받기");
         assert_eq!(page.geometry_current_channel_state().1.unwrap().0,0);
         assert_eq!(page.geometry_current_channel_state().1.unwrap().1["registrationMethods"],serde_json::json!(["file"]));
         click(&mut page,"취소");
