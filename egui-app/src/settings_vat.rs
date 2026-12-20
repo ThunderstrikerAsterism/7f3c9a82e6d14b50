@@ -188,11 +188,13 @@ impl ExampleRow {
     fn quote(&self, rate: i64) -> Option<(i64, i64, i64)> {self.quote_by_mode(rate,false)}
     fn quote_by_mode(&self, rate:i64,charge_by_trade_mode:bool) -> Option<(i64, i64, i64)> {
         let amount = input::parse_money_input(&self.input).filter(|n| *n <= MAX_EXAMPLE_INPUT)?;
-        if charge_by_trade_mode{
+        let (_,tax,total)=if charge_by_trade_mode{
             bando_data_access::native_rules::line_vat_charge_amounts(amount,self.input_included,self.transaction_included,rate)
         }else{
             bando_data_access::native_rules::line_vat_amounts(amount,self.input_included,self.transaction_included,rate)
-        }
+        }?;
+        // The example displays tax separately, regardless of the trade-price convention.
+        Some((total.checked_sub(tax)?,tax,total))
     }
 }
 
@@ -262,8 +264,9 @@ impl VatExample {
         let columns = table::RegistryColumns::balanced_text([40.0, 100.0, mode_width, 109.0, 100.0, 116.0], 1)
             .left_text_headings();
         let mut gross_column = egui::Rect::NOTHING;
+        let tax_heading=format!("세액({}%)",self.rate as f64/100.0);
         table::registry_table_reserved_rows(ui, "channel-vat-example-rows",
-            ["구분", "입력 금액 (원)", "거래 방식", "거래 금액", "부가세", "합계"],
+            ["구분", "입력 금액", "거래 방식", "공급가액", tax_heading.as_str(), "합계"],
             columns, indices.len(), indices.len(), None, |_| table::RowTone::SelectedIf(false),
             |row, [name, amount, mode, transaction, tax, gross], row_index, rect| {
                 let index = indices[row_index];
@@ -272,7 +275,7 @@ impl VatExample {
                 table::registry_cell(row, name, ["상품", "운임"][index], Text, false, ("vat-example-name", index));
                 table::worksheet_money_cell(row, ("vat-example-input", index), amount, rect, true, |editor| {
                     let before = entry.input.clone();
-                    if input::money_field_sized(editor, &mut entry.input, editor.available_width(), true).changed()
+                    if table::worksheet_money_field(editor, &mut entry.input).changed()
                         && (entry.input.chars().filter(char::is_ascii_digit).count() > 9
                             || input::parse_money_input(&entry.input).is_some_and(|n| n > MAX_EXAMPLE_INPUT)) {
                         entry.input = before;
@@ -650,6 +653,14 @@ mod tests {
             }
             assert!(!painted_text_rects(&open,"상품").is_empty());
             assert_eq!(!painted_text_rects(&open,"운임").is_empty(),freight);
+            assert!(painted_text_rects(&open,"입력 금액 (원)").is_empty());
+            for caption in ["입력 금액","공급가액","세액(10%)","2,727원","273원"]{
+                assert!(!painted_text_rects(&open,caption).is_empty(),"missing example label: {caption}");
+            }
+            let units=painted_text_rects(&open,"원");
+            assert_eq!(units.len(),if freight{2}else{1});
+            assert!(units.iter().all(|(unit,clip)|clip.expand(0.5).contains_rect(*unit)));
+
             let total = if freight {"6,300원"} else {"3,000원"};
             let footer = painted_text_rects(&open, total).into_iter()
                 .max_by(|(a, _), (b, _)| a.center().y.total_cmp(&b.center().y)).unwrap();
@@ -667,13 +678,25 @@ mod tests {
     }
 
     #[test]
+    fn example_net_and_tax_add_up_in_both_price_modes(){
+        for (raw,input_included) in [("10,000",false),("11,000",true)]{
+            let mut row=ExampleRow::new(input_included,true);
+            row.input=raw.into();
+            for (charge,expected) in [(true,(10000,1000,11000)),(false,(10000,0,10000))]{
+                row.transaction_included=charge;
+                assert_eq!(row.quote_by_mode(1000,true),Some(expected));
+            }
+        }
+    }
+
+    #[test]
     fn example_separate_and_included_show_the_same_gross_with_independent_inputs() {
         let mut row = ExampleRow::new(false, false);
         assert_eq!(row.quote(1000), Some((3000,300,3300)));
         row.transaction_included = true;
-        assert_eq!(row.quote(1000), Some((3300,300,3300)));
+        assert_eq!(row.quote(1000), Some((3000,300,3300)));
         row.input_included = true;
-        assert_eq!(row.quote(1000), Some((3000,273,3000)));
+        assert_eq!(row.quote(1000), Some((2727,273,3000)));
         row.transaction_included = false;
         assert_eq!(row.quote(1000), Some((2727,273,3000)));
         row.input = "999,999,999".into();

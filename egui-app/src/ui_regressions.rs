@@ -1694,10 +1694,23 @@ pub(crate) mod general_screen_geometry_tests {
             }
         };
         let click=|page:&mut crate::settings_view::SettingsView,label:&str|{
-            let (output,_)=draw(page,vec![]);
-            let pos=painted_text_rects(&output,label).into_iter()
+            let (mut output,mut samples)=draw(page,vec![]);
+            let locate=|output:&egui::FullOutput|painted_text_rects(output,label).into_iter()
                 .find(|(rect,clip)|rect.is_positive()&&clip.expand(0.5).contains_rect(*rect))
-                .unwrap_or_else(||panic!("unreachable interview control: {label}")).0.center();
+                .map(|(rect,_)|rect.center());
+            let mut pos=locate(&output);
+            for direction in [-1.0,1.0]{
+                for _ in 0..6{
+                    if pos.is_some(){break;}
+                    let form=samples.iter().find(|s|s.role=="stable form viewport").expect("native scroll form");
+                    let pointer=egui::pos2(form.rect.left()+4.0,form.rect.top()+10.0);
+                    (output,samples)=draw(page,vec![egui::Event::PointerMoved(pointer),
+                        egui::Event::MouseWheel{unit:egui::MouseWheelUnit::Point,
+                            delta:egui::vec2(0.0,120.0*direction),modifiers:egui::Modifiers::NONE}]);
+                    pos=locate(&output);
+                }
+            }
+            let pos=pos.unwrap_or_else(||panic!("unreachable interview control: {label}"));
             let _=draw(page,vec![egui::Event::PointerMoved(pos)]);
             for pressed in [true,false]{
                 let _=draw(page,vec![egui::Event::PointerButton{pos,button:egui::PointerButton::Primary,pressed,modifiers:egui::Modifiers::NONE}]);
@@ -1807,8 +1820,33 @@ pub(crate) mod general_screen_geometry_tests {
         assert!(painted_text_rects(&vat_basis,"계산 예시 보기").is_empty());
         click(&mut page,"어떻게 청구하나요?");
         click(&mut page,"가격표 금액 그대로 청구합니다.");
+        let (freight_basis,freight_basis_geometry)=draw(&mut page,vec![]);
+        assert_blocks(&freight_basis_geometry,4);
+        assert!(!painted_text_rects(&freight_basis,"부가세가 포함된 금액인가요?").is_empty());
+        assert!(painted_text_rects(&freight_basis,"다음").is_empty());
+        assert!(painted_text_rects(&freight_basis,"계산 예시 보기").is_empty());
+        click(&mut page,"부가세가 포함된 금액인가요?");
+        click(&mut page,"부가세 별도 가격입니다.");
+        click(&mut page,"어떻게 청구하나요?");
+        click(&mut page,"운임표 금액 + 부가세 10%를 청구합니다.");
+        let (free_shipping,_)=draw(&mut page,vec![]);
+        assert!(painted_text_rects(&free_shipping,"입금 계좌").is_empty());
+        assert!(painted_text_rects(&free_shipping,"다음").is_empty());
+        click(&mut page,"상품 합계가 일정 금액 이상이면 택배비가 무료인가요?");
+        click(&mut page,"무료배송 조건이 없습니다.");
+        // Include the account control in this fixture and expose the last
+        // controls just as a user would scroll the populated wizard.
+        let (_,samples)=draw(&mut page,vec![]);
+        let form=samples.iter().find(|s|s.role=="stable form viewport").unwrap();
+        let pointer=egui::pos2(form.rect.left()+4.0,form.rect.top()+10.0);
+        let _=draw(&mut page,vec![egui::Event::PointerMoved(pointer),
+            egui::Event::MouseWheel{unit:egui::MouseWheelUnit::Point,
+                delta:egui::vec2(0.0,-240.0),modifiers:egui::Modifiers::NONE}]);
+        for _ in 0..6{let _=draw(&mut page,vec![]);}
+        let (priced,_)=draw(&mut page,vec![]);
+        assert_eq!(painted_text_rects(&priced,"계산 예시 보기").len(),1);
         click(&mut page,"계산 예시 보기");
-        let (product_example,_)=draw(&mut page,vec![]);
+        let (payment_example,_)=draw(&mut page,vec![]);
         let next_fill=crate::theme::button_visual(crate::theme::ButtonRole::ActiveManagementTab,crate::theme::VisualState::Normal,false).1;
         let is_blue_next=|output:&egui::FullOutput|{
             fn has_fill(shape:&egui::Shape,wanted:egui::Color32,center:egui::Pos2)->bool{
@@ -1821,9 +1859,20 @@ pub(crate) mod general_screen_geometry_tests {
             painted_text_rects(output,"다음").iter().any(|(caption,_)|
                 output.shapes.iter().any(|shape|has_fill(&shape.shape,next_fill,caption.center())))
         };
-        assert!(is_blue_next(&answered)&&is_blue_next(&product_example));
-        assert!(painted_text_rects(&product_example,"운임").is_empty());
+        assert!(is_blue_next(&answered)&&is_blue_next(&payment_example));
+        for row in ["상품","운임","고객에게 청구하는 총 금액"]{
+            assert!(!painted_text_rects(&payment_example,row).is_empty(),"missing combined example row: {row}");
+        }
+        for label in ["다음","적용","운임표 금액 + 부가세 10%를 청구합니다."]{
+            assert_rect_geometry(label,painted_text_rects(&priced,label)[0].0,painted_text_rects(&payment_example,label)[0].0,0.5);
+        }
         click(&mut page,"계산 예시 보기");
+        let (closed,_)=draw(&mut page,vec![]);
+        assert!(painted_text_rects(&closed,"거래 방식").is_empty(),"close the overlay before scrolling the form");
+        let _=draw(&mut page,vec![egui::Event::PointerMoved(pointer),
+            egui::Event::MouseWheel{unit:egui::MouseWheelUnit::Point,
+                delta:egui::vec2(0.0,240.0),modifiers:egui::Modifiers::NONE}]);
+        for _ in 0..6{let _=draw(&mut page,vec![]);}
         click(&mut page,"소매 가격표를 따릅니다.");
         click(&mut page,"주문마다 견적을 내서 정합니다.");
         assert_eq!(page.geometry_current_channel_state().1.unwrap().1["policy"]["pricing"],serde_json::json!("MANUAL_QUOTE"));
@@ -1832,6 +1881,10 @@ pub(crate) mod general_screen_geometry_tests {
         assert!(!painted_text_rects(&price_answer,"주문마다 견적을 내서 정합니다.").is_empty());
         click(&mut page,"다음");
         assert_eq!(page.geometry_current_channel_state().1.unwrap().0,2);
+        let (shipping,_)=draw(&mut page,vec![]);
+        for moved in ["택배비","운임표 금액 + 부가세 10%를 청구합니다.","무료배송 조건이 없습니다.","계산 예시 보기"]{
+            assert!(painted_text_rects(&shipping,moved).is_empty(),"duplicate payment question: {moved}");
+        }
         click(&mut page,"2  가격 및 결제");
         assert_eq!(page.geometry_current_channel_state().1.unwrap().0,1);
         click(&mut page,"1  주문 받기");

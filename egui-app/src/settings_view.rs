@@ -82,7 +82,7 @@ struct DispatchTransfer{
     source:String,revision:u64,counts:[usize;6],selected:[bool;5],choice:String,
 }
 struct ChannelModal{row:Value,#[cfg(test)] other_platform:bool,business_locked:bool,
-    tab:usize,unlocked_tab:usize,vat_example:settings_vat::VatExampleDisclosure,freight_example:settings_vat::VatExampleDisclosure,#[cfg(test)] tab_reveal_started:Option<f64>,
+    tab:usize,unlocked_tab:usize,vat_example:settings_vat::VatExampleDisclosure,parcel_freight_draft:Value,#[cfg(test)] tab_reveal_started:Option<f64>,
     amount_manager:Option<crate::freight_manager::FreightManager>,amount_management_open:bool,
     pending_direct_tariff:bool,intake_committed:bool,intake_kind:String,registration_committed:bool,
     product_vat:settings_vat::InterviewAnswers, freight_vat:settings_vat::InterviewAnswers,
@@ -111,7 +111,7 @@ impl ChannelModal{
         let intake_committed=!interview_sources(&row).is_empty();
         let existing=row["id"].as_str().is_some_and(|id|!id.is_empty());
         let mut modal=Self{row,#[cfg(test)] other_platform,business_locked,
-            tab:0,unlocked_tab:0,vat_example:Default::default(),freight_example:Default::default(),#[cfg(test)] tab_reveal_started:None,amount_manager:None,amount_management_open:false,
+            tab:0,unlocked_tab:0,vat_example:Default::default(),parcel_freight_draft:Value::Null,#[cfg(test)] tab_reveal_started:None,amount_manager:None,amount_management_open:false,
             pending_direct_tariff:pending.as_deref()==Some(bando_data_access::native_rules::sales_channel_policy::LEGACY_DIRECT_ROUTE),intake_committed,intake_kind:String::new(),registration_committed:existing,
             product_vat:settings_vat::InterviewAnswers::new(existing),
             freight_vat:settings_vat::InterviewAnswers::new(existing),
@@ -462,6 +462,25 @@ fn channel_order_ready(modal:&ChannelModal,editing:bool)->bool{
 fn channel_price_ready(modal:&ChannelModal)->bool{
     let pricing=&modal.row["policy"]["pricing"];
     pricing=="MANUAL_QUOTE"||!pricing.is_null()&&modal.product_vat.ready()
+}
+// Before the route has an origin, offer the parcel questions only if a selectable
+// location supports parcel. Once origins are selected, their capabilities decide.
+fn channel_asks_parcel_price(modal:&ChannelModal,locations:&[Value],editing:bool)->bool{
+    channel_uses_parcel_policy(&modal.row)||
+        !editing&&!modal.locations_committed&&locations.iter().any(|location|
+            location["active"]!=false&&bando_data_access::dispatch_supports_fulfillment(location,"PARCEL"))
+}
+fn channel_payment_ready(modal:&ChannelModal,parcel:bool)->bool{
+    channel_price_ready(modal)&&(!parcel||(modal.freight_vat.ready()&&channel_free_parcel_ready(modal)))
+}
+fn retain_parcel_price_draft(modal:&mut ChannelModal,previous:Value){
+    let parcel=channel_uses_parcel_policy(&modal.row);
+    if !previous.is_null(){
+        modal.parcel_freight_draft=previous;
+    }
+    if parcel&&modal.row["policy"]["freight"].is_null(){
+        modal.row["policy"]["freight"]=modal.parcel_freight_draft.clone();
+    }
 }
 fn show_interview_account(ui:&mut Ui,row:&mut Value,accounts:&[Value]){
     if accounts.is_empty()&&field(row,"accountId").is_empty(){return;}
@@ -1227,8 +1246,7 @@ fn channel_free_parcel_ready(modal:&ChannelModal)->bool{
         (freight["kind"]!="DELIVERY_GROUP_WITH_FREE_PARCEL"||freight["minimum"].as_i64().is_some_and(|n|n>0))
 }
 fn channel_shipping_ready(modal:&ChannelModal)->bool{
-    channel_locations_ready(modal)&&(!channel_uses_parcel_policy(&modal.row)||
-        channel_free_parcel_ready(modal)&&modal.freight_vat.ready())
+    channel_locations_ready(modal)&&channel_payment_ready(modal,channel_uses_parcel_policy(&modal.row))
 }
 fn channel_primary_location(included:&[String],previous:&str)->String{
     match included{
@@ -2503,6 +2521,7 @@ impl SettingsView{
                                     });
                                 }
                             }
+                            let parcel_price=channel_asks_parcel_price(modal,&locations,editing);
                             if modal.tab==1{
                                 if channel_current_policy(&modal.row){
                                     sections.interview_question(!editing&&modal.row["policy"]["pricing"].is_null(),|ui|{crate::popup::interview_title(ui,"상품 가격");
@@ -2517,48 +2536,20 @@ impl SettingsView{
                                         if modal.product_vat.input_answered(){
                                             sections.interview_question(!editing&&!modal.product_vat.ready(),|ui|{
                                                 settings_vat::interview_charge(ui,&mut modal.row["policy"],&mut modal.vat_example,&mut modal.product_vat,false);
-                                                if modal.product_vat.ready(){settings_vat::interview_preview(ui,&modal.row["policy"],&mut modal.vat_example,false);}
                                             });
                                         }
                                     }
-                                }
-                                if (editing||channel_price_ready(modal))&&(!accounts.is_empty()||!field(&modal.row,"accountId").is_empty()){
-                                    sections.interview_question(!editing&&modal.row["accountId"].as_str().unwrap_or("").is_empty(),|ui|{crate::popup::interview_title(ui,"입금 계좌");show_interview_account(ui,&mut modal.row,accounts);});
-                                }
-                            }
-                            if modal.tab==2{
-                                if channel_current_policy(&modal.row){
-                                    sections.interview_question(!editing&&!modal.locations_committed,|ui|{crate::popup::interview_title(ui,"상품이 출고되는 장소를 선택합니다. (여러 개 선택 가능)");
-                                        if channel_location_controls(ui,&mut modal.row,&locations,&mut modal.locations_committed,
-                                            &mut modal.default_location_answered,editing){
-                                            modal.pending_direct_tariff=false;
-                                            let kind=interview_order_type(&modal.row);
-                                            interview_sender(&mut modal.row,&kind);
-                                        }
-                                    });
-                                    if channel_offers_default_location(modal,editing){
-                                        sections.interview_question(!editing&&!modal.default_location_answered,|ui|{
-                                            if show_channel_default_location(ui,&mut modal.row,&locations,&mut modal.default_location_answered){
-                                                modal.pending_direct_tariff=false;
-                                                let kind=interview_order_type(&modal.row);
-                                                interview_sender(&mut modal.row,&kind);
-                                            }
-                                        });
-                                    }
-                                    if (editing||channel_locations_ready(modal))&&channel_uses_parcel_policy(&modal.row){
+                                    if (editing||channel_price_ready(modal))&&parcel_price{
                                         sections.interview_question(!editing&&!modal.freight_vat.input_answered(),|ui|{
-                                            crate::popup::interview_title(ui,"택배");
-                                            settings_vat::interview_input(ui,&mut modal.row["policy"],&mut modal.freight_example,&mut modal.freight_vat,true,editing);
+                                            crate::popup::interview_title(ui,"택배비");
+                                            settings_vat::interview_input(ui,&mut modal.row["policy"],&mut modal.vat_example,&mut modal.freight_vat,true,editing);
                                         });
                                         if modal.freight_vat.input_answered(){
                                             sections.interview_question(!editing&&!modal.freight_vat.ready(),|ui|{
-                                                settings_vat::interview_charge(ui,&mut modal.row["policy"],&mut modal.freight_example,&mut modal.freight_vat,true);
-                                                if modal.freight_vat.ready(){
-                                                    settings_vat::interview_preview(ui,&modal.row["policy"],&mut modal.freight_example,true);
-                                                    if editing{
-                                                        show_channel_freight_reference(ui,&modal.row,&locations,
-                                                            modal.amount_manager.as_ref().and_then(|manager|manager.channel_shipping_snapshot()));
-                                                    }
+                                                settings_vat::interview_charge(ui,&mut modal.row["policy"],&mut modal.vat_example,&mut modal.freight_vat,true);
+                                                if editing&&modal.freight_vat.ready(){
+                                                    show_channel_freight_reference(ui,&modal.row,&locations,
+                                                        modal.amount_manager.as_ref().and_then(|manager|manager.channel_shipping_snapshot()));
                                                 }
                                             });
                                         }
@@ -2595,6 +2586,40 @@ impl SettingsView{
                                         }
                                     }
                                 }
+                                if (editing||channel_payment_ready(modal,parcel_price))&&(!accounts.is_empty()||!field(&modal.row,"accountId").is_empty()){
+                                    sections.interview_question(!editing&&modal.row["accountId"].as_str().unwrap_or("").is_empty(),|ui|{crate::popup::interview_title(ui,"입금 계좌");show_interview_account(ui,&mut modal.row,accounts);});
+                                }
+                                if channel_current_policy(&modal.row)&&channel_payment_ready(modal,parcel_price)
+                                    &&(parcel_price||modal.product_vat.ready()&&modal.row["policy"]["pricing"]!="MANUAL_QUOTE"){
+                                    sections.interview_question(false,|ui|{
+                                        settings_vat::interview_preview(ui,&modal.row["policy"],&mut modal.vat_example,parcel_price);
+                                    });
+                                }
+                            }
+                            if modal.tab==2{
+                                if channel_current_policy(&modal.row){
+                                    sections.interview_question(!editing&&!modal.locations_committed,|ui|{crate::popup::interview_title(ui,"상품이 출고되는 장소를 선택합니다. (여러 개 선택 가능)");
+                                        let freight=modal.row["policy"]["freight"].clone();
+                                        if channel_location_controls(ui,&mut modal.row,&locations,&mut modal.locations_committed,
+                                            &mut modal.default_location_answered,editing){
+                                            retain_parcel_price_draft(modal,freight);
+                                            modal.pending_direct_tariff=false;
+                                            let kind=interview_order_type(&modal.row);
+                                            interview_sender(&mut modal.row,&kind);
+                                        }
+                                    });
+                                    if channel_offers_default_location(modal,editing){
+                                        sections.interview_question(!editing&&!modal.default_location_answered,|ui|{
+                                            let freight=modal.row["policy"]["freight"].clone();
+                                            if show_channel_default_location(ui,&mut modal.row,&locations,&mut modal.default_location_answered){
+                                                retain_parcel_price_draft(modal,freight);
+                                                modal.pending_direct_tariff=false;
+                                                let kind=interview_order_type(&modal.row);
+                                                interview_sender(&mut modal.row,&kind);
+                                            }
+                                        });
+                                    }
+                                }
                                 if editing||channel_shipping_ready(modal){
                                     let awaiting_customer_name=!editing&&field(&modal.row,"customerDisplayName").trim().is_empty();
                                     sections.interview_question(awaiting_customer_name,|ui|{
@@ -2610,7 +2635,7 @@ impl SettingsView{
                             }
                             if before!=modal.row{crate::floating_notice::clear_source(ctx,"settings.channel.apply");}
                             if !editing&&modal.tab<2{
-                                let ready=!manage_blocked&&channel_order_ready(modal,false)&&(modal.tab==0||channel_price_ready(modal));
+                                let ready=!manage_blocked&&channel_order_ready(modal,false)&&(modal.tab==0||channel_payment_ready(modal,parcel_price));
                                 if sections.interview_next(ready){
                                     modal.tab+=1;
                                     modal.unlocked_tab=modal.unlocked_tab.max(modal.tab);
@@ -3598,13 +3623,13 @@ impl SettingsView {
                 locations.push(location.clone());
             }
         }
+        let parcel=locations.iter_mut().find(|r|r["id"]=="location-1").expect("second geometry location");
+        parcel["name"]=json!("검증 공장");
+        parcel["active"]=json!(true);
+        parcel["fulfillmentMethods"]=json!(["PARCEL"]);
         if ready{
             locations[0]["name"]=json!("검증 매장");
             locations[0]["fulfillmentMethods"]=json!(["DIRECT_HANDOVER"]);
-            let parcel=locations.iter_mut().find(|r|r["id"]=="location-1").expect("second geometry location");
-            parcel["name"]=json!("검증 공장");
-            parcel["active"]=json!(true);
-            parcel["fulfillmentMethods"]=json!(["PARCEL"]);
             modal.row["dispatchLocationIds"]=json!(["location-0"]);
             modal.row["defaultDispatchLocationId"]=json!("location-0");
             bando_data_access::native_rules::sales_channel_policy::project_channel_location_methods(&mut modal.row,locations).unwrap();
