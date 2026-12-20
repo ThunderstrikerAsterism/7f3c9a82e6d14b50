@@ -853,7 +853,7 @@ mod shared_table_rendered_geometry_tests{
                     });
                 });
                 let (rect,cells)=measured.unwrap();
-                let fill=if checked{theme::selected_palette().fill}else if hover{theme::hover_palette().row_fill}else{theme::surface_palette(theme::SurfaceRole::Panel,theme::VisualState::Normal).fill};
+                let fill=if checked{theme::selected_palette().fill}else if hover{theme::hover_palette().row_fill}else{theme::management_table_row_fill(0)};
                 if let Some(old)=baseline{assert_eq!(cells,old);}else{baseline=Some(cells);}
                 // egui hover may settle after the first frame; check settled output below.
                 if frame == 2 {assert!(output.shapes.iter().any(|s|contains_paint(&s.shape,rect,fill)));}
@@ -912,7 +912,7 @@ mod shared_table_rendered_geometry_tests{
                                     assert!(!visible.is_positive()||frame.shrink(theme::FRAME_STROKE_WIDTH).expand(0.05).contains_rect(visible),
                                         "grid rule overlaps the perimeter: {visible:?} vs {frame:?}");
                                 }
-                                if (*color==egui::Color32::from_rgb(17,14,22)||*color==egui::Color32::from_rgb(22,19,27))&&
+                                if (*color==egui::Color32::from_rgb(20,18,23)||*color==egui::Color32::from_rgb(25,23,28))&&
                                     rows.iter().any(|(_,row)|(row.min-rect.min).length()<=0.5&&(row.max-rect.max).length()<=0.5){
                                     let visible=rect.intersect(s.clip_rect);
                                     assert!(!visible.is_positive()||viewport.expand(0.5).contains_rect(visible),
@@ -928,8 +928,8 @@ mod shared_table_rendered_geometry_tests{
                             if count<=10{
                                 assert_eq!(rows.len(),count);
                                 for &(index,row) in &rows{
-                                    let expected=if index%2==0{egui::Color32::from_rgb(17,14,22)}
-                                        else{egui::Color32::from_rgb(22,19,27)};
+                                    let expected=if index%2==0{egui::Color32::from_rgb(20,18,23)}
+                                        else{egui::Color32::from_rgb(25,23,28)};
                                     assert!(painted.iter().any(|(r,c)|*c==expected&&
                                         (r.min-row.min).length()<=0.5&&(r.max-row.max).length()<=0.5),
                                         "real row must retain its stripe even under the pointer");
@@ -1076,7 +1076,7 @@ mod shared_table_rendered_geometry_tests{
         let ctx=test_context();
         let screen=Rect::from_min_size(egui::Pos2::ZERO,Vec2::new(800.0,500.0));
         let rect=Rect::from_min_size(egui::pos2(40.0,40.0),Vec2::new(308.0,42.0));
-        let colors=[egui::Color32::from_rgb(17,14,22),theme::hover_palette().row_fill];
+        let colors=[egui::Color32::from_rgb(20,18,23),theme::hover_palette().row_fill];
         for scale in [1.0,1.25,1.5,2.0]{
             ctx.set_pixels_per_point(scale);
             for enabled in [false,true]{
