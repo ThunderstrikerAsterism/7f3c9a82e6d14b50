@@ -2493,8 +2493,10 @@ export function designTokenViolations(source,file){
       "PANEL_GAP : f32 = SPACE_6",
       "MANAGEMENT_TITLE_TOP_INSET : f32 = SPACE_12",
       "MANAGEMENT_TABLE_ALTERNATE_FILL : Color32 = Color32 :: from_rgb ( 32 , 32 , 32 )",
-      "MANAGEMENT_TABLE_ROW_RULE : Color32 = Color32 :: from_rgb ( 54 , 54 , 54 )",
-      "MANAGEMENT_TABLE_COLUMN_RULE : Color32 = Color32 :: from_rgb ( 57 , 57 , 57 )",
+      "SUBTLE_BOUNDARY : Color32 = Color32 :: from_gray ( 54 )",
+      "MANAGEMENT_TABLE_ROW_RULE : Color32 = SUBTLE_BOUNDARY",
+      "MANAGEMENT_TABLE_COLUMN_RULE : Color32 = SUBTLE_BOUNDARY",
+      "DISABLED_ACTION_BORDER : Color32 = SUBTLE_BOUNDARY",
       "MANAGEMENT_TITLE_TAB_GAP : f32 = SPACE_8",
       "MANAGEMENT_HEADER_CONTENT_GAP : f32 = SPACE_24",
       "MANAGEMENT_AUXILIARY_BODY_GAP : f32 = SPACE_12",
@@ -3716,7 +3718,7 @@ function auditMaximumFormHeight(source,file){
   }
   if(file==="theme.rs"){
     expect(code,"pub const MODAL_FORM_GRID_GAP:f32=SPACE_24;");
-    exact("paint_form_grid_divider","{painter.rect_filled(rect,0.0,Color32::from_gray(54));}");
+    exact("paint_form_grid_divider","{painter.rect_filled(rect,0.0,SUBTLE_BOUNDARY);}");
   }
   if(file==="popup/mod.rs"){
     exact("section","{ modal_master_body_section ( self . ui , title , contents ) } { let content_width = self . content_width ; if self . flow . advance ( ) { let _rule = self . form . ui . scope ( | divider | { divider . apply_shared_width ( crate :: ui_layout :: geometry :: CardWidthPolicy :: Fixed , content_width ) ; ModalSectionFlow :: rule ( divider ) } ) . inner ; # [ cfg ( test ) ] crate :: ui_test_support :: record_component_geometry ( \"editor section boundary\" , _rule , self . form . ui . clip_rect ( ) , None ) ; } self . form . compact_group ( | group | { group . apply_shared_width ( crate :: ui_layout :: geometry :: CardWidthPolicy :: Fixed , content_width ) ; crate :: ui_primitives :: section_title ( group , title ) ; let grid = modal_label_grid ( group ) . expect ( \"section requires grid\" ) ; let previous = std :: mem :: take ( & mut * grid . runs . lock ( ) . expect ( \"form runs\" ) ) ; let result = contents ( group ) ; let runs = std :: mem :: replace ( & mut * grid . runs . lock ( ) . expect ( \"form runs\" ) , previous ) ; paint_modal_grid_dividers ( group , & runs ) ; # [ cfg ( test ) ] crate :: ui_test_support :: record_component_geometry ( \"editor section group\" , group . min_rect ( ) , group . clip_rect ( ) , None ) ; result } ) }");
@@ -3769,7 +3771,7 @@ function maximumFormHeightSelfTest(root){
     ["popup/mod.rs","if started&&status_height>0.0{required+=theme::SPACING;}","if started{required+=theme::SPACING;}"],
     ["settings_layout.rs","theme::ACTION_STANDARD_HEIGHT.max(theme::INPUT_HEIGHT)+theme::SPACING","theme::ACTION_STANDARD_HEIGHT+theme::SPACING"],
     ["theme.rs","pub const MODAL_FORM_GRID_GAP:f32=SPACE_24;","pub const MODAL_FORM_GRID_GAP:f32=SPACE_12;"],
-    ["theme.rs","painter.rect_filled(rect,0.0,Color32::from_gray(54));","painter.rect_filled(rect,0.0,Color32::from_gray(80));"],
+    ["theme.rs","painter.rect_filled(rect,0.0,SUBTLE_BOUNDARY);","painter.rect_filled(rect,0.0,Color32::from_gray(80));"],
     ["popup/mod.rs","paint_modal_grid_dividers(group,&runs);",""],
     ["popup/mod.rs","let x=run.bounds.left()+theme::MODAL_FORM_GRID_GAP*0.5-theme::SOFT_DIVIDER_WIDTH;","let x=run.bounds.left()+theme::MODAL_FORM_GRID_GAP;"],
     ["popup/mod.rs","record_modal_grid_run(&grid,bounds,clip,start_y,ui.cursor().top());",""],

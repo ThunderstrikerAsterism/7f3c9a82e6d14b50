@@ -28,8 +28,10 @@ const PANEL: Color32 = Color32::from_rgb(24, 24, 24);
 const TABLE_ROW_ALT_BG: Color32 = NEUTRAL_1E;
 // Table-only contrast. Do not recolor modal sections or general dividers.
 const MANAGEMENT_TABLE_ALTERNATE_FILL:Color32=Color32::from_rgb(32,32,32);
-const MANAGEMENT_TABLE_ROW_RULE:Color32=Color32::from_rgb(54,54,54);
-const MANAGEMENT_TABLE_COLUMN_RULE:Color32=Color32::from_rgb(57,57,57);
+// Low-emphasis boundaries share one shade without dictating their geometry.
+const SUBTLE_BOUNDARY: Color32 = Color32::from_gray(54);
+const MANAGEMENT_TABLE_ROW_RULE: Color32 = SUBTLE_BOUNDARY;
+const MANAGEMENT_TABLE_COLUMN_RULE: Color32 = SUBTLE_BOUNDARY;
 pub(crate) const fn management_table_row_fill(index:usize)->Color32{
     if index%2==0{PANEL}else{MANAGEMENT_TABLE_ALTERNATE_FILL}
 }
@@ -38,7 +40,7 @@ const INPUT: Color32 = Color32::from_rgb(34, 34, 34);
 // Avoid changing the approved enabled #292929 field / #303030 button roles.
 const DISABLED_ACTION_BG: Color32 = NEUTRAL_1E;
 const DISABLED_ACTION_TEXT: Color32 = Color32::from_rgb(124, 124, 124);
-const DISABLED_ACTION_BORDER: Color32 = Color32::from_rgb(55, 55, 55);
+const DISABLED_ACTION_BORDER: Color32 = SUBTLE_BOUNDARY;
 const RAISED: Color32 = Color32::from_rgb(41, 41, 41);
 const SELECTED_BUTTON_BG: Color32 = NEUTRAL_33;
 // One component-wide floating feedback style; management screens never define
@@ -1044,6 +1046,24 @@ pub(crate) fn field_visual(state:VisualState,enabled_ink:Color32)->(Color32,Colo
 #[cfg(test)]
 mod shared_visual_role_contract_tests{
     use super::*;
+
+    #[test]
+    fn subtle_boundaries_match_without_losing_header_or_focus_contrast() {
+        let subtle = Color32::from_gray(0x36);
+        let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(24.0, 1.0));
+        for role in [TableRule::Row, TableRule::Column] {
+            let egui::Shape::Rect(shape) = management_table_rule_shape(rect, role) else {
+                panic!("table rule must paint a filled rectangle");
+            };
+            assert_eq!((shape.rect, shape.fill), (rect, subtle));
+        }
+        for role in [SurfaceRole::Button, SurfaceRole::FieldAction] {
+            assert_eq!(surface_palette(role, VisualState::Disabled).border, subtle);
+        }
+        assert_eq!(field_visual(VisualState::Disabled, TEXT).2.color, subtle);
+        assert_eq!(border_ink(BorderRole::TableHeader), Color32::from_gray(0x6A));
+        assert_eq!(border_ink(BorderRole::Focus), SELECTION);
+    }
     #[test]
     fn checkbox_and_scroll_rail_roles_preserve_existing_visual_contract(){
         let selected=checkbox_palette(true,VisualState::Selected).unwrap();
@@ -1343,7 +1363,7 @@ fn review_action_and_one_touch_share_orange_palette(){
     assert_ne!(background,PANEL);
 }
 
-/// The table grid uses its own subdued structural inks; other sections retain DIVIDER.
+/// Table grid rules use a subdued boundary; headers keep their stronger outline.
 #[derive(Clone,Copy)]
 pub(crate) enum TableRule{Row,Column}
 pub(crate) fn management_table_rule_shape(rect:egui::Rect,rule:TableRule)->egui::Shape{
@@ -1359,9 +1379,9 @@ pub(crate) fn paint_soft_rule(painter:&egui::Painter,rect:egui::Rect){
     painter.rect_filled(rect,0.0,DIVIDER);
 }
 
-/// Semantic form-column separation; independent of the table palette.
+/// Form columns use the same subdued boundary shade as table grid rules.
 pub(crate) fn paint_form_grid_divider(painter:&egui::Painter,rect:egui::Rect){
-    painter.rect_filled(rect,0.0,Color32::from_gray(54));
+    painter.rect_filled(rect,0.0,SUBTLE_BOUNDARY);
 }
 
 /// One soft horizontal rule. The reserved rectangle and painted surface
