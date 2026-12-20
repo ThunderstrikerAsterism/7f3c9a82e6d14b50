@@ -1752,7 +1752,7 @@ pub(crate) mod general_screen_geometry_tests {
         assert_eq!(question_groups.len(),3);
         for groups in question_groups.windows(2){
             let gap=groups[1].rect.top()-groups[0].rect.bottom();
-            assert!(gap>=crate::theme::SPACE_8,"separate question groups need a visible gap: {gap}");
+            assert!(gap>=crate::theme::SPACE_24,"separate question groups need a visible gap: {gap}");
         }
         let (next_button,_)=painted_text_rects(&registration,"다음")[0];
         let (apply_button,_)=painted_text_rects(&registration,"적용")[0];
@@ -1764,6 +1764,14 @@ pub(crate) mod general_screen_geometry_tests {
         click(&mut page,"다음");
         assert_eq!(page.geometry_current_channel_state().1.unwrap().0,0);
         click(&mut page,"선택 완료");
+        let (answered,answered_geometry)=draw(&mut page,vec![]);
+        let answered_groups=answered_geometry.iter().filter(|s|s.role=="editor interview question").collect::<Vec<_>>();
+        assert_eq!(answered_groups.len(),3);
+        let group_gap=answered_groups[2].rect.top()-answered_groups[1].rect.bottom();
+        let choice_gap=painted_text_rects(&answered,"주문 파일을 불러옵니다.")[0].0.top()
+            -painted_text_rects(&answered,"주문 내용을 복사하거나 화면을 캡처합니다.")[0].0.bottom();
+        assert!(group_gap>=crate::theme::SPACE_24&&group_gap>=choice_gap+crate::theme::SPACE_12,
+            "answered sections must be easier to distinguish than choices within a section: group={group_gap}, choice={choice_gap}");
         click(&mut page,"다음");
         assert_eq!(page.geometry_current_channel_state().1.unwrap().0,1);
         let (price_question,_)=draw(&mut page,vec![]);

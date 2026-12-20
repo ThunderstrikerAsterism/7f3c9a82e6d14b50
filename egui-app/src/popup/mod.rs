@@ -1040,7 +1040,7 @@ pub(crate) struct ModalSectionStack<'a>{
 }
 impl ModalSectionStack<'_>{
     pub(crate) fn interview_question<R>(&mut self,current:bool,contents:impl FnOnce(&mut Ui)->R)->R{
-        if self.flow.advance(){self.form.ui.add_space(theme::SPACE_8);}
+        if self.flow.advance(){self.form.ui.add_space(theme::SPACE_24);}
         let width=self.content_width;
         self.form.compact_group(|group|{
             let palette=theme::workflow_card_palette(false,current);

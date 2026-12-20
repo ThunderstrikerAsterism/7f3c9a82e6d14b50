@@ -3158,7 +3158,7 @@ function auditSettingsSectionContracts(source,file,partial=false){
       expect(body,"self.form.compact_group(|group|{group.apply_shared_width(crate::ui_layout::geometry::CardWidthPolicy::Fixed,content_width);crate::ui_primitives::section_title(group,title);");
       expect(body,"ModalSectionFlow::rule(",1);expect(body,"section_divider(",0);
       expect(body,"apply_shared_width(",3);
-      expect(body,"if self.flow.advance(){self.form.ui.add_space(theme::SPACE_8);}let width=self.content_width;");
+      expect(body,"if self.flow.advance(){self.form.ui.add_space(theme::SPACE_24);}let width=self.content_width;");
       expect(body,'pub(crate) fn interview_next(&mut self,enabled:bool)->bool{self.form.ui.add_space(theme::SPACE_8);self.form.ui.allocate_ui_with_layout(egui::vec2(self.content_width,theme::ACTION_STANDARD_HEIGHT),egui::Layout::right_to_left(egui::Align::Center),|ui|{crate::button::action(ui,"다음",theme::ButtonRole::Standard,enabled).clicked()}).inner}');
       expect(body,"body.apply_shared_width(crate::ui_layout::geometry::CardWidthPolicy::Fixed,(width-20.0).max(1.0));contents(body)");
       expect(body,".corner_radius(MODAL_SECTION_RADIUS).fill(fill)");
@@ -3506,7 +3506,7 @@ function settingsSectionSelfTest(){
   assert.ok(audit(dispatch.replace("detail_actions(ui,active","detail_actions(other,active")).length>0);
   const owner=`pub(crate) struct ModalSectionStack<'a>{form:ModalFormStack<'a>,flow:ModalSectionFlow,content_width:f32,}
     impl ModalSectionStack<'_>{pub(crate) fn interview_question<R>(&mut self,current:bool,contents:impl FnOnce(&mut Ui)->R)->R{
-        if self.flow.advance(){self.form.ui.add_space(theme::SPACE_8);}let width=self.content_width;
+        if self.flow.advance(){self.form.ui.add_space(theme::SPACE_24);}let width=self.content_width;
         self.form.compact_group(|group|{Frame::NONE.corner_radius(MODAL_SECTION_RADIUS).fill(fill).show(group,|body|{
           body.apply_shared_width(crate::ui_layout::geometry::CardWidthPolicy::Fixed,(width-20.0).max(1.0));contents(body)
         }).inner})}
@@ -3549,7 +3549,7 @@ function settingsSectionSelfTest(){
     } `;
   const ownerAudit=s=>auditSettingsSectionContracts(s,"popup/mod.rs",true);
   assert.deepEqual(ownerAudit(owner),[]);
-  assert.ok(ownerAudit(owner.replace("if self.flow.advance(){self.form.ui.add_space(theme::SPACE_8);}","let _=self.flow.advance();")).length>0);
+  assert.ok(ownerAudit(owner.replace("if self.flow.advance(){self.form.ui.add_space(theme::SPACE_24);}","let _=self.flow.advance();")).length>0);
   assert.ok(ownerAudit(owner.replace('"다음",theme::ButtonRole::Standard,enabled','"다음",theme::ButtonRole::Standard,true')).length>0);
   assert.ok(ownerAudit(owner.replace("self.form.ui.add_space(theme::MODAL_MASTER_WORKSPACE_GAP);","")).length>0);
   assert.ok(ownerAudit(owner.replace("self.form.ui.add_space(theme::MODAL_MASTER_WORKSPACE_GAP);","self.form.ui.add_space(theme::SPACE_8);")).length>0);
