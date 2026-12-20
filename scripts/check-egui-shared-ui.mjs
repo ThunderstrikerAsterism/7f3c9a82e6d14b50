@@ -1442,6 +1442,7 @@ function compositionAdmissionSelfTest(){
 
 const compositeContracts = {
   "settings_vat.rs:show_table_scope":reviewedComposition({"table::registry_table_reserved_rows":1}),
+  "freight_manager.rs:show_page":reviewedComposition({"ui_layout::management_scroll_page":1}),
   "freight_manager.rs:show_basis_chooser":reviewedComposition({
     "popup::bounded_modal_window":1,"popup::modal_flow_workspace":1,".body_region":1,"ui_layout::fixed_row":1,
     "table::registry_table_reserved_rows_with_budget":2
