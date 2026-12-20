@@ -975,6 +975,9 @@ const carriedStandingUiCopy=new Map([
   ['main.rs:source_section:intake_description:"판매 경로 설정이 변경되었습니다. 판매 경로를 다시 선택하세요."',1],
 ]);
 const approvedStandingUiCopy=new Map([
+  // Approved inline empty state; shown only when no reception method has any route.
+  ['main.rs:source_section:intake_description:"접수에 사용할 판매 경로가 없습니다."',1],
+
   // Exact wording approved in the capture UI proposal.
   ['main.rs:source_section:intake_description_slot:"판매경로를 선택한 후 화면에서 발주서 영역을 지정하세요."',1],
   // 2026-12-17: user explicitly retained this format description.

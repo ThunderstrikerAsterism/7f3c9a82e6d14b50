@@ -344,7 +344,7 @@ fn disclosure_modes_preserve_focus_and_only_normal_changes_height_across_frames(
                         body=Some(rect);
                     };
                     disclosure_body(ui,id,open,preview,render);
-                    after=ui.add(egui::TextEdit::singleline(&mut text).id(focus)).rect;
+                    let editor=crate::input::singleline_editor(&mut text,egui::TextStyle::Body,ui.spacing().text_edit_width,egui::Align::Min,egui::Margin::symmetric(4,2)); after=ui.add(editor.id(focus)).rect;
                     if focus_now{ui.memory_mut(|memory|memory.request_focus(focus));}
                 });
             });

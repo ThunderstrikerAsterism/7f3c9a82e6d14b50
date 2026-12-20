@@ -3835,6 +3835,10 @@ impl BandoEgui {
     }
 
     fn open_review_accounts(&mut self,ctx:&egui::Context){
+        self.open_reception_settings(ctx,settings_view::SettingsTab::Basic);
+    }
+
+    fn open_reception_settings(&mut self,ctx:&egui::Context,tab:settings_view::SettingsTab){
         if !self.review_management_navigation_allowed(){
             self.report_review_action_error(ctx,"현재 업무를 완료한 뒤 계좌 관리로 이동하세요.");
             return;
@@ -3849,10 +3853,10 @@ impl BandoEgui {
         self.page=Page::Settings;
         self.workflow_ui.stop_preview();
         self.sync_navigation_snapshot(ctx,Instant::now());
-        // Existing basic settings already owns the account registry and its
-        // save/discard guard. Never select or mutate an order's account here.
-        let view=self.settings_view.get_or_insert_with(||settings_view::SettingsView::new(Arc::clone(&self.gateway),ctx.clone()));
-        view.request_tab(settings_view::SettingsTab::Basic);
+        // Existing settings retain their save/discard guard. A new view
+        // starts on the requested tab even while its initial read is pending.
+        if let Some(view)=self.settings_view.as_mut(){view.request_tab(tab);}
+        else{self.settings_view=Some(settings_view::SettingsView::new_at_tab(Arc::clone(&self.gateway),ctx.clone(),tab));}
         ctx.request_repaint();
     }
 
@@ -5306,6 +5310,14 @@ fn vat_recipient_list_height(count:usize,work_area_height:f32)->f32{
             self.folder_intake_requested=true;
             ctx.request_repaint();
         }
+    }
+
+    fn select_intake_method(&mut self,method:IntakeMethod,ctx:&egui::Context){
+        if method!=IntakeMethod::Folder&&self.intake_method==IntakeMethod::Folder
+            &&self.folder_inflight.is_none(){
+            self.reset_folder_selection(ctx);
+        }
+        if self.intake_method!=method{self.intake_method=method;ctx.request_repaint();}
     }
 
     fn start_intake_route(&mut self,route:IntakeRoute,ctx:&egui::Context){
@@ -7975,7 +7987,7 @@ fn vat_recipient_list_height(count:usize,work_area_height:f32)->f32{
         let mut begin_input = false;
         let mut begin_new_order = false;
         let mut start_route=None;
-        let mut missing_route_region=None;
+        let mut open_sales_channel_settings=false;
         let mut open_client_chooser = false;
         let mut open_retail_channel_chooser=false;
         let mut open_manual_workspace = false;
@@ -8436,38 +8448,51 @@ fn vat_recipient_list_height(count:usize,work_area_height:f32)->f32{
                 crate::scrollbar::fixed_result_viewport(ui,"source-intake-instructions",intake_height,|intake| {
                         crate::ui_layout::apply_spacing_role(intake,crate::ui_layout::SpacingRole::DocumentBody);
                         intake.add_space(theme::SPACE_8);
-                        let labels=IntakeMethod::LABELS.map(|label|(label,false,true));
-                        let mut labels=labels;
-                        labels[self.intake_method.index()].1=true;
+                        let routes_by_method=IntakeMethod::ALL.map(|method|
+                            intake_routes_for(&self.business_directory,method));
+                        let available=routes_by_method.each_ref().map(|routes|!routes.is_empty());
+                        let can_default=!self.clipboard_busy&&!self.folder_scan_pending()
+                            &&self.folder_inflight.is_none()&&self.manual_workspace.is_none();
+                        let ready=self.reception_metadata_ready;
+                        if ready&&can_default&&!available[self.intake_method.index()]{
+                            if let Some(index)=available.iter().position(|allowed|*allowed){
+                                self.select_intake_method(IntakeMethod::ALL[index],intake.ctx());
+                            }
+                        }
+                        let labels=std::array::from_fn::<_,4,_>(|index|(
+                            IntakeMethod::LABELS[index],
+                            ready&&available[index]&&self.intake_method.index()==index,
+                            ready&&available[index],
+                        ));
                         if let Some(index)=crate::button::management_subtabs(intake,&labels){
-                    if let Some(method)=IntakeMethod::ALL.get(index){
-                        if *method!=IntakeMethod::Folder && self.intake_method==IntakeMethod::Folder
-                            && self.folder_inflight.is_none(){
-                            self.reset_folder_selection(intake.ctx());
+                            self.select_intake_method(IntakeMethod::ALL[index],intake.ctx());
                         }
-                        self.intake_method=*method;
-                    }
+                        if ready&&!available.contains(&true){
+                            intake.add_space(theme::SPACE_8);
+                            crate::composite_reception::intake_description(intake,
+                                "접수에 사용할 판매 경로가 없습니다.");
+                            open_sales_channel_settings=crate::button::action(intake,
+                                "판매 경로 설정 열기",ButtonRole::Standard,
+                                self.review_management_navigation_allowed()).clicked();
+                            return;
                         }
+                        if ready&&!available[self.intake_method.index()]{return;}
                         intake.add_space(theme::SPACE_8);
                         crate::composite_reception::intake_description_slot(
                             intake,&IntakeMethod::DESCRIPTIONS,self.intake_method.index()
                         );
                         intake.add_space(theme::SPACE_8);
-                        let routes=intake_routes_for(&self.business_directory,self.intake_method);
+                        let routes=&routes_by_method[self.intake_method.index()];
                         let enabled=!self.clipboard_busy&&!self.folder_scan_pending()&&match self.intake_method{
                             IntakeMethod::Clipboard=>can_receive_clipboard,
                             IntakeMethod::Folder=>inbox_path.is_some()&&self.inbox_folder_error.is_none(),
                             IntakeMethod::Capture|IntakeMethod::Direct=>true,
                         };
-                        // Layout is shared; the saved registration choices filter the buttons.
-                        if routes.is_empty()&&self.reception_metadata_ready{
-                            missing_route_region=Some(intake.clip_rect());
-                        }
                         crate::ui_layout::wrapped_actions(intake,|row|{
                             for route in routes{
                                 if crate::button::action(row,&route.label,ButtonRole::Emphasized,
                                     enabled&&self.reception_metadata_ready).clicked(){
-                                    start_route=Some(route);
+                                    start_route=Some(route.clone());
                                 }
                             }
                         });
@@ -8572,12 +8597,9 @@ fn vat_recipient_list_height(count:usize,work_area_height:f32)->f32{
             self.queue_source_save();
             self.autosave_retry_pending=self.source_save_error.is_none();
         }
-        if let Some(region)=missing_route_region{
-            floating_notice::section(ui.ctx(),"reception.route.unavailable",region);
+        if open_sales_channel_settings{
+            self.open_reception_settings(ui.ctx(),settings_view::SettingsTab::Channels);
         }
-        floating_notice::sync(ui.ctx(),"reception.route.unavailable","reception.route.unavailable",
-            floating_notice::Tone::Validation,missing_route_region.map(|_|
-                "접수에 표시할 판매 경로가 없습니다. 설정에서 판매 경로를 등록하고 접수창 표시를 켜세요."));
         // Side effects belong after section rendering, never to the stored
         // settings. A nonexistent folder stays configured but reports why
         // Explorer could not open it. Copy always uses the full saved path.
@@ -13890,41 +13912,63 @@ mod reception_workflow_admission_integration_tests {
 
 
     #[test]
-    fn reception_missing_route_notice_is_a_deduplicated_toast_not_inline_copy(){
+    fn reception_route_empty_state_and_available_tabs_follow_saved_methods(){
         use crate::ui_test_support::{painted_text_rects,test_context};
         let ctx=test_context();
         let mut app=BandoEgui::default();
-        app.intake_method=IntakeMethod::Direct;
-        let text="접수에 표시할 판매 경로가 없습니다. 설정에서 판매 경로를 등록하고 접수창 표시를 켜세요.";
-        let draw=|app:&mut BandoEgui,toast:bool|{
-            ctx.run(egui::RawInput{
-                screen_rect:Some(Rect::from_min_size(egui::Pos2::ZERO,egui::vec2(1000.0,600.0))),
-                ..Default::default()
-            },|ctx|{
-                floating_notice::begin_page(ctx,"reception");
-                egui::CentralPanel::default().show(ctx,|ui|app.source_section(ui,410.0));
-                if toast{floating_notice::show(ctx);}
-            })
-        };
-        let contains=|out:&egui::FullOutput|!painted_text_rects(out,text).is_empty();
-        assert!(!contains(&draw(&mut app,true)),"metadata is still loading");
+        app.gateway=Arc::new(DeleteGateway{fail:false});
+        let empty="접수에 사용할 판매 경로가 없습니다.";
+        let settings="판매 경로 설정 열기";
+        let old="접수에 표시할 판매 경로가 없습니다. 설정에서 판매 경로를 등록하고 접수창 표시를 켜세요.";
+        let draw=|app:&mut BandoEgui,events:Vec<egui::Event>|ctx.run(egui::RawInput{
+            screen_rect:Some(Rect::from_min_size(egui::Pos2::ZERO,egui::vec2(1000.0,600.0))),
+            events,..Default::default()
+        },|ctx|{
+            egui::CentralPanel::default().show(ctx,|ui|app.source_section(ui,410.0));
+            floating_notice::show(ctx);
+        });
+        let contains=|out:&egui::FullOutput,text:&str|!painted_text_rects(out,text).is_empty();
+        assert!(!contains(&draw(&mut app,vec![]),empty),"metadata is still loading");
         app.reception_metadata_ready=true;
-        assert!(!contains(&draw(&mut app,false)),"not painted inside the source section");
-        assert!((0..4).any(|_|contains(&draw(&mut app,true))),"the missing route produces a toast");
-        floating_notice::clear_source(&ctx,"reception.route.unavailable");
-        assert!(!contains(&draw(&mut app,true)),"unchanged state does not recreate the toast");
-        app.business_directory=serde_json::json!({"settings":{
-            "businessProfiles":[{"id":"b","active":true}],
-            "salesChannels":[{"id":"c","name":"검증용 경로","active":true,
-                "showInReception":true,"businessId":"b","platform":"오프라인",
-                "policy":{"version":2,"transactionType":"B2C","fulfillmentMethod":"PICKUP",
-                    "pricing":"RETAIL_PRICE","sender":null,"freight":null,
-                    "vat":{"enabled":false,"rateBps":1000}}}]
-        }});
-        assert_eq!(intake_routes(&app.business_directory).len(),1);
-        assert!(!contains(&draw(&mut app,true)),"configured route clears the condition");
+        app.business_directory=serde_json::json!({"settings":{"salesChannels":[
+            {"id":"c","name":"검증용 경로","active":true,"showInReception":true,
+             "intakeSources":["kakao"],"registrationMethods":["direct"],
+             "policy":{"version":2,"transactionType":"B2C","orderType":"RETAIL","fulfillmentMethods":["PICKUP"],
+                 "pricing":"RETAIL_PRICE","sender":null,"freight":null,
+                 "vat":{"enabled":false,"rateBps":1000}}}
+        ]}});
+        let out=draw(&mut app,vec![]);
+        assert_eq!(app.intake_method,IntakeMethod::Direct);
+        assert!(contains(&out,"검증용 경로"));
+        assert!(!contains(&out,empty));
+        let clipboard=painted_text_rects(&out,IntakeMethod::LABELS[0])[0].0.center();
+        let click=|app:&mut BandoEgui,pos:egui::Pos2|{
+            let button=|pressed|egui::Event::PointerButton{
+                pos,button:egui::PointerButton::Primary,pressed,modifiers:egui::Modifiers::NONE};
+            draw(app,vec![egui::Event::PointerMoved(pos),button(true)]);
+            draw(app,vec![button(false)])
+        };
+        click(&mut app,clipboard);
+        assert_eq!(app.intake_method,IntakeMethod::Direct,"disabled tab must not select");
+        app.business_directory["settings"]["salesChannels"][0]["registrationMethods"]=serde_json::json!(["clipboard"]);
+        app.source_editing=true;
+        draw(&mut app,vec![]);
+        assert_eq!(app.intake_method,IntakeMethod::Direct,"do not switch while editing");
+        app.source_editing=false;
+        draw(&mut app,vec![]);
+        assert_eq!(app.intake_method,IntakeMethod::Clipboard);
         app.business_directory["settings"]["salesChannels"][0]["showInReception"]=false.into();
-        assert!((0..4).any(|_|contains(&draw(&mut app,true))),"a newly missing route can notify again");
+        let out=draw(&mut app,vec![]);
+        assert!(contains(&out,empty));
+        assert!(contains(&out,settings));
+        assert!(!contains(&out,old));
+        let pos=painted_text_rects(&out,settings)[0].0.center();
+        let button=|pressed|egui::Event::PointerButton{
+            pos,button:egui::PointerButton::Primary,pressed,modifiers:egui::Modifiers::NONE};
+        draw(&mut app,vec![egui::Event::PointerMoved(pos),button(true)]);
+        draw(&mut app,vec![button(false)]);
+        assert!(app.page==Page::Settings);
+        assert!(app.settings_view.as_ref().unwrap().selected_tab_for_test()==settings_view::SettingsTab::Channels);
     }
 
     #[test]
