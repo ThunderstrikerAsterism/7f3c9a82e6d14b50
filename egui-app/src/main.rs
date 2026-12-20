@@ -1537,6 +1537,87 @@ impl Default for BandoEgui {
     }
 }
 
+// Approved 02 header: a 54pt block inside the unchanged 62pt bar.
+const NAV_BRAND_ART: [Vec2; 2] = [egui::vec2(70.0, 48.0), egui::vec2(113.0, 42.0)];
+const NAV_BRAND_WIDTH: f32 = NAV_BRAND_ART[0].x + NAV_BRAND_ART[1].x + theme::SPACE_8 * 3.0;
+const NAV_BRAND_FILTER: egui::TextureOptions =
+    egui::TextureOptions::LINEAR.with_mipmap_mode(Some(egui::TextureFilter::Linear));
+const NAV_BRAND_TEXTURES: [(&str, &[u8]); 2] = [
+    ("asterism-mark", include_bytes!("../assets/branding/Asterism-Nav-Mark-2x.png")),
+    ("asterism-wordmark", include_bytes!("../assets/branding/Asterism-Nav-Wordmark-2x.png")),
+];
+
+fn navigation_brand_rects(slot: Rect) -> (Rect, [Rect; 2]) {
+    let block = Rect::from_center_size(slot.center(), egui::vec2(NAV_BRAND_WIDTH, 54.0));
+    let mut x = block.left() + theme::SPACE_8;
+    let art = NAV_BRAND_ART.map(|size| {
+        let rect = Rect::from_center_size(egui::pos2(x + size.x * 0.5, block.center().y), size);
+        x += size.x + theme::SPACE_8;
+        rect
+    });
+    (block, art)
+}
+
+#[cfg(test)]
+mod navigation_brand_tests {
+    use super::*;
+
+    #[test]
+    fn approved_brand_block_and_art_are_centered_in_existing_header() {
+        let slot = Rect::from_min_size(egui::pos2(16.0, 0.0), egui::vec2(NAV_BRAND_WIDTH, theme::HEADER_HEIGHT));
+        let (block, [mark, wordmark]) = navigation_brand_rects(slot);
+        assert_eq!(theme::HEADER_HEIGHT, 62.0);
+        assert_eq!(block.height(), 54.0);
+        assert_eq!(block.top() - slot.top(), 4.0);
+        assert_eq!(slot.bottom() - block.bottom(), 4.0);
+        assert_eq!(mark.size(), egui::vec2(70.0, 48.0));
+        assert_eq!(wordmark.size(), egui::vec2(113.0, 42.0));
+        assert_eq!(mark.center().y, slot.center().y);
+        assert_eq!(wordmark.center().y, slot.center().y);
+        assert_eq!(mark.left() - block.left(), 8.0);
+        assert_eq!(wordmark.left() - mark.right(), 8.0);
+        assert_eq!(block.right() - wordmark.right(), 8.0);
+    }
+
+    #[test]
+    fn production_header_paints_the_approved_block_and_real_artwork() {
+        use crate::ui_test_support::{painted_text_rects, test_context};
+
+        let ctx = test_context();
+        let mut app = BandoEgui::default();
+        app.brand_textures = Some(NAV_BRAND_TEXTURES.map(|(name, bytes)| {
+            let png = eframe::icon_data::from_png_bytes(bytes).expect("checked-in PNG");
+            let image = egui::ColorImage::from_rgba_unmultiplied(
+                [png.width as usize, png.height as usize], &png.rgba,
+            );
+            ctx.load_texture(name, image, NAV_BRAND_FILTER)
+        }));
+        let textures = app.brand_textures.as_ref().unwrap().each_ref().map(|texture| texture.id());
+        let screen = Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1920.0, 1080.0));
+        let draw = || egui::RawInput { screen_rect: Some(screen), ..Default::default() };
+        let _ = ctx.run(draw(), |ctx| app.top_bar(ctx));
+        let output = ctx.run(draw(), |ctx| app.top_bar(ctx));
+        let blocks: Vec<_> = output.shapes.iter().filter_map(|clipped| match &clipped.shape {
+            egui::Shape::Rect(shape) if shape.fill == egui::Color32::from_gray(0x29)
+                && shape.rect.height() == 54.0 => Some(shape.rect),
+            _ => None,
+        }).collect();
+        assert_eq!(blocks, vec![Rect::from_min_size(egui::pos2(16.0, 4.0), egui::vec2(207.0, 54.0))]);
+        let image_rects = textures.map(|id| {
+            let items: Vec<_> = output.shapes.iter().filter_map(|clipped| match &clipped.shape {
+                egui::Shape::Mesh(mesh) if mesh.texture_id == id => Some(mesh.calc_bounds()),
+                _ => None,
+            }).collect();
+            assert_eq!(items.len(), 1);
+            items[0]
+        });
+        assert_eq!(image_rects[0], Rect::from_min_size(egui::pos2(24.0, 7.0), egui::vec2(70.0, 48.0)));
+        assert_eq!(image_rects[1], Rect::from_min_size(egui::pos2(102.0, 10.0), egui::vec2(113.0, 42.0)));
+        assert!(painted_text_rects(&output, Page::Reception.label()).iter()
+            .any(|(rect, clip)| rect.left() > blocks[0].right() && clip.contains_rect(*rect)));
+    }
+}
+
 impl BandoEgui {
     fn with_layout(layout:layout::LayoutState)->Self{
         Self {
@@ -6950,13 +7031,6 @@ fn vat_recipient_list_height(count:usize,work_area_height:f32)->f32{
                     Layout::left_to_right(Align::Center),
                     |bar| {
                         crate::ui_layout::apply_spacing_role(bar,crate::ui_layout::SpacingRole::Toolbar);
-                        // Both PNGs retain their original transparency. The UVs
-                        // remove only the blank margins when drawing the header.
-                        let logos=[
-                            (egui::vec2(38.0,38.0*638.0/927.0),[48.0/1023.0,162.0/1025.0,975.0/1023.0,800.0/1025.0]),
-                            (egui::vec2(26.0*775.0/288.0,26.0),[13.0/801.0,57.0/401.0,788.0/801.0,345.0/401.0]),
-                        ];
-                        let brand_width=logos[0].0.x+theme::SPACE_8+logos[1].0.x;
                         // The native window owner schedules minimum-size
                         // changes. Measure the current logical header only
                         // when that owner needs to refresh the constraint.
@@ -6966,7 +7040,7 @@ fn vat_recipient_list_height(count:usize,work_area_height:f32)->f32{
                             // Shared strip width reserves both caption weights.
                             let margin=theme::navigation_header_frame().inner_margin;
                             let header_width=f32::from(margin.left)+f32::from(margin.right)
-                                +brand_width+theme::SPACE_12
+                                +NAV_BRAND_WIDTH+theme::SPACE_12
                                 +menu_width
                                 +bar.spacing().item_spacing.x*3.0
                                 +crate::button::header_actions_min_width(bar);
@@ -6974,17 +7048,15 @@ fn vat_recipient_list_height(count:usize,work_area_height:f32)->f32{
                             Vec2::new(minimum,MIN_WINDOW_HEIGHT)
                         });
                         let (_, brand_slot) = bar.shared_allocate_space(Vec2::new(
-                            brand_width,
+                            NAV_BRAND_WIDTH,
                             theme::HEADER_HEIGHT,
                         ));
-                        if let Some(textures)=&self.brand_textures{
-                            let mut x=brand_slot.left();
-                            for (texture,(size,[left,top,right,bottom])) in textures.iter().zip(logos){
-                                let rect=Rect::from_center_size(
-                                    egui::pos2(x+size.x*0.5,brand_slot.center().y),size);
-                                let uv=Rect::from_min_max(egui::pos2(left,top),egui::pos2(right,bottom));
-                                bar.painter().image(texture.id(),rect,uv,theme::image_tint());
-                                x+=size.x+theme::SPACE_8;
+                        let (brand_block, art) = navigation_brand_rects(brand_slot);
+                        bar.painter().add(theme::navigation_brand_frame().paint(brand_block));
+                        if let Some(textures) = &self.brand_textures {
+                            let uv = Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0));
+                            for (texture, rect) in textures.iter().zip(art) {
+                                bar.painter().image(texture.id(), rect, uv, theme::image_tint());
                             }
                         }
                         let brand_drag_rect=Rect::from_min_max(
@@ -12843,13 +12915,12 @@ fn main() -> eframe::Result<()> {
         Ok(icon)=>icon,
         Err(error)=>startup_failure("프로그램 리소스를 불러오지 못했습니다. 설치 상태를 확인해 주세요.",&error.to_string()),
     };
-    let app_icon=load_brand_asset(include_bytes!("../assets/branding/Asterism-Icon.png"));
-    let brand_images=[
-        ("asterism-mark",include_bytes!("../assets/branding/Asterism-Mark.png").as_slice()),
-        ("asterism-wordmark",include_bytes!("../assets/branding/Asterism-Wordmark.png").as_slice()),
-    ].map(|(name,bytes)|{
-        let image=load_brand_asset(bytes);
-        (name,egui::ColorImage::from_rgba_unmultiplied([image.width as usize,image.height as usize],&image.rgba))
+    // Use a prefiltered window icon instead of letting Windows decimate the 1024px master.
+    let app_icon = load_brand_asset(include_bytes!("../assets/branding/Asterism-Window-Icon.png"));
+    // Prefiltered at 2x; the renderer filters the same texture at any display scale.
+    let brand_images = NAV_BRAND_TEXTURES.map(|(name, bytes)| {
+        let image = load_brand_asset(bytes);
+        (name, egui::ColorImage::from_rgba_unmultiplied([image.width as usize, image.height as usize], &image.rgba))
     });
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
@@ -12870,8 +12941,8 @@ fn main() -> eframe::Result<()> {
             ui_effects::set_level(&cc.egui_ctx,window_state::load_effect_level());
             holiday_calendar::initialize(&cc.egui_ctx);
             address_service::initialize(&cc.egui_ctx);
-            let brand_textures=brand_images.map(|(name,image)|
-                cc.egui_ctx.load_texture(name,image,egui::TextureOptions::LINEAR));
+            let brand_textures = brand_images.map(|(name, image)|
+                cc.egui_ctx.load_texture(name, image, NAV_BRAND_FILTER));
             // Seed the autosave worker once. Keystrokes only transmit the
             // active draft's source delta, never all saved draft projections.
             let autosave = source_autosave::SourceAutosave::new(
