@@ -113,7 +113,7 @@ impl InterviewAnswers{
 
 fn interview_boolean(ui:&mut Ui,id:&str,prefix:&str,question:&str,current:Option<bool>,labels:[String;2])->Option<bool>{
     let mut value=match current{Some(false)=>"no",Some(true)=>"yes",None=>""}.to_owned();
-    super::interview_dropdown(ui,id,prefix,question,&mut value,&[("no".into(),labels[0].clone()),("yes".into(),labels[1].clone())]);
+    super::interview_dropdown(ui,id,prefix,question,&mut value,&[("no".into(),labels[0].clone()),("yes".into(),labels[1].clone())],None);
     match value.as_str(){"no"=>Some(false),"yes"=>Some(true),_=>None}
 }
 fn interview_controls(ui:&mut Ui,policy:&mut Value,preview:&mut VatExampleDisclosure,answers:&mut InterviewAnswers,freight:bool,editing:bool){

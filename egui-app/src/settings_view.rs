@@ -280,9 +280,9 @@ fn interview_agency_uses_recognized_sender_without_invalid_reference(){
     assert!(row.get("senderId").is_none());
     bando_data_access::validate_channel_policy_refs(&settings,&row).unwrap();
 }
-fn interview_dropdown(ui:&mut Ui,id:&str,prefix:&str,question:&str,selected:&mut String,choices:&[(String,String)]){
+fn interview_dropdown(ui:&mut Ui,id:&str,prefix:&str,question:&str,selected:&mut String,choices:&[(String,String)],unavailable:Option<&str>){
     let caption=choices.iter().find(|(key,_)|key==selected).map(|(_,name)|name.as_str()).unwrap_or(question);
-    let width=choices.iter().map(|(_,text)|text.as_str()).chain(std::iter::once(question)).map(|text|
+    let width=choices.iter().map(|(_,text)|text.as_str()).chain(std::iter::once(question)).chain(unavailable).map(|text|
         typography::management_control_text_galley(ui,text,theme::text_ink(theme::TextRole::Value,theme::TextState::Normal)).size().x
     ).fold(0.0,f32::max)+2.0*theme::SPACE_24;
     let room=ui.available_width();
@@ -294,8 +294,17 @@ fn interview_dropdown(ui:&mut Ui,id:&str,prefix:&str,question:&str,selected:&mut
         settings_layout::selection_sentence(ui,if wrap{""}else{prefix},"",|line|{
             let width=width.min(line.available_width());
             crate::dropdown::management_dropdown(line,caption,width,true,|menu|{
+                let render_option=|ui:&mut Ui,value:&mut String,key:String,label:&str|{
+                    crate::dropdown::management_dropdown_option(ui,value,key,label);
+                };
+                if let Some(label)=unavailable{
+                    menu.add_enabled_ui(false,|disabled|{
+                        let mut unused=String::new();
+                        render_option(disabled,&mut unused,label.to_owned(),label);
+                    });
+                }
                 for (key,name) in choices{
-                    crate::dropdown::management_dropdown_option(menu,selected,key.clone(),name);
+                    render_option(menu,selected,key.clone(),name);
                 }
             });
         });
@@ -328,9 +337,10 @@ fn show_intake_sources(ui:&mut Ui,modal:&mut ChannelModal){
     let inferred=interview_intake_kind(&selected);
     let mut kind=if modal.intake_kind.is_empty(){inferred.to_owned()}else{modal.intake_kind.clone()};
     let previous=kind.clone();
-    interview_dropdown(ui,"channel-intake-kind","이 경로의 주문은","어디에서 받나요?",&mut kind,
-        &[("mall".into(),"쇼핑몰 주문 내역에서 확인합니다.".into()),
-          ("direct".into(),"거래처나 고객에게 직접 받습니다.".into())]);
+    let mall_placeholder="쇼핑몰 주문 내역에서 확인합니다. (미구현)";
+    let prompt=if kind=="mall"{mall_placeholder}else{"어디에서 받나요?"};
+    interview_dropdown(ui,"channel-intake-kind","이 경로의 주문은",prompt,&mut kind,
+        &[("direct".into(),"거래처나 고객에게 직접 받습니다.".into())],Some(mall_placeholder));
     let mut changed=kind!=previous;
     if changed{
         selected.retain(|key|interview_is_mall(key)==(kind=="mall"));
@@ -340,67 +350,62 @@ fn show_intake_sources(ui:&mut Ui,modal:&mut ChannelModal){
             for key in ["mallId","shopNo","onlineMallName"]{modal.row.as_object_mut().expect("channel row").remove(key);}
         }
     }
-    let lines=if ui.available_width()>=350.0{4.0}else{7.0};
-    let slot=egui::vec2(ui.available_width(),lines*(theme::INPUT_HEIGHT+theme::SPACE_8));
     let mut mall_ready=false;
     let mut all=false;
-    crate::ui_layout::fixed_row(ui,slot,Layout::top_down(Align::Min),|ui|{
-        if kind=="direct"{
-            crate::popup::interview_multi_title(ui,"어떤 방법으로 주문을 받나요?");
-            let columns=if ui.available_width()>=350.0{2}else{1};
-            for group in INTERVIEW_DIRECT_SOURCES.chunks(columns){
-                ui.columns(columns,|columns|{
-                    for (column,(key,caption)) in columns.iter_mut().zip(group.iter().copied()){
-                        let matches=|source:&str|source==key||key=="paper"&&interview_paper_source(source)||key=="in_person"&&source=="offline";
-                        let mut checked=selected.iter().any(|source|matches(source));
-                        if crate::checkbox::checkbox(column,&mut checked,caption,true).changed(){
-                            changed=true;
-                            if checked{selected.push(key.into());}else{selected.retain(|source|!matches(source));}
-                        }
+    crate::popup::modal_form_row_spacing(ui);
+    if kind=="direct"{
+        crate::popup::interview_multi_title(ui,"어떤 방법으로 주문을 받나요?");
+        let columns=if ui.available_width()>=350.0{2}else{1};
+        for group in INTERVIEW_DIRECT_SOURCES.chunks(columns){
+            ui.columns(columns,|columns|{
+                for (column,(key,caption)) in columns.iter_mut().zip(group.iter().copied()){
+                    let matches=|source:&str|source==key||key=="paper"&&interview_paper_source(source)||key=="in_person"&&source=="offline";
+                    let mut checked=selected.iter().any(|source|matches(source));
+                    if crate::checkbox::checkbox(column,&mut checked,caption,true).changed(){
+                        changed=true;
+                        if checked{selected.push(key.into());}else{selected.retain(|source|!matches(source));}
                     }
-                });
-            }
-            all=INTERVIEW_DIRECT_SOURCES.iter().all(|(key,_)|
-                selected.iter().any(|source|source==key||*key=="paper"&&interview_paper_source(source)||*key=="in_person"&&source=="offline"));
-        }else if kind=="mall"{
-            let mut mall=selected.first().cloned().unwrap_or_default();
-            let old=mall.clone();
-            let malls=INTERVIEW_MALLS.map(|(key,label)|(key.to_owned(),label.to_owned()));
-            interview_dropdown(ui,"channel-online-mall","온라인 주문은","어느 쇼핑몰에서 받나요?",&mut mall,&malls);
-            if mall!=old{
-                selected=vec![mall.clone()];
-                for key in ["mallId","shopNo","onlineMallName"]{modal.row.as_object_mut().expect("channel row").remove(key);}
+                }
+            });
+        }
+        all=INTERVIEW_DIRECT_SOURCES.iter().all(|(key,_)|
+            selected.iter().any(|source|source==key||*key=="paper"&&interview_paper_source(source)||*key=="in_person"&&source=="offline"));
+    }else if kind=="mall"{
+        let mut mall=selected.first().cloned().unwrap_or_default();
+        let old=mall.clone();
+        let malls=INTERVIEW_MALLS.map(|(key,label)|(key.to_owned(),label.to_owned()));
+        interview_dropdown(ui,"channel-online-mall","온라인 주문은","어느 쇼핑몰에서 받나요?",&mut mall,&malls,None);
+        if mall!=old{
+            selected=vec![mall.clone()];
+            for key in ["mallId","shopNo","onlineMallName"]{modal.row.as_object_mut().expect("channel row").remove(key);}
+            changed=true;
+        }
+        if mall=="online"{
+            let mut name=field(&modal.row,"onlineMallName");
+            if settings_layout::form_text_controls(ui,"쇼핑몰 이름",FieldRow::Editor,FormTextRole::Full,&mut name,false).changed(){
+                modal.row["onlineMallName"]=json!(name.trim());
                 changed=true;
             }
-            if mall=="online"{
-                let mut name=field(&modal.row,"onlineMallName");
-                if settings_layout::form_text_controls(ui,"쇼핑몰 이름",FieldRow::Editor,FormTextRole::Full,&mut name,false).changed(){
-                    modal.row["onlineMallName"]=json!(name.trim());
+        }
+        if mall=="cafe24"{
+            for (key,label) in [("mallId","카페24 쇼핑몰 ID"),("shopNo","카페24 멀티쇼핑몰 번호")]{
+                let mut value=field(&modal.row,key);
+                if settings_layout::form_text_controls(ui,label,FieldRow::Editor,FormTextRole::Full,&mut value,false).changed(){
+                    modal.row[key]=json!(value.trim());
                     changed=true;
                 }
             }
-            if mall=="cafe24"{
-                for (key,label) in [("mallId","카페24 쇼핑몰 ID"),("shopNo","카페24 멀티쇼핑몰 번호")]{
-                    let mut value=field(&modal.row,key);
-                    if settings_layout::form_text_controls(ui,label,FieldRow::Editor,FormTextRole::Full,&mut value,false).changed(){
-                        modal.row[key]=json!(value.trim());
-                        changed=true;
-                    }
-                }
-            }
-            mall_ready=!mall.is_empty()&&(mall!="online"||!field(&modal.row,"onlineMallName").is_empty());
         }
-    });
+        mall_ready=!mall.is_empty()&&(mall!="online"||!field(&modal.row,"onlineMallName").is_empty());
+    }
     if changed{
         modal.row["platform"]=json!(if kind=="mall"{selected.first().map(String::as_str).unwrap_or("")}else{"order_document"});
         modal.row["intakeSources"]=json!(selected);
         modal.intake_committed=mall_ready||all;
     }
-    crate::ui_layout::fixed_row(ui,egui::vec2(ui.available_width(),theme::INPUT_HEIGHT+theme::SPACE_8),Layout::top_down(Align::Min),|ui|{
-        if kind=="direct"{
-            crate::ui_layout::interview_multiselect_footer(ui,&mut modal.intake_committed,!selected.is_empty());
-        }
-    });
+    if kind=="direct"{
+        crate::ui_layout::interview_multiselect_footer(ui,&mut modal.intake_committed,!selected.is_empty());
+    }
 }
 fn show_registration_methods(ui:&mut Ui,modal:&mut ChannelModal,editing:bool){
     let row=&mut modal.row;
@@ -428,7 +433,7 @@ fn show_interview_price(ui:&mut Ui,row:&mut Value,settings:&Value)->bool{
     choices.push(("MANUAL_QUOTE".into(),"주문마다 견적을 내서 정합니다.".into()));
     // Existing CLIENT_TIER rows keep their pricing unless the operator changes it.
     let question=if before=="CLIENT_TIER"{"기존 거래처별 단가를 유지합니다."}else{"어떻게 정하나요?"};
-    interview_dropdown(ui,"channel-price-interview","상품 가격은",question,&mut selected,&choices);
+    interview_dropdown(ui,"channel-price-interview","상품 가격은",question,&mut selected,&choices,None);
     let changed=selected!=before;
     if changed{
         let previous_special=row["policy"]["pricing"].get("respectClientSpecialPrices").cloned();
@@ -453,7 +458,7 @@ fn show_interview_account(ui:&mut Ui,row:&mut Value,accounts:&[Value]){
     let mut choices=accounts.iter().filter(|account|account["active"]!=false&&account_complete(account))
         .map(|account|(field(account,"id"),format!("{} 계좌로 받습니다.",account_display(account)))).collect::<Vec<_>>();
     if !selected.is_empty(){choices.insert(0,(String::new(),"주문에서 정합니다.".into()));}
-    interview_dropdown(ui,"channel-account-interview","주문 대금은","어느 계좌로 받나요?",&mut selected,&choices);
+    interview_dropdown(ui,"channel-account-interview","주문 대금은","어느 계좌로 받나요?",&mut selected,&choices,None);
     if selected!=before{row["accountId"]=json!(selected);}
 }
 fn show_interview_names(ui:&mut Ui,row:&mut Value){
@@ -1261,9 +1266,11 @@ fn channel_location_controls(ui:&mut Ui,row:&mut Value,locations:&[Value],
         }
     }
     if !editing&&!*committed&&!included.is_empty(){
+        crate::popup::modal_framed_table_followup(ui);
         *committed=crate::button::action(ui,"선택 완료",ButtonRole::Standard,true).clicked();
     }
     if (editing||*committed)&&included.len()>1{
+        crate::popup::modal_framed_table_followup(ui);
         let choices=active.iter().filter(|location|included.contains(&field(location,"id")))
             .map(|location|{
                 let name=field(location,"name");
@@ -1271,7 +1278,7 @@ fn channel_location_controls(ui:&mut Ui,row:&mut Value,locations:&[Value],
             }).chain(std::iter::once(("per-order".into(),"출고지를 주문마다 고릅니다.".into()))).collect::<Vec<_>>();
         let mut answer=if *default_answered{if primary.is_empty(){"per-order".into()}else{primary.clone()}}else{String::new()};
         let old=answer.clone();
-        interview_dropdown(ui,"channel-default-location","새 주문을 등록할 때,","어느 출고지를 미리 선택해 둘까요?",&mut answer,&choices);
+        interview_dropdown(ui,"channel-default-location","이 판매 경로로 새 주문을 등록할 때,","어느 출고지를 미리 선택해 둘까요?",&mut answer,&choices,None);
         if answer!=old{
             *default_answered=true;
             primary=if answer=="per-order"{String::new()}else{answer};
@@ -1333,8 +1340,8 @@ fn show_channel_free_parcel_controls(ui:&mut Ui,row:&mut Value,answered:&mut boo
     }
     let mut selected=if *answered{if enabled{"on"}else{"off"}}else{""}.to_owned();
     let previous=selected.clone();
-    interview_dropdown(ui,"channel-free-parcel","택배로 보낼 때","일정 금액 이상이면 무료인가요?",&mut selected,
-        &[("off".into(),"무료배송 조건이 없습니다.".into()),("on".into(),"일정 금액 이상이면 무료입니다.".into())]);
+    interview_dropdown(ui,"channel-free-parcel","택배로 보낼 때","상품 합계가 일정 금액 이상이면 택배비가 무료인가요?",&mut selected,
+        &[("off".into(),"무료배송 조건이 없습니다.".into()),("on".into(),"상품 합계가 일정 금액 이상이면 택배비가 무료입니다.".into())],None);
     if selected!=previous{
         *answered=true;
         let next=selected=="on";
@@ -2442,7 +2449,7 @@ impl SettingsView{
                                    let before=kind.clone();
                                     let choices=INTERVIEW_ROUTE_CHOICES.iter().map(|(key,label,_)|
                                         (key.to_string(),label.to_string())).collect::<Vec<_>>();
-                                    interview_dropdown(ui,"channel-kind-interview","이 판매 경로에서는","누구와 거래하나요?",&mut kind,&choices);
+                                    interview_dropdown(ui,"channel-kind-interview","이 판매 경로에서는","누구와 거래하나요?",&mut kind,&choices,None);
                                     if kind!=before{
                                         modal.pending_direct_tariff=false;
                                         if !channel_current_policy(&modal.row){modal.row["policy"]=ChannelModal::new().row["policy"].clone();}

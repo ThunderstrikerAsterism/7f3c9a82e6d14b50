@@ -1721,20 +1721,23 @@ pub(crate) mod general_screen_geometry_tests {
         };
         assert!(painted_text_rects(&sources,"카카오톡으로 받습니다.").is_empty());
         click(&mut page,"어디에서 받나요?");
-        click(&mut page,"쇼핑몰 주문 내역에서 확인합니다.");
-        assert_persistent(&draw(&mut page,vec![]).0);
-        click(&mut page,"어느 쇼핑몰에서 받나요?");
-        click(&mut page,"카페24 자사몰에서 받습니다.");
-        let (shop,_)=draw(&mut page,vec![]);
-        assert_persistent(&shop);
-        assert!(painted_text_rects(&shop,"카카오톡으로 받습니다.").is_empty());
-        assert!(!painted_text_rects(&shop,"주문 파일을 불러옵니다.").is_empty());
-        click(&mut page,"카페24 자사몰에서 받습니다.");
-        click(&mut page,"쿠팡에서 받습니다.");
-        assert_eq!(page.geometry_current_channel_state().1.unwrap().1["intakeSources"],serde_json::json!(["coupang"]));
-        click(&mut page,"쇼핑몰 주문 내역에서 확인합니다.");
+        click(&mut page,"쇼핑몰 주문 내역에서 확인합니다. (미구현)");
+        let (unavailable,_)=draw(&mut page,vec![]);
+        assert_persistent(&unavailable);
+        assert!(painted_text_rects(&unavailable,"어느 쇼핑몰에서 받나요?").is_empty());
+        assert!(painted_text_rects(&unavailable,"주문 파일을 불러옵니다.").is_empty());
+        assert!(!painted_text_rects(&unavailable,"거래처나 고객에게 직접 받습니다.").is_empty(),"disabled row neither selects nor closes the menu");
         click(&mut page,"거래처나 고객에게 직접 받습니다.");
-        assert!(painted_text_rects(&draw(&mut page,vec![]).0,"어느 쇼핑몰에서 받나요?").is_empty());
+        let (direct,_)=draw(&mut page,vec![]);
+        assert_persistent(&direct);
+        let text_rect=|label:&str|painted_text_rects(&direct,label)[0].0;
+        let first=text_rect("카카오톡으로 받습니다.");
+        let next=text_rect("전화로 받습니다.");
+        let last=text_rect("종이 발주서나 쪽지로 받습니다.");
+        let footer=text_rect("선택 완료");
+        for gap in [next.top()-first.bottom(),last.top()-next.bottom(),footer.top()-last.bottom()]{
+            assert!((7.0..=25.0).contains(&gap),"checkbox/list footer gap must be visible and compact: {gap}");
+        }
         click(&mut page,"카카오톡으로 받습니다.");
         click(&mut page,"휴대전화 문자로 받습니다.");
         assert_eq!(page.geometry_current_channel_state().1.unwrap().1["intakeSources"],serde_json::json!(["kakao","sms"]));

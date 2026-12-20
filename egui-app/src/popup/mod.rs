@@ -1206,6 +1206,12 @@ pub(crate) fn modal_form_row_spacing(ui:&mut Ui){
     ui.spacing_mut().item_spacing.y=theme::SPACING;
 }
 
+/// A framed table owns zero spacing through its bottom edge. Add the
+/// standard form gap before the next control without moving the frame.
+pub(crate) fn modal_framed_table_followup(ui:&mut Ui){
+    ui.add_space(theme::SPACE_8);
+}
+
 /// Full-width compact label/input pair, used by dense record editors.
 pub(crate) fn modal_compact_text_field(
     ui:&mut Ui,label:&str,value:&mut String,hint:&str
