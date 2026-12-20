@@ -2030,6 +2030,12 @@ pub(crate) mod general_screen_geometry_tests {
         let saved=rows.clone();
         page.geometry_reopen_last_current_channel();
         for _ in 0..4{let _=draw(&mut page,vec![]);}
+        let (edited,_)=draw(&mut page,vec![]);
+        assert!(!painted_text_rects(&edited,"상세 관리").is_empty());
+        for removed in ["접수창에서 숨기기","접수창에 표시"]{
+            assert!(painted_text_rects(&edited,removed).is_empty(),"removed editor action: {removed}");
+        }
+        assert_eq!(page.geometry_current_channel_state().1.unwrap().1["showInReception"],true);
         click(&mut page,"4  이름 설정");
         assert_eq!(page.geometry_current_channel_state().1.unwrap().0,3);
         click(&mut page,"1  주문 접수");
@@ -2603,9 +2609,7 @@ pub(crate) mod general_screen_geometry_tests {
         use crate::ui_test_support::{begin_component_geometry,finish_component_geometry,assert_registry_actions};
         // Exercise all five real registry routes, not the old empty fixture.
         let mut registry_width:Option<f32>=None;
-        // The approved channel list includes the fifth reception-visibility
-        // data column. Exercise its native click and the blank-space case too.
-        for (tab,buttons,data_columns) in [(1,0,3),(2,2,3),(3,0,4),(4,0,5),(7,0,4)]{
+        for (tab,buttons,data_columns) in [(1,0,3),(2,2,3),(3,0,4),(4,0,4),(7,0,4)]{
             let mut heights=std::collections::BTreeMap::new();
             let cases=[(1400.0,2,1.0,false,0),(1400.0,10,1.0,false,0),
                 (1400.0,11,1.0,false,0),(1400.0,2,1.5,true,2),
@@ -2646,6 +2650,11 @@ pub(crate) mod general_screen_geometry_tests {
                     let registry=samples.iter().filter(|s|s.registry.is_some()).collect::<Vec<_>>();
                     if frame<2{continue;}
                     let visible=assert_registry_actions(&output,&samples);
+                    if tab==4&&frame==3{
+                        let painted=|label|crate::ui_test_support::painted_text_rects(&output,label);
+                        assert!(!painted("판매 경로 명칭").is_empty(),"sales route registry header must be visible");
+                        assert!(painted("접수창").is_empty(),"sales route registry has no reception column");
+                    }
                     let saves=samples.iter().filter(|s|s.role=="settings card save").collect::<Vec<_>>();
                     assert_eq!(saves.len(),1,"one save inside the registry card, tab {tab}");
                     let save=saves[0];

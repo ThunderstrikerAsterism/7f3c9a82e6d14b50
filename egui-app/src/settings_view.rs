@@ -2446,8 +2446,8 @@ impl SettingsView{
                 }
             let [name_width,platform_width,business_width,origin_width]=theme::SETTINGS_CHANNEL_COLUMNS;
             settings_registry::detail_rows(form,settings_registry::Role::Channel,"channel-registry",
-                ["판매 경로 명칭","주문을 받는 곳","거래 형태","기본 출고지","접수창"],
-                crate::table::RegistryColumns::balanced_text([name_width,platform_width,business_width,origin_width,84.0],4).left_text_headings(),
+                ["판매 경로 명칭","주문을 받는 곳","거래 형태","기본 출고지"],
+                crate::table::RegistryColumns::balanced_text([name_width,platform_width,business_width,origin_width],4).left_text_headings(),
                 rows.len(),editable,None,|ui,cells,i,clicked|{
                     let row=&rows[i];let id=field(row,"id");let active=row["active"]!=false;
                     let origin=locations.as_array().into_iter().flatten().find(|r|r["id"]==row["defaultDispatchLocationId"])
@@ -2457,9 +2457,6 @@ impl SettingsView{
                     }else if crate::business_state::bando_first_install_template(row).is_some(){
                         format!("{} (설정 필요)",field(row,"name"))
                     }else if active{field(row,"name")}else{format!("{} (사용 중지)",field(row,"name"))};
-                    let visibility=if row["showInReception"]==true{
-                        if active{"표시"}else{"표시 대기"}
-                    }else if row["showInReception"]==false{"숨김"}else{"기존 방식"};
                     let sources=row["intakeSources"].as_array().map(|sources|sources.iter().filter_map(Value::as_str)
                         .map(|key|INTAKE_SOURCE_CHOICES.iter().find(|(known,_)|*known==key).map(|(_,label)|*label).unwrap_or(
                             if key=="online"{"다른 온라인 판매처"}else{"그 밖의 곳"}))
@@ -2467,7 +2464,7 @@ impl SettingsView{
                         .unwrap_or_else(||field(row,"platform"));
                      let kind=interview_order_type(row);
                      let purpose=INTERVIEW_ROUTE_CHOICES.iter().find(|(key,_,_)|*key==kind).map(|(_,_,name)|*name).unwrap_or_default();
-                     let values=[name,sources,purpose.to_owned(),origin,visibility.to_owned()];
+                     let values=[name,sources,purpose.to_owned(),origin];
                     for (j,value) in values.iter().enumerate(){
                         crate::table::registry_cell(ui,cells[j],value,
                             if active{typography::ManagementTableCellRole::Text}else{typography::ManagementTableCellRole::Muted},false,(&id,j));
@@ -2568,13 +2565,6 @@ impl SettingsView{
                                     sections.section("상세 관리",|ui|{
                                         let blocked=manage_blocked||original!=&modal.row;
                                         detail_action=permissions.draw(ui,blocked.then_some("현재 변경을 적용하거나 취소한 뒤 진행하세요."));
-                                        if original==&modal.row && !manage_blocked && original["active"]==true{
-                                            let was_visible=original["showInReception"]==true;
-                                           let action=if was_visible{"접수창에서 숨기기"}else{"접수창에 표시"};
-                                            if crate::button::action(ui,action,ButtonRole::Standard,true).clicked(){
-                                                modal.row["showInReception"]=json!(!was_visible);
-                                            }
-                                        }
                                     });
                                 }
                             }
