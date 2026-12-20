@@ -1089,13 +1089,13 @@ fn interview_reveal_changes_only_new_question_paint_and_respects_effect_level(){
                 ..Default::default()
             },|ctx|{
                 egui::TopBottomPanel::bottom("interview-test-footer").show(ctx,|ui|{
-                    rects[2]=ui.allocate_space(egui::vec2(180.0,30.0)).1;
+                    rects[2]=ui.shared_allocate_space(egui::vec2(180.0,30.0)).1;
                 });
                 egui::CentralPanel::default().show(ctx,|ui|{
                     for (index,drawn) in [true,show_new].into_iter().enumerate(){
                         if drawn{
                             ui.push_id(index,|ui|{
-                                let rect=ui.allocate_space(egui::vec2(180.0,40.0)).1;
+                                let rect=ui.shared_allocate_space(egui::vec2(180.0,40.0)).1;
                                 rects[index]=rect;
                                 opacity[index]=reveal_new_interview_panel(ui,rect,index==1,allow_effect);
                             });
@@ -1160,6 +1160,7 @@ impl ModalSectionStack<'_>{
         }))
     }
     pub(crate) fn interview_next(&mut self,enabled:bool,show_leading:bool,leading:impl FnOnce(&mut Ui))->bool{
+        let opacity=crate::ui_effects::interview_action_opacity(self.form.ui,"interview-next-reveal",enabled&&self.form.ui.is_enabled());
         if (!enabled&&!show_leading)||!self.form.ui.is_enabled(){return false;}
         self.form.ui.add_space(theme::SPACE_8);
         self.form.ui.shared_allocate_ui_with_layout(egui::vec2(self.content_width,theme::ACTION_STANDARD_HEIGHT),Layout::left_to_right(Align::Center),|ui|{
@@ -1168,7 +1169,7 @@ impl ModalSectionStack<'_>{
                     columns[0].with_layout(Layout::left_to_right(Align::Center),leading);
                 }
                 enabled&&columns[1].with_layout(Layout::right_to_left(Align::Center),|right|{
-                    crate::button::action(right,"다음",theme::ButtonRole::Progression,true).clicked()
+                    crate::ui_effects::reveal_paint(right,|right|(crate::button::action(right,"다음",theme::ButtonRole::Progression,true).clicked(),opacity))
                 }).inner
             })
         }).inner

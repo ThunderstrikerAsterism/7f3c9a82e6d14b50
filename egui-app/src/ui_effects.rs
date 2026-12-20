@@ -218,6 +218,60 @@ fn disclosure_opacity(ctx:&Context,id:egui::Id,open:bool)->f32{
     opacity
 }
 
+/// One-shot entrance for an available interview action. The caller is
+/// in charge of layout; this changes only the button paint.
+pub(crate) fn interview_action_opacity(ui:&egui::Ui,salt:&str,visible:bool)->f32{
+    let id=ui.make_persistent_id(salt);
+    let level=level(ui.ctx());
+    let duration=question_reveal_seconds(level);
+    let now=ui.input(|input|input.time);
+    let frame=ui.ctx().cumulative_frame_nr();
+    let opacity=ui.data_mut(|data|{
+        let previous=data.get_temp::<(u64,bool,EffectLevel,Option<f64>)>(id)
+            .filter(|previous|frame.saturating_sub(previous.0)<=1);
+        let mut started=if visible&&duration>0.0{
+            match previous{
+                None|Some((_,false,_,_))=>Some(now),
+                Some((_,true,old_level,started)) if old_level==level=>started,
+                _=>None,
+            }
+        }else{None};
+        let t=started.map_or(1.0,|start|progress(now,start,duration));
+        if t>=1.0{started=None;}
+        data.insert_temp(id,(frame,visible,level,started));
+        ease_out_cubic(t)
+    });
+    if opacity<1.0{ui.ctx().request_repaint();}
+    opacity
+}
+
+#[cfg(test)]
+#[test]
+fn interview_action_appearance_respects_modes_and_settles_without_restarting(){
+    for level in EffectLevel::ALL{
+        let ctx=Context::default();
+        set_level(&ctx,level);
+        let draw=|time,visible|{
+            let mut alpha=1.0;
+            let _=ctx.run(egui::RawInput{time:Some(time),..Default::default()},|ctx|{
+                egui::CentralPanel::default().show(ctx,|ui|{
+                    alpha=interview_action_opacity(ui,"appearance-test",visible);
+                });
+            });
+            alpha
+        };
+        assert_eq!(draw(0.0,false),1.0);
+        let first=draw(0.01,true);
+        let middle=draw(0.08,true);
+        if level==EffectLevel::Off{assert_eq!((first,middle),(1.0,1.0));}
+        else{assert_eq!(first,0.0);assert!(middle>0.0&&middle<1.0);}
+        assert_eq!(draw(0.5,true),1.0);
+        assert_eq!(draw(0.6,true),1.0);
+        assert_eq!(draw(0.7,false),1.0);
+        assert_eq!(draw(0.8,true),if level==EffectLevel::Off{1.0}else{0.0});
+    }
+}
+
 /// Apply opacity to this draw only. Never disable, move, clip, or duplicate
 /// the controls; in particular, their widget IDs and focus stay unchanged.
 pub(crate) fn reveal_paint<R>(ui:&mut egui::Ui,render:impl FnOnce(&mut egui::Ui)->(R,f32))->R{
@@ -285,7 +339,7 @@ fn disclosure_modes_preserve_focus_and_only_normal_changes_height_across_frames(
             let out=ctx.run(egui::RawInput{time:Some(time),screen_rect:Some(egui::Rect::from_min_size(egui::Pos2::ZERO,egui::vec2(1920.0,1080.0))),..Default::default()},|ctx|{
                 egui::CentralPanel::default().show(ctx,|ui|{
                     let render=|ui:&mut egui::Ui|{
-                        let (rect,_)=ui.allocate_exact_size(egui::vec2(100.0,100.0),egui::Sense::hover());
+                        let (rect,_)=crate::ui_layout::geometry::SharedAllocationExt::shared_allocate_exact_size(ui,egui::vec2(100.0,100.0),egui::Sense::hover());
                         ui.painter().rect_filled(rect,0.0,marker);
                         body=Some(rect);
                     };

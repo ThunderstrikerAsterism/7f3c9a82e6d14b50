@@ -86,7 +86,7 @@ struct ChannelModal{row:Value,opening_row:Option<Value>,confirm_discard:bool,#[c
     amount_manager:Option<crate::freight_manager::FreightManager>,amount_management_open:bool,
     pending_direct_tariff:bool,intake_committed:bool,intake_kind:String,registration_committed:bool,
     product_vat:settings_vat::InterviewAnswers, freight_vat:settings_vat::InterviewAnswers,
-    locations_committed:bool, default_location_answered:bool, free_parcel_answered:bool}
+    locations_committed:bool, default_location_answered:bool, free_parcel_answered:bool, free_parcel_minimum_confirmed:bool}
 // Clock time belongs to the draft's availability transition, never the
 // active tab. A fresh editor with all tabs available has no start time.
 #[cfg(test)]
@@ -130,7 +130,7 @@ impl ChannelModal{
             pending_direct_tariff:pending.as_deref()==Some(bando_data_access::native_rules::sales_channel_policy::LEGACY_DIRECT_ROUTE),intake_committed,intake_kind:String::new(),registration_committed:existing,
             product_vat:settings_vat::InterviewAnswers::new(existing),
             freight_vat:settings_vat::InterviewAnswers::new(existing),
-            locations_committed:existing,default_location_answered:existing,free_parcel_answered:existing};
+            locations_committed:existing,default_location_answered:existing,free_parcel_answered:existing,free_parcel_minimum_confirmed:existing};
         if let Some(key)=pending{
             // Prepare the existing editor draft, not the stored row. Cancel
             // retains the unconfigured registration and its stable identity.
@@ -426,7 +426,7 @@ fn show_intake_sources(ui:&mut Ui,modal:&mut ChannelModal,kind:&str){
         modal.intake_committed=mall_ready||all;
     }
     if kind=="direct"{
-        crate::ui_layout::interview_multiselect_footer(ui,&mut modal.intake_committed,!selected.is_empty());
+        crate::ui_layout::interview_multiselect_footer(ui,"channel-intake-complete",&mut modal.intake_committed,!selected.is_empty());
     }
 }
 fn show_registration_methods(ui:&mut Ui,modal:&mut ChannelModal,editing:bool){
@@ -445,7 +445,7 @@ fn show_registration_methods(ui:&mut Ui,modal:&mut ChannelModal,editing:bool){
             .filter_map(|(method,checked)|checked.then_some(method)).collect::<Vec<_>>());
         modal.registration_committed=selected.iter().all(|checked|*checked);
     }
-    if !editing{crate::ui_layout::interview_multiselect_footer(ui,&mut modal.registration_committed,selected.iter().any(|checked|*checked));}
+    if !editing{crate::ui_layout::interview_multiselect_footer(ui,"channel-registration-complete",&mut modal.registration_committed,selected.iter().any(|checked|*checked));}
 }
 
 fn show_interview_price(ui:&mut Ui,row:&mut Value,settings:&Value)->bool{
@@ -1274,7 +1274,7 @@ fn channel_locations_ready(modal:&ChannelModal)->bool{
 fn channel_free_parcel_ready(modal:&ChannelModal)->bool{
     let freight=&modal.row["policy"]["freight"];
     freight["kind"]=="REGISTERED_TARIFF"||modal.free_parcel_answered&&
-        (freight["kind"]!="DELIVERY_GROUP_WITH_FREE_PARCEL"||freight["minimum"].as_i64().is_some_and(|n|n>0))
+        (freight["kind"]!="DELIVERY_GROUP_WITH_FREE_PARCEL"||modal.free_parcel_minimum_confirmed&&freight["minimum"].as_i64().is_some_and(|n|n>0))
 }
 fn channel_ready_through(modal:&ChannelModal)->usize{
     if !channel_order_ready(modal,false){0}
@@ -1328,9 +1328,9 @@ fn channel_location_controls(ui:&mut Ui,row:&mut Value,locations:&[Value],
             *default_answered=false;
         }
     }
-    if !editing&&!included.is_empty(){
-        crate::popup::modal_framed_table_followup(ui);
-        crate::ui_layout::interview_multiselect_footer(ui,committed,true);
+    if !editing{
+        if *committed||!included.is_empty(){crate::popup::modal_framed_table_followup(ui);}
+        crate::ui_layout::interview_multiselect_footer(ui,"channel-location-complete",committed,!included.is_empty());
     }
     if included==before && primary==previous{return false;}
     if included.len()>1&&primary.is_empty(){adopt_interview_sources(row);}
@@ -1403,7 +1403,7 @@ fn channel_freight_reference(row:&Value,locations:&[Value],shipping:Option<&Valu
     result
 }
 
-fn show_channel_free_parcel_controls(ui:&mut Ui,row:&mut Value,answered:&mut bool){
+fn show_channel_free_parcel_controls(ui:&mut Ui,row:&mut Value,answered:&mut bool,minimum_confirmed:&mut bool){
     let freight=&mut row["policy"]["freight"];
     if freight.is_null(){*freight=json!("DELIVERY_GROUP");}
     let enabled=freight["kind"]=="DELIVERY_GROUP_WITH_FREE_PARCEL";
@@ -1415,6 +1415,7 @@ fn show_channel_free_parcel_controls(ui:&mut Ui,row:&mut Value,answered:&mut boo
         *answered=true;
         let next=selected=="on";
         if enabled!=next{
+            *minimum_confirmed=false;
             *freight=if next{json!({"kind":"DELIVERY_GROUP_WITH_FREE_PARCEL","minimum":null})}
                 else{json!("DELIVERY_GROUP")};
         }
@@ -1423,14 +1424,22 @@ fn show_channel_free_parcel_controls(ui:&mut Ui,row:&mut Value,answered:&mut boo
 fn channel_asks_free_parcel_minimum(modal:&ChannelModal)->bool{
     modal.row["policy"]["freight"]["kind"]=="DELIVERY_GROUP_WITH_FREE_PARCEL"
 }
-fn show_channel_free_parcel_minimum(ui:&mut Ui,row:&mut Value){
+fn show_channel_free_parcel_minimum(ui:&mut Ui,row:&mut Value,confirmed:&mut bool){
     let freight=&mut row["policy"]["freight"];
     crate::ui_effects::conditional_panel_row(ui,"channel-free-parcel-minimum",true,theme::INPUT_HEIGHT,|line|{
         let value=freight["minimum"].as_i64();
         let mut amount=value.map(crate::input::money_edit_text).unwrap_or_default();
-        if settings_layout::form_money_sentence_controls(line,FormLabel::required("상품 합계가",amount.is_empty()),
-            &mut amount,typography::body("이상이면 고객에게 택배비를 청구하지 않습니다.")).changed(){
+        let response=settings_layout::form_money_sentence_controls(line,FormLabel::required("상품 합계가",amount.is_empty()),
+            &mut amount,typography::body("이상이면 고객에게 택배비를 청구하지 않습니다."));
+        if response.changed(){
+            *confirmed=false;
             freight["minimum"]=json!(crate::input::parse_money_input(&amount).filter(|amount|*amount>0));
+        }
+        #[cfg(test)]
+        crate::ui_test_support::record_component_geometry("free parcel minimum",response.rect,line.clip_rect(),None);
+        // The first digit is a draft, not consent to advance the interview.
+        if response.lost_focus(){
+            *confirmed=freight["minimum"].as_i64().is_some_and(|minimum|minimum>0);
         }
     });
 }
@@ -2615,12 +2624,12 @@ impl SettingsView{
                                                     }
                                                     if manage{modal.amount_management_open=true;}
                                                 }else if !modal.pending_direct_tariff{
-                                                    show_channel_free_parcel_controls(ui,&mut modal.row,&mut modal.free_parcel_answered);
+                                                    show_channel_free_parcel_controls(ui,&mut modal.row,&mut modal.free_parcel_answered,&mut modal.free_parcel_minimum_confirmed);
                                                 }
                                             });
                                             if channel_asks_free_parcel_minimum(modal){
                                                 sections.interview_question(!editing&&!channel_free_parcel_ready(modal),|ui|{
-                                                    show_channel_free_parcel_minimum(ui,&mut modal.row);
+                                                    show_channel_free_parcel_minimum(ui,&mut modal.row,&mut modal.free_parcel_minimum_confirmed);
                                                 });
                                             }
                                         }

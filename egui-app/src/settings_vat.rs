@@ -413,7 +413,8 @@ mod tests {
             let output=ctx.run(egui::RawInput{screen_rect:Some(screen),..Default::default()},|ctx|{
                 egui::CentralPanel::default().show(ctx,|ui|{
                     popup::modal_form_row_spacing(ui);
-                    super::super::show_channel_free_parcel_controls(ui,&mut row,&mut answered);
+                    let mut minimum_confirmed=false;
+                    super::super::show_channel_free_parcel_controls(ui,&mut row,&mut answered,&mut minimum_confirmed);
                 });
             });
             let labels=painted_labels(&output,screen);

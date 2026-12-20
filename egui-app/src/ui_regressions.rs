@@ -1765,11 +1765,25 @@ pub(crate) mod general_screen_geometry_tests {
         let first=text_rect("카카오톡으로 받습니다.");
         let next=text_rect("전화로 받습니다.");
         let last=text_rect("종이 발주서나 쪽지로 받습니다.");
-        let footer=text_rect("선택 완료");
-        for gap in [next.top()-first.bottom(),last.top()-next.bottom(),footer.top()-last.bottom()]{
-            assert!((7.0..=25.0).contains(&gap),"checkbox/list footer gap must be visible and compact: {gap}");
+        assert!(painted_text_rects(&direct,"선택 완료").is_empty(),"unavailable selection action stays hidden");
+        for gap in [next.top()-first.bottom(),last.top()-next.bottom()]{
+            assert!((7.0..=25.0).contains(&gap),"checkbox gap must stay compact: {gap}");
         }
         click(&mut page,"카카오톡으로 받습니다.");
+        let (selected,selected_geometry)=draw(&mut page,vec![]);
+        for (before,after) in direct_geometry.iter().filter(|s|s.role=="editor interview question")
+            .zip(selected_geometry.iter().filter(|s|s.role=="editor interview question")){
+            assert!((before.rect.top()-after.rect.top()).abs()<=0.5);
+            if before.rect.contains(first.center()){
+                assert!(after.rect.height()>=before.rect.height()+crate::theme::ACTION_STANDARD_HEIGHT-0.5,
+                    "selection confirmation grows the question block only when visible");
+            }else{
+                assert_rect_geometry("earlier question stays fixed",before.rect,after.rect,0.5);
+            }
+        }
+        assert_rect_geometry("first checkbox stays fixed",first,painted_text_rects(&selected,"카카오톡으로 받습니다.")[0].0,0.5);
+        let footer=painted_text_rects(&selected,"선택 완료")[0].0;
+        assert!((7.0..=25.0).contains(&(footer.top()-last.bottom())));
         click(&mut page,"휴대전화 문자로 받습니다.");
         assert_eq!(page.geometry_current_channel_state().1.unwrap().1["intakeSources"],serde_json::json!(["kakao","sms"]));
         assert_eq!(page.geometry_current_channel_state().1.unwrap().0,0);
@@ -1862,7 +1876,39 @@ pub(crate) mod general_screen_geometry_tests {
         assert!(painted_text_rects(&free_shipping,"입금 계좌").is_empty());
         assert!(painted_text_rects(&free_shipping,"다음").is_empty());
         click(&mut page,"상품 합계가 일정 금액 이상이면 택배비가 무료인가요?");
-        click(&mut page,"무료배송 조건이 없습니다.");
+        click(&mut page,"상품 합계가 일정 금액 이상이면 택배비가 무료입니다.");
+        for _ in 0..5{let _=draw(&mut page,vec![]);}
+        let (amount_question,samples)=draw(&mut page,vec![]);
+        assert!(painted_text_rects(&amount_question,"입금 계좌").is_empty());
+        assert!(painted_text_rects(&amount_question,"다음").is_empty());
+        let form=samples.iter().find_map(|sample|sample.form).unwrap();
+        let pointer=form.inner.center();
+        let locate=|samples:&[crate::ui_test_support::ComponentGeometry]|{
+            samples.iter().find(|sample|sample.role=="free parcel minimum")
+                .map(|sample|sample.rect.intersect(sample.clip))
+                .filter(|visible|visible.width()>24.0&&visible.height()>12.0)
+                .map(|visible|visible.center())
+        };
+        let mut pos=locate(&samples);
+        for _ in 0..4{
+            if pos.is_some(){break;}
+            let _=draw(&mut page,vec![egui::Event::PointerMoved(pointer)]);
+            let _=draw(&mut page,vec![egui::Event::MouseWheel{unit:egui::MouseWheelUnit::Point,
+                delta:egui::vec2(0.0,-240.0),modifiers:egui::Modifiers::NONE}]);
+            for _ in 0..8{let _=draw(&mut page,vec![]);}
+            pos=locate(&draw(&mut page,vec![]).1);
+        }
+        let pos=pos.expect("minimum field in the form viewport");
+        click_at(&mut page,pos);
+        for digits in ["5","0000"]{
+            let (typing,_)=draw(&mut page,vec![egui::Event::Text(digits.to_owned())]);
+            assert!(painted_text_rects(&typing,"입금 계좌").is_empty(),"typing is not completion");
+            assert!(painted_text_rects(&typing,"다음").is_empty());
+            assert!(painted_text_rects(&typing,"계산 예시 보기").is_empty());
+        }
+        assert_eq!(page.geometry_current_channel_state().1.unwrap().1["policy"]["freight"]["minimum"],50000);
+        let _=draw(&mut page,vec![egui::Event::Key{key:egui::Key::Enter,physical_key:None,pressed:true,
+            repeat:false,modifiers:egui::Modifiers::NONE}]);
         // Include the account control in this fixture and expose the last
         // controls just as a user would scroll the populated wizard.
         let (_,samples)=draw(&mut page,vec![]);
