@@ -1537,7 +1537,7 @@ impl Default for BandoEgui {
     }
 }
 
-// Keep the brand block aligned with the navigation strip in the unchanged header.
+// Keep the brand artwork aligned with the navigation strip in the unchanged header.
 const NAV_BRAND_ART: [Vec2; 2] = [egui::vec2(70.0, 48.0), egui::vec2(113.0, 42.0)];
 const NAV_BRAND_WIDTH: f32 = NAV_BRAND_ART[0].x + NAV_BRAND_ART[1].x + theme::SPACE_8 * 3.0;
 const NAV_BRAND_FILTER: egui::TextureOptions =
@@ -1563,7 +1563,7 @@ mod navigation_brand_tests {
     use super::*;
 
     #[test]
-    fn approved_brand_block_and_art_are_centered_in_existing_header() {
+    fn approved_brand_art_stays_centered_in_existing_header() {
         let slot = Rect::from_min_size(egui::pos2(16.0, 0.0), egui::vec2(NAV_BRAND_WIDTH, theme::HEADER_HEIGHT));
         let (block, [mark, wordmark]) = navigation_brand_rects(slot);
         assert_eq!(theme::HEADER_HEIGHT, 62.0);
@@ -1580,7 +1580,7 @@ mod navigation_brand_tests {
     }
 
     #[test]
-    fn production_header_paints_the_approved_block_and_real_artwork() {
+    fn production_header_paints_artwork_without_a_separate_background() {
         use crate::ui_test_support::{painted_text_rects, test_context};
 
         let ctx = test_context();
@@ -1597,22 +1597,22 @@ mod navigation_brand_tests {
         let draw = || egui::RawInput { screen_rect: Some(screen), ..Default::default() };
         let _ = ctx.run(draw(), |ctx| app.top_bar(ctx));
         let output = ctx.run(draw(), |ctx| app.top_bar(ctx));
-        let blocks: Vec<_> = output.shapes.iter().filter_map(|clipped| match &clipped.shape {
-            egui::Shape::Rect(shape) if shape.fill == egui::Color32::from_gray(0x29)
-                && shape.rect.left() == 16.0 => Some(shape.rect),
-            _ => None,
-        }).collect();
-        assert_eq!(blocks, vec![Rect::from_min_size(egui::pos2(16.0, 6.0), egui::vec2(207.0, 50.0))]);
+        let brand = Rect::from_min_size(egui::pos2(16.0, 6.0), egui::vec2(207.0, 50.0));
+        assert!(!output.shapes.iter().any(|clipped| matches!(
+            &clipped.shape,
+            egui::Shape::Rect(shape) if brand.contains_rect(shape.rect)
+                && (shape.fill != egui::Color32::TRANSPARENT || !shape.stroke.is_empty())
+        )), "the brand must not paint its own background or border");
         let nav_fill = theme::navigation_strip_frame().fill;
         let strips: Vec<_> = output.shapes.iter().filter_map(|clipped| match &clipped.shape {
             egui::Shape::Rect(shape) if shape.fill == nav_fill
-                && shape.rect.left() > blocks[0].right()
-                && shape.rect.width() > blocks[0].width() => Some(shape.rect),
+                && shape.rect.left() > brand.right()
+                && shape.rect.width() > brand.width() => Some(shape.rect),
             _ => None,
         }).collect();
         assert_eq!(strips.len(), 1);
-        assert_eq!(blocks[0].top(), strips[0].top());
-        assert_eq!(blocks[0].bottom(), strips[0].bottom());
+        assert_eq!(brand.top(), strips[0].top());
+        assert_eq!(brand.bottom(), strips[0].bottom());
         let image_rects = textures.map(|id| {
             let items: Vec<_> = output.shapes.iter().filter_map(|clipped| match &clipped.shape {
                 egui::Shape::Mesh(mesh) if mesh.texture_id == id => Some(mesh.calc_bounds()),
@@ -1624,7 +1624,7 @@ mod navigation_brand_tests {
         assert_eq!(image_rects[0], Rect::from_min_size(egui::pos2(24.0, 7.0), egui::vec2(70.0, 48.0)));
         assert_eq!(image_rects[1], Rect::from_min_size(egui::pos2(102.0, 10.0), egui::vec2(113.0, 42.0)));
         assert!(painted_text_rects(&output, Page::Reception.label()).iter()
-            .any(|(rect, clip)| rect.left() > blocks[0].right() && clip.contains_rect(*rect)));
+            .any(|(rect, clip)| rect.left() > brand.right() && clip.contains_rect(*rect)));
     }
 }
 
@@ -7061,8 +7061,7 @@ fn vat_recipient_list_height(count:usize,work_area_height:f32)->f32{
                             NAV_BRAND_WIDTH,
                             theme::HEADER_HEIGHT,
                         ));
-                        let (brand_block, art) = navigation_brand_rects(brand_slot);
-                        bar.painter().add(theme::navigation_brand_frame().paint(brand_block));
+                        let (_, art) = navigation_brand_rects(brand_slot);
                         if let Some(textures) = &self.brand_textures {
                             let uv = Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0));
                             for (texture, rect) in textures.iter().zip(art) {
