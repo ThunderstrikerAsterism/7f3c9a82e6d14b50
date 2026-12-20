@@ -3835,10 +3835,6 @@ impl BandoEgui {
     }
 
     fn open_review_accounts(&mut self,ctx:&egui::Context){
-        self.open_reception_settings(ctx,settings_view::SettingsTab::Basic);
-    }
-
-    fn open_reception_settings(&mut self,ctx:&egui::Context,tab:settings_view::SettingsTab){
         if !self.review_management_navigation_allowed(){
             self.report_review_action_error(ctx,"현재 업무를 완료한 뒤 계좌 관리로 이동하세요.");
             return;
@@ -3853,10 +3849,10 @@ impl BandoEgui {
         self.page=Page::Settings;
         self.workflow_ui.stop_preview();
         self.sync_navigation_snapshot(ctx,Instant::now());
-        // Existing settings retain their save/discard guard. A new view
-        // starts on the requested tab even while its initial read is pending.
-        if let Some(view)=self.settings_view.as_mut(){view.request_tab(tab);}
-        else{self.settings_view=Some(settings_view::SettingsView::new_at_tab(Arc::clone(&self.gateway),ctx.clone(),tab));}
+        // Existing basic settings already owns the account registry and its
+        // save/discard guard. Never select or mutate an order's account here.
+        let view=self.settings_view.get_or_insert_with(||settings_view::SettingsView::new(Arc::clone(&self.gateway),ctx.clone()));
+        view.request_tab(settings_view::SettingsTab::Basic);
         ctx.request_repaint();
     }
 
@@ -7987,7 +7983,6 @@ fn vat_recipient_list_height(count:usize,work_area_height:f32)->f32{
         let mut begin_input = false;
         let mut begin_new_order = false;
         let mut start_route=None;
-        let mut open_sales_channel_settings=false;
         let mut open_client_chooser = false;
         let mut open_retail_channel_chooser=false;
         let mut open_manual_workspace = false;
@@ -8471,9 +8466,6 @@ fn vat_recipient_list_height(count:usize,work_area_height:f32)->f32{
                             intake.add_space(theme::SPACE_8);
                             crate::composite_reception::intake_description(intake,
                                 "접수에 사용할 판매 경로가 없습니다.");
-                            open_sales_channel_settings=crate::button::action(intake,
-                                "판매 경로 설정 열기",ButtonRole::Standard,
-                                self.review_management_navigation_allowed()).clicked();
                             return;
                         }
                         if ready&&!available[self.intake_method.index()]{return;}
@@ -8596,9 +8588,6 @@ fn vat_recipient_list_height(count:usize,work_area_height:f32)->f32{
             // window or reapplying a destructive operation.
             self.queue_source_save();
             self.autosave_retry_pending=self.source_save_error.is_none();
-        }
-        if open_sales_channel_settings{
-            self.open_reception_settings(ui.ctx(),settings_view::SettingsTab::Channels);
         }
         // Side effects belong after section rendering, never to the stored
         // settings. A nonexistent folder stays configured but reports why
@@ -13960,15 +13949,9 @@ mod reception_workflow_admission_integration_tests {
         app.business_directory["settings"]["salesChannels"][0]["showInReception"]=false.into();
         let out=draw(&mut app,vec![]);
         assert!(contains(&out,empty));
-        assert!(contains(&out,settings));
+        assert!(!contains(&out,settings),"no direct settings shortcut");
         assert!(!contains(&out,old));
-        let pos=painted_text_rects(&out,settings)[0].0.center();
-        let button=|pressed|egui::Event::PointerButton{
-            pos,button:egui::PointerButton::Primary,pressed,modifiers:egui::Modifiers::NONE};
-        draw(&mut app,vec![egui::Event::PointerMoved(pos),button(true)]);
-        draw(&mut app,vec![button(false)]);
-        assert!(app.page==Page::Settings);
-        assert!(app.settings_view.as_ref().unwrap().selected_tab_for_test()==settings_view::SettingsTab::Channels);
+        assert!(app.page==Page::Reception);
     }
 
     #[test]

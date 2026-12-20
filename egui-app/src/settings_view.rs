@@ -1528,13 +1528,10 @@ fn settings_title_row(
 
 impl SettingsView{
     pub fn new(gateway:Arc<dyn BandoGateway>,ctx:Context)->Self{
-        Self::new_at_tab(gateway,ctx,SettingsTab::Basic)
-    }
-    pub(crate) fn new_at_tab(gateway:Arc<dyn BandoGateway>,ctx:Context,tab:SettingsTab)->Self{
         let mut loading=crate::screen_refresh::ReadRefresh::default();
         loading.submit_required(ctx,move||gateway.load_settings());
         Self{
-            tab,tab_snapshots:crate::view_state::NavigationSnapshots::new(tab as usize),source:Value::Null,draft:Value::Null,
+            tab:SettingsTab::Basic,tab_snapshots:crate::view_state::NavigationSnapshots::new(0),source:Value::Null,draft:Value::Null,
             loaded:false,loading,saving:None,
             folder_picker:None,requested_tab:None,switch_after_save:false,
             reload_confirmation:false,account_transfer:None,sender_modal:None,dispatch_modal:None,business_modal:None,channel_modal:None,
@@ -1687,9 +1684,6 @@ impl SettingsView{
             ctx.request_repaint();
         });
     }
-    #[cfg(test)]
-    pub(crate) fn selected_tab_for_test(&self)->SettingsTab{self.tab}
-
     pub fn request_tab(&mut self,next:SettingsTab){
         if self.tab==next || self.busy(){return;}
         if self.dirty(){self.requested_tab=Some(next);}
