@@ -1037,6 +1037,23 @@ pub(crate) fn interview_multi_title(ui:&mut Ui,title:&str){
         ui.label(typography::caption("여러 개 선택 가능"));
     });
 }
+fn reveal_new_interview_panel(ui:&Ui,rect:egui::Rect,current:bool){
+    let id=ui.unique_id().with("interview-reveal");
+    let frame=ui.ctx().cumulative_frame_nr();
+    let previous_height=ui.data_mut(|data|{
+        let previous=data.get_temp::<(u64,f32)>(id);
+        data.insert_temp(id,(frame,rect.height()));
+        previous.filter(|(last,_)|frame.saturating_sub(*last)<=1).map(|(_,height)|height)
+    });
+    let viewport=ui.clip_rect();
+    if current&&rect.height()>previous_height.unwrap_or(0.0)+1.0&&rect.bottom()>viewport.bottom(){
+        let start=rect.top()+previous_height.unwrap_or(0.0);
+        let y=start.clamp(rect.top(),rect.bottom());
+        let target=egui::Rect::from_min_max(egui::pos2(rect.left(),y),egui::pos2(rect.right(),
+            rect.bottom().min(y+(viewport.height()-theme::SPACE_24).max(1.0))));
+        ui.scroll_to_rect(target,None);
+    }
+}
 pub(crate) struct ModalSectionStack<'a>{
     form:ModalFormStack<'a>,
     flow:ModalSectionFlow,
@@ -1057,6 +1074,7 @@ impl ModalSectionStack<'_>{
             #[cfg(test)]
             crate::ui_test_support::record_component_geometry(
                 "editor interview question",group.min_rect(),group.clip_rect(),None);
+            reveal_new_interview_panel(group,panel.response.rect,current);
             panel.inner
         })
     }

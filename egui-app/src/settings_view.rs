@@ -1270,9 +1270,9 @@ fn channel_location_controls(ui:&mut Ui,row:&mut Value,locations:&[Value],
             *default_answered=false;
         }
     }
-    if !editing&&!*committed&&!included.is_empty(){
+    if !editing&&!included.is_empty(){
         crate::popup::modal_framed_table_followup(ui);
-        *committed=crate::button::action(ui,"선택 완료",ButtonRole::Standard,true).clicked();
+        crate::ui_layout::interview_multiselect_footer(ui,committed,true);
     }
     if (editing||*committed)&&included.len()>1{
         crate::popup::modal_framed_table_followup(ui);

@@ -168,7 +168,7 @@ fn management_dropdown_trigger_inner(
         else if interactive{indicator.unwrap_or(text_ink(TextRole::Value,TextState::Normal))}
         else{text_ink(TextRole::Value,TextState::Disabled)};
     let caption=if let Some(values)=values{
-        ui.fonts_mut(|fonts|fonts.layout_job(typography::dropdown_value_job(values,false,caption_ink)))
+        ui.fonts_mut(|fonts|fonts.layout_job(typography::dropdown_value_job(values,caption_ink)))
     }else{
         typography::management_control_text_galley(ui,label,caption_ink)
     };
@@ -468,9 +468,9 @@ fn management_dropdown_option_inner<T:PartialEq>(
     // Invisible native label reserves the same semantic glyph widths as
     // the visible label while preserving native selection and keyboard input.
     let invisible:egui::WidgetText=if let Some(values)=values{
-        typography::dropdown_value_job(values,true,Color32::TRANSPARENT).into()
+        typography::dropdown_value_job(values,Color32::TRANSPARENT).into()
     }else{
-        typography::invisible_option_label(label).into()
+        typography::management_control_text_galley(ui,label,Color32::TRANSPARENT).into()
     };
     let selected=*current==value||matches!(style,ManagementDropdownOptionStyle::FullWidth(_,true));
     let response=match style{
@@ -500,13 +500,9 @@ fn management_dropdown_option_inner<T:PartialEq>(
         _=>theme::text_ink(theme::TextRole::Value,theme::TextState::Normal),
     };
     let galley=if let Some(values)=values{
-        ui.fonts_mut(|fonts|fonts.layout_job(typography::dropdown_value_job(values,true,caption_ink)))
+        ui.fonts_mut(|fonts|fonts.layout_job(typography::dropdown_value_job(values,caption_ink)))
     }else{
-        ui.painter().layout_no_wrap(
-            label.to_owned(),
-            egui::FontId::proportional(typography::FONT_STANDARD_ACTION),
-            caption_ink,
-        )
+        typography::management_control_text_galley(ui,label,caption_ink)
     };
     let x=match style{
         ManagementDropdownOptionStyle::Standard|ManagementDropdownOptionStyle::FullWidth(_,_)=>row.left()+theme::SPACE_8,

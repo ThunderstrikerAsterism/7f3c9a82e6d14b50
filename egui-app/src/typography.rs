@@ -128,18 +128,14 @@ fn inline_role_values(role:Role,parts:&[(&str,Option<DataValueKind>)])->egui::te
 }
 
 /// Reuse explicitly tagged inline values in the dropdown's existing
-/// trigger/option typography roles. Only color and role size change;
+/// trigger and options. Only color changes;
 /// the numeric and proportional font families remain semantic.
-pub fn dropdown_value_job(source:&egui::text::LayoutJob,option:bool,color:Color32)
+pub fn dropdown_value_job(source:&egui::text::LayoutJob,color:Color32)
     ->egui::text::LayoutJob{
     let mut job=source.clone();
     job.wrap.max_width=f32::INFINITY;
     for section in &mut job.sections{
         section.format.color=color;
-        if option{
-            section.format.font_id.size=FONT_STANDARD_ACTION;
-            section.format.line_height=None;
-        }
     }
     job
 }
@@ -787,10 +783,6 @@ pub fn product_image_placeholder_font()->FontId{
 /// than adding a line-height or font-family override during extraction.
 /// Invisible native selection text preserves egui's selection semantics;
 /// the shared component paints the visible label using its semantic font.
-pub fn invisible_option_label(text:&str)->RichText{
-    RichText::new(text).color(egui::Color32::TRANSPARENT)
-}
-
 pub fn ocr_zoom_label(zoom:f32)->RichText{
     RichText::new(format!("{:>3.0}%",zoom*100.0))
 }
@@ -1103,15 +1095,16 @@ mod management_table_type_roles_tests {
             ("709 / 배송 ",None),("2",Some(DataValueKind::Quantity)),
             ("건 / ",None),("0",Some(DataValueKind::Money)),("원",None)
         ]);
-        for option in [false,true]{
-            let rendered=dropdown_value_job(&mixed,option,egui::Color32::TRANSPARENT);
-            let size=if option{FONT_STANDARD_ACTION}else{FONT_BODY};
+        for ink in [egui::Color32::TRANSPARENT, egui::Color32::WHITE]{
+            let rendered=dropdown_value_job(&mixed,ink);
+            let size=FONT_BODY;
             assert_eq!(rendered.text,"709 / 배송 2건 / 0원");
             for (index,section) in rendered.sections.iter().enumerate(){
                 let expected=if index==1 || index==3{FontId::monospace(size)}
                     else{FontId::proportional(size)};
                 assert_eq!(section.format.font_id,expected);
-                assert_eq!(section.format.color,egui::Color32::TRANSPARENT);
+                assert_eq!(section.format.color,ink);
+                assert_eq!(section.format.line_height,Some(22.0));
             }
         }
     }
