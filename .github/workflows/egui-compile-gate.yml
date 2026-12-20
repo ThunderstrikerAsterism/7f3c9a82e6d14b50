@@ -443,6 +443,7 @@ jobs:
             # Run the entire screen suite, including newly added tests, not a brittle subset.
             'ui_regressions::general_screen_geometry_tests::',
             'settings_view::settings_vat::tests::',
+            'vat_settings_ui_tests::',
             'ui_regressions::reception_state_layout_invariance_tests::',
             'ui_regressions::result_viewport_invariance_tests::',
             'ui_test_support::highlight_invariance_detector_tests::',

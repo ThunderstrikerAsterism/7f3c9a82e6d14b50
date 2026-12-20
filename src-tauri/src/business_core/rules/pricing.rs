@@ -90,18 +90,22 @@ pub fn reception_vat_coverage(order:&Value)->Option<&'static str>{
     if recipients.is_empty(){return None;}
     let (mut charged,mut uncharged)=(false,false);
     for row in recipients{
-        if line_rules(row).is_some_and(|rules|rules.charge_by_trade_mode){
-            for selected in charged_vat_choices(order,row){
-                charged|=selected;
-                uncharged|=!selected;
-            }
-        }else{
-            let selected=vat_applies(order,row);
-            charged|=selected;
-            uncharged|=!selected;
-        }
+        let (row_charged,row_uncharged)=reception_recipient_vat_coverage(order,row);
+        charged|=row_charged;
+        uncharged|=row_uncharged;
     }
     Some(if !charged{"NONE"}else if uncharged{"MIXED"}else{"ALL"})
+}
+
+pub(super) fn reception_recipient_vat_coverage(order:&Value,row:&Value)->(bool,bool){
+    if line_rules(row).is_some_and(|rules|rules.charge_by_trade_mode) ||
+        (line_rules(row).is_none() && field(row,"lineVatOverrides").is_object()){
+        charged_vat_choices(order,row).fold((false,false),|(charged,uncharged),selected|
+            (charged||selected,uncharged||!selected))
+    }else{
+        let selected=vat_applies(order,row);
+        (selected,!selected)
+    }
 }
 
 pub(super) fn vat_rate(recipient:&Value)->Result<i64,String>{
@@ -197,6 +201,70 @@ mod line_vat_tests{
     }
 
     #[test]
+    fn reception_money_reconciles_legacy_item_and_freight_rounding_with_applied_lines(){
+        let order=json!({"applyVat":true});
+        let mut row=json!({"items":[
+            {"id":"a","unitPrice":5,"quantity":1,"productId":"p","variantId":"v"},
+            {"id":"b","unitPrice":5,"quantity":1,"productId":"p","variantId":"v"}
+        ]});
+        let supply=Some(5);
+        let mut taxable=0;
+        let values=|row:&Value,index,base:&mut i64|
+            reception_display_parts(&order,row,Some(&row["items"][index]),supply,base);
+        assert_eq!(values(&row,0usize,&mut taxable),Some((5,1,6)));
+        assert_eq!(values(&row,1usize,&mut taxable),Some((5,0,5)));
+        assert_eq!(reception_display_parts(&order,&row,None,supply,&mut taxable),Some((5,1,6)));
+        assert_eq!(shipment_amounts(&order,&row,supply).unwrap()["total"],17);
+        row["lineVatOverrides"]=json!({"items":{"a":false},"freight":false});
+        taxable=0;
+        assert_eq!(values(&row,0usize,&mut taxable),Some((5,0,5)));
+        assert_eq!(values(&row,1usize,&mut taxable),Some((5,1,6)));
+        let totals=shipment_amounts(&order,&row,supply).unwrap();
+        assert_eq!(totals["total"],16);
+        assert_eq!(reception_workflow_freight(&order,&row,&totals),
+            json!({"supplyAmount":5,"displayVatAmount":0,"chargeAmount":5}));
+        assert!(shipment_amounts(&order,&row,None).unwrap()["total"].is_null());
+    }
+
+    #[test]
+    fn reception_money_shows_net_tax_and_charge_for_vat_inclusive_price(){
+        let order=json!({});
+        let row=json!({"items":[{"id":"i","unitPrice":11000,"quantity":1,"productId":"p","variantId":"v"}],
+            "lineVatRules":{"itemInputIncluded":true,"freightInputIncluded":false,
+                "itemDefaultIncluded":true,"freightDefaultIncluded":false,"chargeByTradeMode":true}});
+        assert_eq!(reception_display_parts(&order,&row,Some(&row["items"][0]),Some(11000),&mut 0),
+            Some((10000,1000,11000)));
+        let mut exempt=row.clone();
+        exempt["lineVatOverrides"]=json!({"items":{"i":false}});
+        assert_eq!(reception_display_parts(&order,&exempt,Some(&exempt["items"][0]),Some(11000),&mut 0),
+            Some((10000,0,10000)));
+    }
+
+    #[test]
+    fn vat_management_can_remove_and_restore_tax_already_in_the_catalog_price(){
+        let mut order=json!({"recipients":[{"id":"r","vatOverride":true,
+            "items":[{"id":"i","unitPrice":11000,"quantity":1,"productId":"p","variantId":"v"}],
+            "lineVatRules":{"itemInputIncluded":true,"freightInputIncluded":false,
+                "itemDefaultIncluded":true,"freightDefaultIncluded":false}}]});
+        for (selected,expected_vat,expected_total) in [(false,0,10000),(true,1000,11000)]{
+            let updated=super::super::manual_classification::apply(&json!({
+                "action":"set_manual_vat_settings","model":{"rows":order["recipients"]},
+                "value":{"scope":"none","recipientIds":[],"rateBps":1000,"managedChoices":true,
+                    "recipientEdits":[{"recipientId":"r","included":selected}],
+                    "lineEdits":[{"recipientId":"r","items":{}}]}})).unwrap();
+            order["recipients"]=updated["model"]["rows"].clone();
+            let row=&order["recipients"][0];
+            assert_eq!(row["items"][0]["unitPrice"],11000);
+            assert_eq!(shipment_amounts(&order,row,Some(0)).unwrap(),
+                json!({"subtotal":10000,"shipping":0,"vat":expected_vat,"total":expected_total}));
+            assert_eq!(reception_display_parts(&order,row,Some(&row["items"][0]),Some(11000),&mut 0),
+                Some((10000,expected_vat,expected_total)));
+            assert_eq!(reception_managed_vat_preview_line(11000,1000,selected,Some(true),&mut 0),
+                Some((10000,expected_vat,expected_total)));
+        }
+    }
+
+    #[test]
     fn pretax_product_and_tax_included_freight_do_not_double_tax(){
         let order=json!({"applyVat":false});
         let mut row=json!({"items":[{"id":"item","unitPrice":100000,
@@ -219,7 +287,11 @@ mod line_vat_tests{
 }
 
 fn line_rules(row:&Value)->Option<super::sales_channel_policy::LineVatRules>{
-    row.get("lineVatRules").and_then(|r|super::sales_channel_policy::LineVatRules::parse(r).ok())
+    let mut rules=super::sales_channel_policy::LineVatRules::parse(row.get("lineVatRules")?).ok()?;
+    // An explicit staff choice uses the payable mode, even for historical
+    // configured orders whose legacy switch only changed presentation.
+    rules.charge_by_trade_mode|=row["lineVatOverrides"]["managed"]==true;
+    Some(rules)
 }
 pub(super) fn prune_line_vat_overrides(row:&mut Value){
     let ids=rows(field(row,"items")).iter().map(|item|str_field(item,"id").to_owned())
@@ -289,6 +361,77 @@ fn calculate_vat(subtotal:Option<i64>,shipping:Option<i64>,enabled:bool,rate:i64
 fn payable(subtotal:Option<i64>,shipping:Option<i64>,vat:Option<i64>)->Option<i64>{
     checked_sum([subtotal?,shipping?,vat?])
 }
+/// Legacy orders round tax once on the taxable recipient total. A running
+/// allocation keeps the displayed lines consistent with that same total.
+pub(super) fn reception_display_parts(
+    order:&Value,row:&Value,item:Option<&Value>,raw:Option<i64>,taxable:&mut i64,
+)->Option<(i64,i64,i64)>{
+    let raw=raw?;
+    let rate=vat_rate(row).ok()?;
+    let charged=line_trade_included(order,row,item);
+    match line_rules(row){
+        Some(rules) if !rules.charge_by_trade_mode=>reception_vat_money_parts(raw,rate,charged,
+            Some((if item.is_some(){rules.item_input_included}else{rules.freight_input_included},false)),taxable),
+        rules=>reception_managed_vat_preview_line(raw,rate,charged,
+            rules.map(|r|if item.is_some(){r.item_input_included}else{r.freight_input_included}),taxable),
+    }
+}
+
+/// Read-only simulation of an explicit choice. Shares the same rounding and
+/// input-price interpretation as the authoritative saved order.
+pub(crate) fn reception_managed_vat_preview_line(
+    input:i64,rate:i64,charged:bool,input_included:Option<bool>,taxable:&mut i64,
+)->Option<(i64,i64,i64)>{
+    reception_vat_money_parts(input,rate,charged,input_included.map(|included|(included,true)),taxable)
+}
+
+fn reception_vat_money_parts(input:i64,rate:i64,charged:bool,configured:Option<(bool,bool)>,taxable:&mut i64)
+    ->Option<(i64,i64,i64)>{
+    let (net,vat)=if let Some((input_included,charge_by_trade_mode))=configured{
+        billing_parts(Some(input),input_included,charged,rate,charge_by_trade_mode)?
+    }else if charged{
+        let before=calculate_vat(Some(*taxable),Some(0),true,rate)?;
+        let next=checked_sum([*taxable,input])?;
+        let after=calculate_vat(Some(next),Some(0),true,rate)?;
+        *taxable=next;
+        (input,after.checked_sub(before)?)
+    }else{(input,0)};
+    Some((net,vat,checked_sum([net,vat])?))
+}
+
+/// The workflow may use a frozen totals snapshot. Show a freight split
+/// only when the current item projection reconciles with that snapshot.
+pub(super) fn reception_workflow_freight(order:&Value,row:&Value,amounts:&Value)->Value{
+    let supply=safe(field(amounts,"shipping"));
+    let breakdown=(||{
+        let mut taxable=0;
+        let parts=rows(field(row,"items")).iter().map(|item|
+            reception_display_parts(order,row,Some(item),raw_item_amount(item),&mut taxable))
+            .collect::<Option<Vec<_>>>()?;
+        if checked_sum(parts.iter().map(|p|p.0))?!=safe(field(amounts,"subtotal"))?{return None;}
+        let tax=safe(field(amounts,"vat"))?.checked_sub(checked_sum(parts.iter().map(|p|p.1))?)?;
+        if tax<0{return None;}
+        Some((tax,checked_sum([supply?,tax])?))
+    })();
+    json!({"supplyAmount":supply,"displayVatAmount":breakdown.map(|p|p.0),
+        "chargeAmount":breakdown.map(|p|p.1)})
+}
+
+pub(super) fn reception_item_vat_selected(order:&Value,row:&Value,item:Option<&Value>)->bool{
+    line_rules(row).is_some_and(|rules|!rules.charge_by_trade_mode)||line_trade_included(order,row,item)
+}
+
+fn explicit_legacy_vat(order:&Value,row:&Value,subtotal:Option<i64>,shipping:Option<i64>,rate:i64)->Option<i64>{
+    let items=rows(field(row,"items"));
+    let freight_included=line_trade_included(order,row,None);
+    let mut taxable=items.iter().filter(|item|line_trade_included(order,row,Some(item))).peekable();
+    let base=if taxable.peek().is_some(){
+        subtotal?;
+        checked_sum(taxable.map(raw_item_amount).collect::<Option<Vec<_>>>()?)?
+    }else{0};
+    calculate_vat(Some(base),if freight_included{shipping}else{Some(0)},true,rate)
+}
+
 pub(super) fn shipment_amounts(order:&Value,row:&Value,shipping:Option<i64>)->Result<Value,String>{
     let items=rows(field(row,"items"));
     let raw_subtotal=item_subtotal(items);
@@ -310,7 +453,10 @@ pub(super) fn shipment_amounts(order:&Value,row:&Value,shipping:Option<i64>)->Re
             .and_then(|items|checked_sum(items.iter().map(|p|p.1).chain([f.1]))));
         (net_items,net_freight,vat)
     }else{
-        (raw_subtotal,shipping,calculate_vat(raw_subtotal,shipping,vat_applies(order,row),rate))
+        let vat=if field(row,"lineVatOverrides").is_object(){
+            explicit_legacy_vat(order,row,raw_subtotal,shipping,rate)
+        }else{calculate_vat(raw_subtotal,shipping,vat_applies(order,row),rate)};
+        (raw_subtotal,shipping,vat)
     };
     Ok(json!({"subtotal":subtotal,"shipping":shipping,"vat":vat,
         "total":payable(subtotal,shipping,vat)}))
@@ -330,7 +476,7 @@ pub(super) fn totals(order:&Value,client:&Value)->Result<Value,String>{
         json!(0)
     }else{field(order,"shippingFee").clone()};
     let charge=safe(&shipping);
-    if recipients.len()==1&&line_rules(row).is_some(){
+    if recipients.len()==1&&(line_rules(row).is_some()||(field(row,"lineVatOverrides").is_object() && !flag(order,"pricesLocked"))){
         return shipment_amounts(order,row,charge);
     }
     let vat=if flag(order,"pricesLocked") && has_value(field(order,"vatAmount")){
@@ -591,13 +737,19 @@ fn finish_reception_quote(mut order:Value,state:&Value,client:&Value)->Result<Va
     set(&mut order,"shippingVersion",field(&freight,"version").clone())?;
     let amounts=reception_totals(&order,super::shipping::reception_client_exempt(&order,state,client)?,&freight)?;
     let mut lines=Vec::new();
+    let mut taxable_amounts=std::collections::HashMap::new();
     for recipient in rows(field(&order,"recipients")){
+        let mut taxable=0;
         for item in rows(field(recipient,"items")){
             let amount=raw_item_amount(item);
             let included=line_trade_included(&order,recipient,Some(item));
             let monetary=line_rules(recipient).and_then(|rules|line_charge_projection(amount?,
                 rules.item_input_included,included,vat_rate(recipient).ok()?,rules.charge_by_trade_mode));
+            let display=reception_display_parts(&order,recipient,Some(item),amount,&mut taxable);
             lines.push(json!({
+                "supplyAmount":display.map(|v|v.0),
+                "displayVatAmount":display.map(|v|v.1),
+                "chargeAmount":display.map(|v|v.2),
                 "recipientId":field(recipient,"id"),
                 "itemId":field(item,"id"),
                 "productId":field(item,"productId"),
@@ -607,10 +759,14 @@ fn finish_reception_quote(mut order:Value,state:&Value,client:&Value)->Result<Va
                 "amount":amount,
                 "manualUnitPrice":field(item,"manualUnitPrice"),
                 "vatIncluded":included,"lineVatConfigured":line_rules(recipient).is_some(),
+                "chargeSelected":reception_item_vat_selected(&order,recipient,Some(item)),
+                "vatPreviewRate":vat_rate(recipient).ok(),
+                "vatPreviewInputIncluded":line_rules(recipient).map(|rules|rules.item_input_included),
                 "vatAmount":monetary.map(|m|m.1),
                 "transactionAmount":monetary.map(|m|m.0),"totalAmount":monetary.map(|m|m.2),
             }));
         }
+        taxable_amounts.insert(str_field(recipient,"id"),taxable);
     }
     let freight_lines=rows(field(&freight,"bundles")).iter().map(|bundle|->Result<Value,String>{
         let mut line=json!({
@@ -647,21 +803,31 @@ fn finish_reception_quote(mut order:Value,state:&Value,client:&Value)->Result<Va
         if let Some(row)=rows(field(&order,"recipients")).iter().find(|r|field(r,"id")==field(bundle,"recipientId")){
             let included=line_trade_included(&order,row,None);
             line["vatIncluded"]=json!(included);
+            line["chargeSelected"]=json!(reception_item_vat_selected(&order,row,None));
             line["lineVatConfigured"]=json!(line_rules(row).is_some());
+            let raw=if super::shipping::pending_dispatch(row){None}
+            else if super::shipping::reception_client_exempt(&order,state,client)?&&!flag(row,"quickDelivery"){
+                Some(0)
+            }
+            else{
+                rows(field(&freight,"bundles")).iter().filter(|b|field(b,"recipientId")==field(row,"id"))
+                    .map(|b|safe(field(b,"billableCharge"))).collect::<Option<Vec<_>>>().and_then(checked_sum)
+            };
+            line["vatPreviewBase"]=json!(raw);
+            line["vatPreviewRate"]=json!(vat_rate(row).ok());
+            line["vatPreviewInputIncluded"]=json!(line_rules(row).map(|rules|rules.freight_input_included));
             if let Some(rules)=line_rules(row){
-                let raw=if super::shipping::reception_client_exempt(&order,state,client)?&&!flag(row,"quickDelivery"){
-                    Some(0)
-                }else if super::shipping::pending_dispatch(row){None}
-                else{
-                    rows(field(&freight,"bundles")).iter().filter(|b|field(b,"recipientId")==field(row,"id"))
-                        .map(|b|safe(field(b,"billableCharge"))).collect::<Option<Vec<_>>>().and_then(checked_sum)
-                };
                 let monetary=raw.and_then(|amount|line_charge_projection(amount,rules.freight_input_included,
                     included,vat_rate(row).ok()?,rules.charge_by_trade_mode));
                 line["vatAmount"]=json!(monetary.map(|m|m.1));
                 line["transactionAmount"]=json!(monetary.map(|m|m.0));
                 line["totalAmount"]=json!(monetary.map(|m|m.2));
             }
+            let mut taxable=taxable_amounts.get(str_field(row,"id")).copied().unwrap_or_default();
+            let display=reception_display_parts(&order,row,None,raw,&mut taxable);
+            line["supplyAmount"]=json!(display.map(|v|v.0));
+            line["displayVatAmount"]=json!(display.map(|v|v.1));
+            line["chargeAmount"]=json!(display.map(|v|v.2));
             if line["fulfillmentMethod"].as_str().map_or(row["quickDelivery"]!=true,|m|m=="PARCEL"){
                 line["senderPreview"]=super::reconciliation::delivery_sender_preview(state,&order,row,str_field(bundle,"origin"));
             }

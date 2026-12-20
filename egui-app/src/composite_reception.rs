@@ -299,6 +299,7 @@ pub struct ReceptionItemCells {
 }
 
 /// Render one item row; editability and action-column allocation are independent.
+#[cfg(test)]
 pub fn reception_item_row(
     ui: &mut Ui, name: &str, quantity: &str, amount: &str,
     active: impl Into<crate::highlight::FieldHighlights<3>>,editable:bool,remove_slot:bool,
@@ -314,8 +315,34 @@ pub(crate) fn reception_item_row_with_vat(
     active: impl Into<crate::highlight::FieldHighlights<3>>,editable:bool,remove_slot:bool,
     vat:Option<ReceptionLineVat<'_>>,
 ) -> ReceptionItemCells {
+    reception_item_row_inner(ui,name,quantity,amount,active,editable,remove_slot,vat,None)
+}
+
+#[derive(Clone,Copy,Default)]
+pub(crate) struct ReceptionLineMoney{
+    pub supply:Option<i64>,pub vat:Option<i64>,pub charge:Option<i64>,
+}
+impl ReceptionLineMoney{
+    pub(crate) fn from_native(line:&serde_json::Value)->Self{
+        Self{supply:line["supplyAmount"].as_i64(),
+            vat:line["displayVatAmount"].as_i64(),charge:line["chargeAmount"].as_i64()}
+    }
+}
+pub(crate) fn reception_item_money_row(
+    ui:&mut Ui,name:&str,quantity:&str,values:ReceptionLineMoney,
+    active:impl Into<crate::highlight::FieldHighlights<3>>,editable:bool,remove_slot:bool,
+)->ReceptionItemCells{
+    let supply=values.supply.map(crate::display_format::display_won)
+        .unwrap_or_else(||RECEPTION_MONEY_PENDING.to_owned());
+    reception_item_row_inner(ui,name,quantity,&supply,active,editable,remove_slot,None,Some(values))
+}
+fn reception_item_row_inner(
+    ui:&mut Ui,name:&str,quantity:&str,amount:&str,
+    active:impl Into<crate::highlight::FieldHighlights<3>>,editable:bool,remove_slot:bool,
+    vat:Option<ReceptionLineVat<'_>>,money:Option<ReceptionLineMoney>,
+)->ReceptionItemCells{
     let active=active.into();
-    let geometry=crate::table::reception_item_row_layout(ui,remove_slot,vat.is_some());
+    let geometry=crate::table::reception_item_row_layout(ui,remove_slot,vat.is_some()||money.is_some());
     let rect=geometry.rect;
     let cells=geometry.cells;
     let mut item_overflow=[false;3];
@@ -363,7 +390,12 @@ pub(crate) fn reception_item_row_with_vat(
     for (name,response) in [("item product",&product),("item quantity",&quantity),("item amount",&amount)]{
         crate::ui_test_support::record(name,response.rect);
     }
-    if let Some(cell)=geometry.charge{crate::table::reception_charge_value(ui,cell,vat.and_then(|line|line.charge));}
+    if let Some(cell)=geometry.charge{
+        crate::table::reception_charge_value(ui,cell,money.and_then(|line|line.charge).or_else(||vat.and_then(|line|line.charge)));
+    }
+    if let (Some(values),Some(cell))=(money,geometry.vat){
+        crate::table::reception_charge_value(ui,cell,values.vat);
+    }
     let vat_changed=vat.zip(geometry.vat).and_then(|(vat,cell)|{
         let mut included=vat.included?;
         crate::checkbox::management_table_checkbox(ui,cell,rect,&mut included,vat.enabled,("line-vat",vat.id))
@@ -392,6 +424,24 @@ pub(crate) fn reception_freight_table_row(
         crate::ui_test_support::record_control_response("freight value hit",&hit,ui.clip_rect(),None);
     }
     (hit,cells.vat_changed)
+}
+
+pub(crate) fn reception_freight_money_row(
+    ui:&mut Ui,id:&str,values:ReceptionLineMoney,editable:bool,editing:bool,remove_slot:bool,
+)->Response{
+    let active=crate::highlight::FieldHighlights::new([false;3],[false;3],[false,false,editing]);
+    let cells=reception_item_money_row(ui,"운임","",values,active,false,remove_slot);
+    let text=values.supply.map(crate::display_format::display_won)
+        .unwrap_or_else(||RECEPTION_MONEY_PENDING.to_owned());
+    let hit=crate::table::editable_cell_hit(ui,cells.amount.rect,
+        ui.make_persistent_id(("reception-freight-table-edit",id)),editable,egui::CursorIcon::Text,false,&text);
+    crate::one_touch::reveal_target(ui,crate::one_touch::Stage::Freight,hit.rect);
+    #[cfg(test)]
+    {
+        crate::ui_test_support::record("freight amount",hit.rect);
+        crate::ui_test_support::record_control_response("freight value hit",&hit,ui.clip_rect(),None);
+    }
+    hit
 }
 
 const RECEPTION_CARRIER_LABEL:&str="운임 결제";

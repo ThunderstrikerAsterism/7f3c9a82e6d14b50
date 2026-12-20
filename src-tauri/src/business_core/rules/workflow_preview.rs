@@ -130,8 +130,9 @@ pub(super) fn project(payload: &Value) -> Result<Value, String> {
                 display_charges.insert(origin.to_string(),json!(if flag(recipient,"quickDelivery"){applied}else{amount}));
                 billing_reasons.insert(origin.to_string(),json!(reason));
             }
-            all_vat &= vat;
-            any_vat |= vat;
+            let (vat_charged,vat_uncharged)=super::pricing::reception_recipient_vat_coverage(order,recipient);
+            all_vat &= !vat_uncharged;
+            any_vat |= vat_charged;
             let amount = workflow::shipment_totals(state, str_field(ship, "id"))?;
             // Only settled allocations with the selected group's account
             // count as paid; confirmations do not create a second payment.
@@ -153,6 +154,10 @@ pub(super) fn project(payload: &Value) -> Result<Value, String> {
                 "totals": amount,
                 "freightCode": freight_code,
                 "displayCharges": display_charges,
+                "vatCoverage": if !vat_charged{"NONE"}else if vat_uncharged{"MIXED"}else{"ALL"},
+                "freightMoney": super::pricing::reception_workflow_freight(order,recipient,&amount),
+                "vatPreviewBase":workflow::billable_fee_total(state,ship,recipient,order,client),
+                "freightVatSelected": super::pricing::reception_item_vat_selected(order,recipient,None),
                 "billingReasons": billing_reasons,
                 "freightEditingBlocked": (freight_code == "020" || excluded) && !flag(recipient,"quickDelivery"),
                 "vatIncluded": vat
@@ -249,9 +254,10 @@ pub(super) fn project(payload: &Value) -> Result<Value, String> {
 /// Read-only line-price projection shared by the full order preview and
 /// the independent instant line quote. The Rust engine is the ONLY place
 /// multiplying the business unit price and quantity.
-fn line_amounts(recipients:&[Value])->Vec<Value>{
+fn line_amounts(order:&Value,recipients:&[Value])->Vec<Value>{
     recipients.iter().flat_map(|recipient| {
-        rows(field(recipient,"items")).iter().map(|item| {
+        let mut taxable=0;
+        rows(field(recipient,"items")).iter().map(move |item| {
             let amount=if str_field(item,"productId").is_empty() ||
                 str_field(item,"variantId").is_empty() { None } else {
                 safe(field(item,"unitPrice"))
@@ -259,8 +265,12 @@ fn line_amounts(recipients:&[Value])->Vec<Value>{
                     .and_then(|(price,qty)|price.checked_mul(qty))
                     .filter(|value|(-super::MAX_SAFE..=super::MAX_SAFE).contains(value))
             };
+            let display=super::pricing::reception_display_parts(order,recipient,Some(item),amount,&mut taxable);
             json!({"recipientId":field(recipient,"id"),
-                "itemId":field(item,"id"),"amount":amount})
+                "itemId":field(item,"id"),"amount":amount,
+                "vatIncluded":super::pricing::reception_item_vat_selected(order,recipient,Some(item)),
+                "supplyAmount":display.map(|v|v.0),"displayVatAmount":display.map(|v|v.1),
+                "chargeAmount":display.map(|v|v.2)})
         })
     }).collect()
 }
@@ -272,7 +282,7 @@ pub(super) fn project_order_lines(payload:&Value)->Result<Value,String>{
     let draft=req(payload,"draft")?;
     let id=super::required_str(draft,"id")?;
     Ok(json!({"orderId":id,
-        "lineAmounts":line_amounts(rows(field(draft,"recipients")))}))
+        "lineAmounts":line_amounts(draft,rows(field(draft,"recipients")))}))
 }
 
 /** The order-detail footer includes even transferred shipments, except
@@ -297,9 +307,10 @@ pub(super) fn project_order(payload: &Value) -> Result<Value, String> {
         .map(|ship| workflow::shipment_totals(state, str_field(ship, "id")))
         .collect::<Result<Vec<_>, _>>()?;
     let recipients = rows(field(order, "recipients"));
-    let line_amounts = line_amounts(recipients);
-    let has_vat = recipients.iter().any(|row| super::pricing::vat_applies(order, row));
-    let has_excluded = recipients.iter().any(|row| !super::pricing::vat_applies(order, row));
+    let line_amounts = line_amounts(order,recipients);
+    let (has_vat,has_excluded)=recipients.iter()
+        .map(|row|super::pricing::reception_recipient_vat_coverage(order,row))
+        .fold((false,false),|(a,b),(c,d)|(a||c,b||d));
     Ok(json!({
         "orderId": order_id,
         "shipmentCount": ships.len(),

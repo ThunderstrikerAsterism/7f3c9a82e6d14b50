@@ -698,12 +698,43 @@ impl PendingInlineChange{
 /// One scope and rate update for the entire order.
 #[derive(Clone,Copy,PartialEq,Eq,Debug)]
 enum VatScope { None, All, Partial }
+
+#[derive(Clone,Default,PartialEq,Eq)]
+struct VatRecipientChoices{
+    items:std::collections::HashSet<String>,
+    freight:bool,
+}
 struct VatDialog {
     order_id:String,
     source_raw:String,
     recipients:std::collections::HashSet<String>,
+    menu_scope:VatScope,
+    original_scope:VatScope,
+    original_choices:std::collections::HashMap<String,VatRecipientChoices>,
+    choices:std::collections::HashMap<String,VatRecipientChoices>,
     rate_text:String,
     error:Option<String>
+}
+struct VatMenuMoney<'a>{
+    total:[Option<i64>;3],
+    tax:std::collections::HashMap<(&'a str,Option<&'a str>),Option<i64>>,
+    recipient_tax:std::collections::HashMap<&'a str,Option<i64>>,
+}
+impl Default for VatMenuMoney<'_>{
+    fn default()->Self{Self{total:[Some(0);3],tax:Default::default(),recipient_tax:Default::default()}}
+}
+impl<'a> VatMenuMoney<'a>{
+    fn current(line:&serde_json::Value)->Option<(i64,i64,i64)>{
+        Some((line["supplyAmount"].as_i64()?,line["displayVatAmount"].as_i64()?,line["chargeAmount"].as_i64()?))
+    }
+    fn add(a:Option<i64>,b:Option<i64>)->Option<i64>{a?.checked_add(b?)}
+    fn add_line(&mut self,rid:&'a str,id:Option<&'a str>,money:Option<(i64,i64,i64)>,tax:Option<i64>){
+        self.tax.insert((rid,id),tax);
+        for (total,amount) in self.total.iter_mut().zip([money.map(|m|m.0),tax,money.map(|m|m.2)]){
+            *total=Self::add(*total,amount);
+        }
+    }
+    fn show(amount:Option<i64>)->String{amount.map(display_format::display_won).unwrap_or_else(||"—".into())}
 }
 fn vat_rate_text(bps:i64)->String{
     if bps%100==0{format!("{}",bps/100)}
@@ -739,11 +770,125 @@ impl VatDialog {
             .collect::<std::collections::HashSet<_>>();
         let bps=rows.iter().filter_map(|row|row["vatRateBps"].as_i64())
             .find(|bps|(0..=10_000).contains(bps)).unwrap_or(1000);
-        Self{order_id,source_raw,recipients,
-            rate_text:vat_rate_text(bps),error:None}
+        let mut dialog=Self{order_id,source_raw,recipients,
+            menu_scope:VatScope::None,original_scope:VatScope::None,original_choices:Default::default(),choices:Default::default(),rate_text:vat_rate_text(bps),error:None};
+        dialog.load_menu_choices(rows,None);
+        dialog
+    }
+    fn item_ids(row:&serde_json::Value)->impl Iterator<Item=&str>{
+        row["items"].as_array().into_iter().flatten()
+            .filter_map(|item|item["id"].as_str().filter(|id|!id.is_empty()))
+    }
+    fn load_menu_choices(&mut self,rows:&[serde_json::Value],quote:Option<&QuoteDisplayIndex>){
+        self.choices.clear();
+        let mut all=true;
+        let mut any=false;
+        for row in rows{
+            let Some(id)=row["id"].as_str().filter(|id|!id.is_empty())else{continue};
+            let explicit=row.get("_vatExplicit").unwrap_or(&row["vatOverride"]).as_bool();
+            let fallback=self.recipients.contains(id);
+            let freight=indexed_freight_vat(quote,row).and_then(|line|line["chargeSelected"].as_bool().or_else(||line["vatIncluded"].as_bool()))
+                .or_else(||row["_freightVatSelected"].as_bool())
+                .or_else(||row["lineVatOverrides"]["freight"].as_bool())
+                .or(explicit).or_else(||row["lineVatRules"]["freightDefaultIncluded"].as_bool())
+                .unwrap_or(fallback);
+            let items=row["items"].as_array().into_iter().flatten().filter_map(|item|{
+                let item_id=item["id"].as_str().filter(|id|!id.is_empty())?;
+                quote.and_then(|q|q.item(item_id)).and_then(|line|line["chargeSelected"].as_bool().or_else(||line["vatIncluded"].as_bool()))
+                    .or_else(||item["vatIncluded"].as_bool())
+                    .or_else(||row["lineVatOverrides"]["items"][item_id].as_bool())
+                    .or(explicit).or_else(||row["lineVatRules"]["itemDefaultIncluded"].as_bool())
+                    .unwrap_or(fallback).then(||item_id.to_owned())
+            }).collect::<std::collections::HashSet<_>>();
+            all&=freight&&items.len()==Self::item_ids(row).count();
+            any|=freight||!items.is_empty();
+            self.choices.insert(id.to_owned(),VatRecipientChoices{items,freight});
+        }
+        self.menu_scope=if !any{VatScope::None}else if all{VatScope::All}else{VatScope::Partial};
+        self.original_scope=self.menu_scope;
+        self.original_choices=self.choices.clone();
+    }
+    fn money_preview<'a>(&self,rows:&'a [serde_json::Value],quote:Option<&QuoteDisplayIndex>,confirmed:bool)
+        ->VatMenuMoney<'a>{
+        let unchanged=!self.menu_changed();
+        let mut result=VatMenuMoney::default();
+        for row in rows {
+            let rid=reception_service::text(row,"id");
+            let Some(choice)=self.choices.get(rid)else{continue;};
+            let charge=|partial|match self.menu_scope{VatScope::All=>true,VatScope::None=>false,VatScope::Partial=>partial};
+            let mut taxable=0;
+            let mut recipient_tax=Some(0);
+            for item in row["items"].as_array().into_iter().flatten(){
+                let id=reception_service::text(item,"id");
+                let native=if confirmed{Some(item)}else{quote.and_then(|q|q.item(id))};
+                let charged=charge(choice.items.contains(id));
+                let money=native.and_then(|line|{
+                    if unchanged{return VatMenuMoney::current(line);}
+                    let (raw,rate,included)=if confirmed{
+                        (line["lineAmount"].as_i64()?,row["vatRateBps"].as_i64().unwrap_or(1000),
+                         row["lineVatRules"]["itemInputIncluded"].as_bool())
+                    }else{
+                        (line["amount"].as_i64()?,line["vatPreviewRate"].as_i64()?,
+                         line["vatPreviewInputIncluded"].as_bool())
+                    };
+                    gateway::rules::pricing::reception_managed_vat_preview_line(raw,rate,charged,included,&mut taxable)
+                });
+                let tax=money.map(|m|m.1).or_else(||(!charged).then_some(0));
+                recipient_tax=VatMenuMoney::add(recipient_tax,tax);
+                result.add_line(rid,Some(id),money,tax);
+            }
+            let charged=charge(choice.freight);
+            let freight=if confirmed{
+                if unchanged{VatMenuMoney::current(&row["_freightMoney"])}
+                else{row["_vatPreviewBase"].as_i64().and_then(|raw|
+                    gateway::rules::pricing::reception_managed_vat_preview_line(
+                        raw,row["vatRateBps"].as_i64().unwrap_or(1000),charged,
+                        row["lineVatRules"]["freightInputIncluded"].as_bool(),&mut taxable))}
+            }else{
+                indexed_freight_vat(quote,row).and_then(|line|{
+                    if unchanged{return VatMenuMoney::current(line);}
+                    gateway::rules::pricing::reception_managed_vat_preview_line(
+                        line["vatPreviewBase"].as_i64()?,line["vatPreviewRate"].as_i64()?,charged,
+                        line["vatPreviewInputIncluded"].as_bool(),&mut taxable)
+                })
+            };
+            let tax=freight.map(|m|m.1).or_else(||(!charged).then_some(0));
+            result.add_line(rid,None,freight,tax);
+            result.recipient_tax.insert(rid,VatMenuMoney::add(recipient_tax,tax));
+        }
+        result
+    }
+    fn menu_changed(&self)->bool{
+        self.menu_scope!=self.original_scope||
+            (self.menu_scope==VatScope::Partial&&self.choices!=self.original_choices)
+    }
+    fn menu_request(&self,rows:&[serde_json::Value])->Result<manual_workspace::InlineRequest,String>{
+        if rows.is_empty(){return Err("부가세를 적용할 수취인이 없습니다.".into());}
+        let mut recipient_edits=Vec::new();
+        let mut line_edits=Vec::new();
+        for row in rows{
+            let Some(rid)=row["id"].as_str().filter(|id|!id.is_empty())else{continue};
+            let Some(selected)=self.choices.get(rid)else{return Err("수취인 목록이 바뀌었습니다. 다시 열어 주세요.".into());};
+            let default=match self.menu_scope{
+                VatScope::All=>true,VatScope::None=>false,VatScope::Partial=>selected.freight,
+            };
+            let items=Self::item_ids(row).filter_map(|id|{
+                let checked=selected.items.contains(id);
+                (self.menu_scope==VatScope::Partial&&checked!=default)
+                    .then(||(id.to_owned(),serde_json::Value::Bool(checked)))
+            }).collect::<serde_json::Map<_,_>>();
+            recipient_edits.push(serde_json::json!({"recipientId":rid,"included":default}));
+            line_edits.push(serde_json::json!({"recipientId":rid,"items":items}));
+        }
+        Ok(manual_workspace::InlineRequest{
+            recipient_id:String::new(),item_id:None,field:"vatSettings".into(),
+            value:serde_json::json!({"scope":"none","recipientIds":[],"rateBps":parse_vat_rate(&self.rate_text)?,
+                "recipientEdits":recipient_edits,"lineEdits":line_edits,"managedChoices":true})
+        })
     }
     /// The global checkbox state is derived from recipients, never stored
     /// as an independent mode that can disagree with the individual rows.
+    #[cfg(test)]
     fn scope(&self,rows:&[serde_json::Value])->VatScope {
         let count=rows.iter().filter_map(|row|row["id"].as_str())
             .filter(|id|self.recipients.contains(*id)).count();
@@ -753,6 +898,7 @@ impl VatDialog {
     }
     /// Both top-level checkboxes update the same selection set used by the
     /// always-visible per-recipient checkboxes.
+    #[cfg(test)]
     fn set_all_checked(&mut self,rows:&[serde_json::Value],checked:bool){
         if checked {
             self.recipients=rows.iter().filter_map(|row|
@@ -764,11 +910,13 @@ impl VatDialog {
         self.error=None;
     }
     /// Individual selection is only committed by the modal's Apply action.
+    #[cfg(test)]
     fn set_recipient_checked(&mut self,id:&str,checked:bool){
         if checked{self.recipients.insert(id.to_owned());}
         else{self.recipients.remove(id);}
         self.error=None;
     }
+    #[cfg(test)]
     fn request(&self,rows:&[serde_json::Value])
         ->Result<manual_workspace::InlineRequest,String>
     {
@@ -829,6 +977,14 @@ fn restored_sender_quote_needs_refresh(row: &WorkingReception, quote: &serde_jso
 /// a usable amount, or a numeric zero with a missing one.
 fn reception_quoted_item_amount(line:&serde_json::Value)->Option<i64>{
     line["transactionAmount"].as_i64().or_else(||line["amount"].as_i64())
+}
+
+fn reception_item_money(line:&serde_json::Value)->crate::composite_reception::ReceptionLineMoney{
+    let mut values=crate::composite_reception::ReceptionLineMoney::from_native(line);
+    if line.get("supplyAmount").is_none()&&line["lineVatConfigured"]!=true{
+        values.supply=reception_quoted_item_amount(line);
+    }
+    values
 }
 
 fn complete_reception_quote(quote:&serde_json::Value)->bool{
@@ -2313,7 +2469,9 @@ impl BandoEgui {
         let Some(client_id)=row.client_id.clone() else{return};
         if self.gateway.isolated_client_identity_link(){return;}
         let Some(quote)=row.pricing_preview.clone()
-             .filter(|quote| complete_reception_quote(quote) && !restored_sender_quote_needs_refresh(&row, quote))
+             .filter(|quote| complete_reception_quote(quote) && !restored_sender_quote_needs_refresh(&row, quote)
+                && ["linePrices","freightLines"].into_iter().all(|field|quote[field].as_array().into_iter()
+                    .flatten().all(|line|line.get("supplyAmount").is_some())))
         else{
             // A legacy or unpriced reception is not a cache hit. The same
             // dealer is repriced once while preserving AUTO/MANUAL ownership.
@@ -5056,9 +5214,13 @@ impl BandoEgui {
             self.inline_change.is_some() || self.inline_editor.is_some(){
             return;
         }
-        self.vat_dialog=Some(VatDialog::new(
-            order_id,self.raw_source.clone(),rows
-        ));
+        let mut dialog=VatDialog::new(order_id.clone(),self.raw_source.clone(),rows);
+        let quote=self.drafts.iter().find(|draft|draft.id==order_id)
+            .and_then(|draft|draft.pricing_preview.as_ref())
+            .filter(|quote|quote["sourceRaw"].as_str()==Some(self.raw_source.as_str()))
+            .map(indexed_quote);
+        dialog.load_menu_choices(rows,quote.as_deref());
+        self.vat_dialog=Some(dialog);
     }
 
     fn start_vat_change(
@@ -5132,7 +5294,7 @@ fn vat_recipient_list_height(count:usize,work_area_height:f32)->f32{
         theme::RECEPTION_VAT_LIST_MIN_VISIBLE_ROWS,
         theme::RECEPTION_VAT_LIST_VISIBLE_ROWS
     );
-    let wanted=visible_rows as f32*theme::RECEPTION_VAT_LIST_ROW_HEIGHT;
+    let wanted=theme::MANAGEMENT_TABLE_HEADER_HEIGHT+visible_rows as f32*theme::RECEPTION_VAT_LIST_ROW_HEIGHT;
     wanted.min((work_area_height-theme::RECEPTION_VAT_LIST_SCREEN_RESERVE)
         .max(theme::RECEPTION_VAT_LIST_ROW_HEIGHT))
 }
@@ -5157,100 +5319,135 @@ fn vat_recipient_list_height(count:usize,work_area_height:f32)->f32{
                 reception_service::recipients(analysis).to_vec()).unwrap_or_default()
         };
         let busy=self.vat_change.is_some();
-        let mut cancel=false;
+        enum VatRow<'a>{Recipient(&'a serde_json::Value),Item(&'a str,&'a serde_json::Value),Freight(&'a str)}
+        let mut table_rows=Vec::new();
+        for row in &recipients{
+            let Some(rid)=row["id"].as_str().filter(|id|!id.is_empty())else{continue};
+            table_rows.push(VatRow::Recipient(row));
+            for item in row["items"].as_array().into_iter().flatten(){
+                if item["id"].as_str().is_some_and(|id|!id.is_empty()){
+                    table_rows.push(VatRow::Item(rid,item));
+                }
+            }
+            table_rows.push(VatRow::Freight(rid));
+        }
+        let quote=if confirmed.is_none(){
+            self.drafts.iter().find(|draft|draft.id==dialog.order_id)
+                .and_then(|draft|draft.pricing_preview.as_ref())
+                .filter(|value|value["sourceRaw"].as_str()==Some(dialog.source_raw.as_str()))
+                .map(indexed_quote)
+        }else{None};
+        let row_budget=Self::vat_recipient_list_height(table_rows.len(),work_area.height()-64.0);
+        let body_height=row_budget+theme::MODAL_HEADER_HEIGHT+theme::SPACE_12*8.0;
+        let width=crate::popup::modal_bounded_content_width(work_area.width(),theme::MODAL_DECISION_MAX_WIDTH);
+        let mut footer_cancel=false;
         let mut apply=false;
-        crate::popup::show_decision_window(ctx,"부가세 설정","egui-order-vat-settings",work_area,|ui|{
-            crate::popup::decision_workspace(ui,|decision|{
-                cancel=decision.header("부가세 설정","취소",!busy
-                );
-                decision.body(|ui|{
-                    // The tax rate applies to the whole order and precedes
-                    // both the bulk and the per-recipient VAT selections.
-                    ui.horizontal(|row|{
-                        crate::ui_primitives::form_field_label(row,"부가세율");
-                        // Three-digit compact field; decimals remain supported by
-                        // native VAT parser. The 36pt shared TextEdit centers caret,
-                        // selection and glyphs together.
-                        crate::input::compact_text_field(
-                            row,&mut dialog.rate_text,48.0,!busy
-                        );
-                        // Let the horizontal row center the natural-height unit
-                        // label against the 36pt TextEdit, instead of stretching the
-                        // Label itself to 36pt (which top-aligns its glyphs).
-                        row.label(typography::body("%"));
-                    });
-                    ui.add_space(theme::SPACE_12);
-                    ui.horizontal_wrapped(|row|{
-                        crate::ui_layout::apply_spacing_role(row,crate::ui_layout::SpacingRole::FormColumns);
-                        // These are mutually exclusive whole-order shortcuts,
-                        // not a separate 3-state mode. Their checked state
-                        // always follows the visible recipient checkboxes.
-                        let mut none=dialog.scope(&recipients)==VatScope::None;
-                        if crate::checkbox::checkbox(
-                            row,&mut none,"전체 미적용",!busy
-                        ).changed() && none {
-                            // Unchecking an active global shortcut is a no-op.
-                            // Partial recipient selection leaves both shortcuts off.
-                            dialog.set_all_checked(&recipients,false);
-                        }
-                        let mut all=dialog.scope(&recipients)==VatScope::All;
-                        if crate::checkbox::checkbox(
-                            row,&mut all,"전체 적용",!busy
-                        ).changed() && all {
-                            dialog.set_all_checked(&recipients,true);
+        let cancel=crate::popup::fixed_form_editor_window(
+            ctx,"부가세 관리","egui-order-vat-settings",work_area,width,body_height,!busy,|workspace|{
+            workspace.fixed_form_region("reception-vat-content",body_height,|ui|{
+                    crate::ui_primitives::form_field_label(ui,"이 발주서에 부가세를 청구할까요?");
+                    let options=[
+                        (VatScope::All,"전부 청구합니다"),
+                        (VatScope::Partial,"일부만 청구합니다"),
+                        (VatScope::None,"청구하지 않습니다")
+                    ];
+                    ui.columns(3,|cells|{
+                        for (cell,(scope,label)) in cells.iter_mut().zip(options){
+                            let role=if scope==dialog.menu_scope{ButtonRole::Progression}else{ButtonRole::Standard};
+                            let width=cell.available_width();
+                            if crate::button::action_with_min_width(cell,label,role,!busy,width).clicked(){
+                                dialog.menu_scope=scope;
+                                dialog.error=None;
+                            }
                         }
                     });
                     ui.add_space(theme::SPACE_12);
-                    let list_height=Self::vat_recipient_list_height(
-                        recipients.len(),work_area.height()
-                    );
-                    // The tinted bordered surface marks the exact scrollable region.
-                    // Reserve five rows for short orders, expand to ten recipients,
-                    // then scroll within the same surface for additional orders.
-                    crate::popup::modal_nested_role_frame(crate::popup::ModalNestedRole::RecipientChecklist)
-                        .show(ui,|panel|{
-                            crate::scrollbar::fixed_result_viewport(panel,"order-vat-select-recipients",list_height,|list|{
-                                    // The row height already includes all vertical
-                                    // breathing room; egui's default item gap would
-                                    // otherwise clip the 10th entry and show only ~8.
-                                    crate::ui_layout::apply_spacing_role(list,crate::ui_layout::SpacingRole::ExplicitVertical);
-                                    for (index,recipient) in recipients.iter().enumerate(){
-                                        let id=reception_service::text(recipient,"id");
-                                        if id.is_empty(){continue;}
-                                        let name=reception_service::text(recipient,"name");
-                                        let mut checked=dialog.recipients.contains(id);
-                                        let label=format!(
-                                            "{} / {}",index+1,
-                                            if name.is_empty(){"수취인 확인"}else{name}
-                                        );
-                                        if crate::checkbox::checkbox_list_row(
-                                            list,("order-vat-recipient",id),
-                                            &mut checked,&label,!busy,
-                                            theme::RECEPTION_VAT_LIST_ROW_HEIGHT
-                                        ).changed(){
-                                            dialog.set_recipient_checked(id,checked);
+                    let before_table=dialog.money_preview(&recipients,quote.as_deref(),confirmed.is_some());
+                    let detail=egui::vec2(ui.available_width(),row_budget);
+                    crate::ui_layout::geometry::fixed_detached_row(
+                        ui,detail,egui::Layout::top_down(egui::Align::Min),|ui|{
+                            if dialog.menu_scope!=VatScope::Partial{return;}
+                            crate::table::registry_table_reserved_rows_with_budget(
+                                ui,"reception-vat-partial-table",["청구","수취인 및 품목","부가세"],[56.0,140.0,116.0],
+                                table_rows.len().clamp(theme::RECEPTION_VAT_LIST_MIN_VISIBLE_ROWS,theme::RECEPTION_VAT_LIST_VISIBLE_ROWS),Some(row_budget),
+                                table_rows.len(),None,|_|crate::table::RowTone::Alternating,
+                                |row_ui,[check,name_cell,tax_cell],index,area|{
+                                    let (does_change,label)=match &table_rows[index]{
+                                        VatRow::Recipient(row)=>{
+                                            let rid=reception_service::text(row,"id");
+                                            let Some(choice)=dialog.choices.get_mut(rid)else{return};
+                                            let item_count=VatDialog::item_ids(row).count();
+                                            let mut checked=choice.freight&&choice.items.len()==item_count;
+                                            let partial=!checked&&(choice.freight||!choice.items.is_empty());
+                                            let changed=crate::checkbox::management_table_checkbox(row_ui,check,area,
+                                                &mut checked,!busy,("vat-recipient",rid)).changed();
+                                            if changed{
+                                                choice.freight=checked;
+                                                choice.items=if checked{VatDialog::item_ids(row).map(str::to_owned).collect()}
+                                                    else{Default::default()};
+                                            }
+                                            let name=reception_service::text(row,"name");
+                                            let name=if name.is_empty(){"수취인 미확정"}else{name};
+                                            (changed,if partial && !changed{format!("{name} (일부)")}else{name.to_owned()})
                                         }
-                                    }
+                                        VatRow::Item(rid,item)=>{
+                                            let Some(choice)=dialog.choices.get_mut(*rid)else{return};
+                                            let id=reception_service::text(item,"id");
+                                            let mut checked=choice.items.contains(id);
+                                            let changed=crate::checkbox::management_table_checkbox(row_ui,check,area,
+                                                &mut checked,!busy,("vat-item",rid,id)).changed();
+                                            if changed{
+                                                if checked{choice.items.insert(id.to_owned());}
+                                                else{choice.items.remove(id);}
+                                            }
+                                            (changed,format!("↳ {}",reception_service::item_title_ref(item)))
+                                        }
+                                        VatRow::Freight(rid)=>{
+                                            let Some(choice)=dialog.choices.get_mut(*rid)else{return};
+                                            let changed=crate::checkbox::management_table_checkbox(row_ui,check,area,
+                                                &mut choice.freight,!busy,("vat-freight",rid)).changed();
+                                            (changed,"↳ 운임".to_owned())
+                                        }
+                                    };
+                                    if does_change{dialog.error=None;}
+                                    crate::table::registry_cell(row_ui,name_cell,&label,
+                                        typography::ManagementTableCellRole::Text,false,("vat-caption",index));
+                                    let tax=match &table_rows[index]{
+                                        VatRow::Recipient(row)=>before_table.recipient_tax.get(reception_service::text(row,"id")),
+                                        VatRow::Item(rid,item)=>before_table.tax.get(&(*rid,Some(reception_service::text(item,"id")))),
+                                        VatRow::Freight(rid)=>before_table.tax.get(&(*rid,None)),
+                                    }.copied().flatten();
+                                    crate::table::worksheet_money_text(
+                                        row_ui,tax_cell,&VatMenuMoney::show(tax),theme::TextState::Normal);
+                                    if does_change{row_ui.ctx().request_repaint();}
                                 });
                         });
+                    let total=dialog.money_preview(&recipients,quote.as_deref(),confirmed.is_some()).total;
+                    ui.columns(3,|cells|{
+                        for ((cell,label),value) in cells.iter_mut().zip(["공급가액","부가세","청구금액"]).zip(total){
+                            cell.label(typography::field_label(label));
+                            cell.label(VatMenuMoney::show(value));
+                        }
+                    });
                     let error=dialog.error.as_deref();
                     let status_width=ui.available_width();
                     crate::ui_layout::fixed_status_slot(
                         ui,status_width,typography::METADATA_LINE_HEIGHT,
                         error,error,theme::message_ink(theme::MessageInkRole::Danger)
                     );
-                });
-                decision.actions(|buttons|{
-                    if crate::button::action(
-                        buttons,"적용",ButtonRole::Primary,!busy
-                    ).clicked(){apply=true;}
-                });
             });
+            workspace.footer(
+                |buttons|footer_cancel=crate::button::action(buttons,"취소",ButtonRole::Standard,!busy).clicked(),
+                |buttons|apply=crate::button::action(
+                    buttons,"적용",ButtonRole::Primary,!busy&&dialog.menu_changed()
+                ).clicked(),
+            );
         });
+        let cancel=cancel||footer_cancel;
         if cancel && !busy{self.vat_dialog=None;if confirmed.is_some(){self.confirmed_modal_target=None;}return;}
         if apply && !busy{
             let result=self.vat_dialog.as_ref()
-                .expect("current VAT dialog").request(&recipients);
+                .expect("current VAT dialog").menu_request(&recipients);
             match result{
                 Ok(request)=>{
                     if let Some(target)=confirmed.as_ref(){
@@ -9417,11 +9614,16 @@ fn vat_recipient_list_height(count:usize,work_area_height:f32)->f32{
                         |header|{
                             confirmed_add=crate::button::reception_item_header_action(
                                 header,false,confirmed_editable && confirmed_controls_idle).clicked();
+                            let review=one_touch::stage(header)==one_touch::Stage::Review;
+                            confirmed_vat=crate::button::action_with_emphasis(
+                                header,"부가세 관리",ButtonRole::Standard,
+                                confirmed_review_editable && ship.edit_allowed("order") && confirmed_controls_idle,
+                                crate::highlight::freight_role(false,review)).clicked();
                         },|ui|{
                         crate::ui_layout::reception_docked_goods_scroll(
                             ui,bottom_rect.height(),("native-workflow-products",ship.id.as_str()),
-                            true,|contents,rail|{
-                                        crate::table::inline(contents,crate::table::InlineHeader::ReceptionDocked{editable:true,rail},|contents|{
+                            crate::ui_layout::ReceptionGoodsColumns{editable:true,vat:true},|contents,rail|{
+                                        crate::table::inline(contents,crate::table::InlineHeader::ReceptionMoney{editable:true,rail},|contents|{
                                         if let Some(items)=ship.recipient.get("items")
                                             .and_then(serde_json::Value::as_array)
                                         {
@@ -9433,19 +9635,15 @@ fn vat_recipient_list_height(count:usize,work_area_height:f32)->f32{
                                                     .unwrap_or_else(||"—".into());
                                                 // Never multiply a price in the UI: only a
                                                 // Rust-projected line amount may appear here.
-                                                let amount=item.get("lineAmount")
-                                                    .or_else(||item.get("amount"))
-                                                    .and_then(serde_json::Value::as_i64)
-                                                    .map(crate::display_format::display_won)
-                                                    .unwrap_or_else(||"—".into());
+                                                let money=crate::composite_reception::ReceptionLineMoney::from_native(item);
                                                 let item_id=reception_service::text(item,"id");
                                                 let fields=["product","quantity","price"];
                                                 let highlighted=fields.map(|field|
                                                     source_highlight::is_active_field(linked_active.as_ref(),&ship.recipient_id,item_id,field)
                                                 );
-                                                let cells=crate::composite_reception::reception_item_row(
+                                                let cells=crate::composite_reception::reception_item_money_row(
                                                     contents,reception_service::item_title_ref(item),
-                                                    &quantity,&amount,crate::highlight::FieldHighlights::new(
+                                                    &quantity,money,crate::highlight::FieldHighlights::new(
                                                         highlighted,fields.map(|field|required.contains(item_id,field)),
                                                         fields.map(|field|self.confirmed_cell.as_ref().is_some_and(|e|
                                                             e.target.selection.shipment_id==ship.id && e.cell.target.recipient_id==ship.recipient_id &&
@@ -9497,6 +9695,9 @@ fn vat_recipient_list_height(count:usize,work_area_height:f32)->f32{
                                                 }
                                             }
                                         }
+                                        crate::composite_reception::reception_item_money_row(
+                                            contents,"운임","",crate::composite_reception::ReceptionLineMoney::from_native(
+                                                &ship.recipient["_freightMoney"]),[false;3],false,true);
                                         });
                                         crate::ui_layout::reception_items_to_freight_gap(contents);
                                         // Match React WorkflowFreightRows: one editable
@@ -9638,20 +9839,18 @@ fn vat_recipient_list_height(count:usize,work_area_height:f32)->f32{
                     crate::ui_layout::geometry::set_fixed_height(pane,summary_rect.height());
                     Self::section_with_header(
                         pane,"발주서 합계",summary_rect.height(),
-                        |header|{
-                            let review=one_touch::stage(header)==one_touch::Stage::Review;
-                            let response=crate::button::action_with_emphasis(
-                                header,"부가세 설정",ButtonRole::Standard,confirmed_review_editable && ship.edit_allowed("order") && confirmed_controls_idle,
-                                crate::highlight::freight_role(false,review)
-                            );
-                            confirmed_vat=response.clicked();
-                        },
+                        |_|{},
                         |body|{
                             let mut included=false;
                             let mut excluded=false;
                             for row in board.groups.iter().flat_map(|g|g.shipments.iter())
                                 .filter(|row|row.order_id==ship.order_id){
-                                if gateway::rules::vat_applies(&serde_json::Value::Null,&row.recipient){included=true;}else{excluded=true;}
+                                match row.recipient["_vatCoverage"].as_str(){
+                                    Some("MIXED")=>{included=true;excluded=true;}
+                                    Some("ALL")=>included=true,
+                                    Some("NONE")=>excluded=true,
+                                    _=>if gateway::rules::vat_applies(&serde_json::Value::Null,&row.recipient){included=true;}else{excluded=true;},
+                                }
                             }
                             let vat=if included && excluded{"부가세 일부 포함"}
                             else if included{"부가세 포함"}else{"부가세 별도"};
@@ -9936,8 +10135,8 @@ fn vat_recipient_list_height(count:usize,work_area_height:f32)->f32{
                         },|ui|{
                             crate::ui_layout::reception_docked_goods_scroll(
                                 ui,bottom_rect.height(),("pending-hover-products",draft.id.as_str()),
-                                crate::ui_layout::ReceptionGoodsColumns{editable:false,vat:true},|contents,rail|{
-                                            crate::table::inline(contents,crate::table::InlineHeader::ReceptionVat{editable:false,rail:Some(rail),all:None,enabled:false},|contents|{
+                                crate::ui_layout::ReceptionGoodsColumns{editable:true,vat:true},|contents,rail|{
+                                            crate::table::inline(contents,crate::table::InlineHeader::ReceptionMoney{editable:true,rail},|contents|{
                                             if let Some(row)=recipient{
                                                 if let Some(items)=row["items"].as_array(){
                                                     for item in items{
@@ -9946,24 +10145,18 @@ fn vat_recipient_list_height(count:usize,work_area_height:f32)->f32{
                                                             .filter(|n|*n>0)
                                                             .map(|n|format!("{n}개"))
                                                             .unwrap_or_else(||"—".into());
-                                                        let amount=quote_index.as_deref()
+                                                        let money=quote_index.as_deref()
                                                             .and_then(|quote|quote.item(item_id))
-                                                            .and_then(reception_quoted_item_amount)
-                                                            .map(crate::display_format::display_won)
-                                                            .unwrap_or_else(||"—".into());
+                                                            .map(reception_item_money).unwrap_or_default();
                                                         let recipient_id=reception_service::text(row,"id");
                                                         let fields=["product","quantity","price"];
                                                         let active_fields=fields.map(|field|
                                                             source_highlight::is_active_field(linked_active.as_ref(),recipient_id,item_id,field)
                                                         );
-                                                        let cells=crate::composite_reception::reception_item_row_with_vat(
+                                                        let cells=crate::composite_reception::reception_item_money_row(
                                                             contents,
                                                             reception_service::item_title_ref(item),
-                                                            &quantity,&amount,active_fields,false,false,
-                                                            Some(crate::composite_reception::ReceptionLineVat{id:item_id,
-                                                                included:quote_index.as_deref().and_then(|quote|quote.item(item_id))
-                                                                    .and_then(configured_line_vat),enabled:false,
-                                                                charge:quote_index.as_deref().and_then(|q|q.item(item_id)).and_then(|line|line["totalAmount"].as_i64())})
+                                                            &quantity,money,active_fields,false,true,
                                                         );
                                                         for (response,field) in [
                                                             (&cells.product,"product"),
@@ -9980,12 +10173,12 @@ fn vat_recipient_list_height(count:usize,work_area_height:f32)->f32{
                                             }
                                             if let Some(row)=recipient{
                                                 let freight=crate::indexed_freight_vat(quote_index.as_deref(),row);
-                                                let amount=freight.and_then(|line|line["transactionAmount"].as_i64())
-                                                    .or_else(||indexed_billable_freight(quote_index.as_deref(),row));
-                                                crate::composite_reception::reception_freight_table_row(contents,amount,false,false,false,
-                                                    crate::composite_reception::ReceptionLineVat{id:reception_service::text(row,"id"),
-                                                        included:freight.and_then(configured_line_vat),enabled:false,
-                                                        charge:freight.and_then(|line|line["totalAmount"].as_i64())});
+                                                let mut money=freight.map(crate::composite_reception::ReceptionLineMoney::from_native).unwrap_or_default();
+                                                if freight.is_none_or(|line|line.get("supplyAmount").is_none()){
+                                                    money.supply=indexed_billable_freight(quote_index.as_deref(),row);
+                                                }
+                                                crate::composite_reception::reception_freight_money_row(contents,reception_service::text(row,"id"),
+                                                    money,false,false,true);
                                             }
                                             });
                                             if let Some(row)=recipient{
@@ -10147,8 +10340,7 @@ fn vat_recipient_list_height(count:usize,work_area_height:f32)->f32{
         let mut inline_commit=false;
         let mut inline_cancel=false;
         let mut inline_command:Option<(InlineTarget,String)>=None;
-        let mut line_vat_command=None;
-        let mut edit_legacy_vat=false;
+        let mut open_vat_management=false;
         let mut sender_update=None;
         let mut address_search_target=None;
         let freight_editable=self.active_manual_freight_allowed();
@@ -10347,25 +10539,15 @@ fn vat_recipient_list_height(count:usize,work_area_height:f32)->f32{
                 pane.apply_shared_width(crate::ui_layout::geometry::CardWidthPolicy::Fixed,bottom_rect.width());
                 crate::ui_layout::geometry::set_fixed_height(pane,bottom_rect.height());
                 let mut header_add_item=false;
-                let editable_legacy_vat=editable&&self.inline_editor.is_none()&&self.vat_change.is_none();
-                let active_quote=self.active_id.as_deref().and_then(|id|self.drafts.iter().find(|draft|draft.id==id))
-                    .and_then(|draft|draft.pricing_preview.as_ref())
-                    .filter(|quote|quote["sourceRaw"].as_str()==Some(self.raw_source.as_str()));
-                let legacy_vat=active_quote.is_some_and(|quote|{
-                    let configured=|field:&str|quote[field].as_array().into_iter().flatten()
-                        .any(|line|line["lineVatConfigured"]==true);
-                    !configured("linePrices")&&!configured("freightLines")
-                });
+                let vat_editable=editable&&self.inline_editor.is_none()&&self.inline_change.is_none()&&self.vat_change.is_none();
                 Self::section_with_recipient_slide(pane,"품목 및 운임",remaining,slide,ui_effects::SlidePane::Goods,false,
                     |header|{
                         let required_add=selected.is_some_and(|row|required.contains(reception_service::text(row,"id"),"addItem"));
                         let response=crate::button::reception_item_header_action(
                             header,false,(editable && selected.is_some(),required_add));
                         header_add_item=response.clicked();
-                        if legacy_vat{
-                            edit_legacy_vat=crate::button::action(header,"부가세 적용",ButtonRole::Standard,
-                                editable_legacy_vat).clicked();
-                        }
+                        open_vat_management=crate::button::action(header,"부가세 관리",ButtonRole::Standard,
+                            vat_editable&&selected.is_some()).clicked();
                     },|ui| {
                     // In intake standby, do not draw empty table headings,
                     // freight controls, VAT text or a fictitious zero total.
@@ -10387,21 +10569,9 @@ fn vat_recipient_list_height(count:usize,work_area_height:f32)->f32{
                         ui,remaining,("recognized-items",self.active_id.clone(),
                             selected.map(|r|reception_service::text(r,"id").to_owned())),crate::ui_layout::ReceptionGoodsColumns{editable:true,vat:true},|items_ui,rail|{
                                     let quote=quote_index.as_deref();
-                                    let vat_editable=editable&&self.inline_editor.is_none()&&self.inline_change.is_none();
-                                    let eligible_item_ids=selected.and_then(|row|row["items"].as_array())
-                                        .into_iter().flatten().filter_map(|item|{
-                                            let id=item["id"].as_str()?;
-                                            configured_line_vat(quote?.item(id)?)?;
-                                            Some(id.to_owned())
-                                        }).collect::<Vec<_>>();
                                     let freight_vat=selected.and_then(|row|indexed_freight_vat(quote,row));
-                                    let freight_included=freight_vat.and_then(configured_line_vat);
-                                    let has_vat=!eligible_item_ids.is_empty()||freight_included.is_some();
-                                    let mut all_included=has_vat&&freight_included!=Some(false)&&eligible_item_ids.iter()
-                                        .all(|id|quote.and_then(|q|q.item(id)).is_some_and(|line|line["vatIncluded"]==true));
-                                    let previous_all=all_included;
-                                    crate::table::inline(items_ui,crate::table::InlineHeader::ReceptionVat{
-                                        editable:true,rail:Some(rail),all:has_vat.then_some(&mut all_included),enabled:vat_editable
+                                    crate::table::inline(items_ui,crate::table::InlineHeader::ReceptionMoney{
+                                        editable:true,rail
                                     },|items_ui|{
                                     if let Some(recipient)=selected {
                                         let recipient_id=reception_service::text(recipient,"id");
@@ -10417,31 +10587,21 @@ fn vat_recipient_list_height(count:usize,work_area_height:f32)->f32{
                                                     .unwrap_or_else(||"—".into());
                                                 // Native quote owns unit price × quantity.
                                                 // The UI only reads its exact computed amount.
-                                                let amount=quote_index.as_deref()
+                                                let money=quote_index.as_deref()
                                                     .and_then(|quote|quote.item(item_id))
-                                                    .and_then(reception_quoted_item_amount)
-                                                    .map(crate::display_format::display_won)
-                                                    .unwrap_or_else(||"—".to_owned());
+                                                    .map(reception_item_money).unwrap_or_default();
                                                 let active_fields=[
                                                     "product","quantity","price"
                                                 ].map(|field|source_highlight::is_active_field(linked_active.as_ref(),recipient_id,item_id,field));
-                                                let cells=crate::composite_reception::reception_item_row_with_vat(
+                                                let cells=crate::composite_reception::reception_item_money_row(
                                                     items_ui,reception_service::item_title_ref(item),
-                                                    &quantity,&amount,crate::highlight::FieldHighlights::new(
+                                                    &quantity,money,crate::highlight::FieldHighlights::new(
                                                         active_fields,["product","quantity","price"].map(|field|required.contains(item_id,field)),
                                                         ["product","quantity","price"].map(|field|self.inline_editor.as_ref().is_some_and(|e|
                                                             e.target.recipient_id==recipient_id && e.target.item_id.as_deref()==Some(item_id) &&
                                                             e.target.field==if field=="price"{"unitPrice"}else{field}))),
-                                                    editable,true,Some(crate::composite_reception::ReceptionLineVat{
-                                                        id:item_id,included:quote.and_then(|q|q.item(item_id)).and_then(configured_line_vat),
-                                                        enabled:vat_editable,
-                                                        charge:quote.and_then(|q|q.item(item_id)).and_then(|line|line["totalAmount"].as_i64()),
-                                                    })
+                                                    editable,true
                                                 );
-                                                if let Some(included)=cells.vat_changed{
-                                                    line_vat_command=Some((recipient_id.to_owned(),
-                                                        reception_line_vat_value(vec![item_id.to_owned()],false,included)));
-                                                }
                                                 if cells.remove_clicked{
                                                     item_remove_popup=Some((recipient_id.to_owned(),item_id.to_owned()));
                                                 }
@@ -10529,19 +10689,17 @@ fn vat_recipient_list_height(count:usize,work_area_height:f32)->f32{
                                         let line_fee=self.inline_change.as_ref()
                                             .and_then(|pending|pending.submitted_freight(self.active_id.as_deref(),&self.raw_source,rid))
                                             .or_else(||indexed_billable_freight(quote,recipient));
-                                        let native_charge=freight_vat.and_then(|line|line["transactionAmount"].as_i64());
                                         let quick=recipient["quickDelivery"]==true;
                                         let can_fee=editable&&freight_editable&&!uses_item_origins(recipient)
                                             &&(recipient["freightCode"]!="020"||quick)
                                             &&(!indexed_freight_exempt(quote,recipient)||self.order_type==OrderType::Retail);
                                         let editing=self.inline_editor.as_ref().is_some_and(|editor|editor.target==target);
-                                        let (hit,changed)=crate::composite_reception::reception_freight_table_row(
-                                            items_ui,native_charge.or(line_fee),can_fee,editing,true,
-                                            crate::composite_reception::ReceptionLineVat{id:rid,included:freight_included,enabled:vat_editable,
-                                                charge:freight_vat.and_then(|line|line["totalAmount"].as_i64())});
-                                        if let Some(included)=changed{
-                                            line_vat_command=Some((rid.to_owned(),reception_line_vat_value(vec![],true,included)));
+                                        let mut money=freight_vat.map(crate::composite_reception::ReceptionLineMoney::from_native).unwrap_or_default();
+                                        if freight_vat.is_none_or(|line|line.get("supplyAmount").is_none()){
+                                            money.supply=line_fee;
                                         }
+                                        let hit=crate::composite_reception::reception_freight_money_row(
+                                            items_ui,rid,money,can_fee,editing,true);
                                         if hit.clicked(){
                                             inline_open=Some((target.clone(),line_fee.map(|n|n.to_string()).unwrap_or_default(),hit.interact_pointer_pos()));
                                         }
@@ -10561,10 +10719,6 @@ fn vat_recipient_list_height(count:usize,work_area_height:f32)->f32{
                                     });
                                     if let Some(recipient)=selected {
                                         let recipient_id=reception_service::text(recipient,"id");
-                                        if all_included!=previous_all{
-                                            line_vat_command=Some((recipient_id.to_owned(),
-                                                reception_line_vat_value(eligible_item_ids,freight_included.is_some(),all_included)));
-                                        }
                                         crate::ui_layout::reception_items_to_freight_gap(items_ui);
                                         // The ORDER total is not a recipient fee.
                                         // Show only the native per-recipient amount.
@@ -10702,7 +10856,7 @@ fn vat_recipient_list_height(count:usize,work_area_height:f32)->f32{
         if self.source_hover.is_some() && self.link_hover.active.is_some(){
             self.link_hover.scroll_to=None;
         }
-        if edit_legacy_vat{
+        if open_vat_management{
             self.open_vat_settings();
         }else if let Some((recipient_id,item_id))=item_remove_popup{
             if self.inline_editor.as_ref().is_some_and(|edit|edit.text!=edit.original){
@@ -10761,8 +10915,6 @@ fn vat_recipient_list_height(count:usize,work_area_height:f32)->f32{
             }
         }else if inline_commit{
             self.submit_inline_edit(ui.ctx());
-        }else if let Some((recipient_id,value))=line_vat_command{
-            self.start_review_inline_action(InlineTarget{recipient_id,item_id:None,field:"lineVatIncluded"},value,ui.ctx());
         }else if let Some((target,value))=inline_command{
             if target.field=="addItem"{
                 self.open_product_picker(target.recipient_id,ui.ctx());
@@ -12686,13 +12838,14 @@ mod vat_settings_ui_tests {
     #[test]
     fn recipient_list_reserves_five_rows_and_scrolls_after_ten(){
         let row=theme::RECEPTION_VAT_LIST_ROW_HEIGHT;
+        let header=theme::MANAGEMENT_TABLE_HEADER_HEIGHT;
         for count in [0,1,2,3,4,5]{
-            assert_eq!(BandoEgui::vat_recipient_list_height(count,900.0),5.0*row);
+            assert_eq!(BandoEgui::vat_recipient_list_height(count,900.0),header+5.0*row);
         }
-        assert_eq!(BandoEgui::vat_recipient_list_height(6,900.0),6.0*row);
-        assert_eq!(BandoEgui::vat_recipient_list_height(10,900.0),10.0*row);
-        assert_eq!(BandoEgui::vat_recipient_list_height(11,900.0),10.0*row);
-        assert_eq!(BandoEgui::vat_recipient_list_height(25,900.0),10.0*row);
+        assert_eq!(BandoEgui::vat_recipient_list_height(6,900.0),header+6.0*row);
+        assert_eq!(BandoEgui::vat_recipient_list_height(10,900.0),header+10.0*row);
+        assert_eq!(BandoEgui::vat_recipient_list_height(11,900.0),header+10.0*row);
+        assert_eq!(BandoEgui::vat_recipient_list_height(25,900.0),header+10.0*row);
         // Compact windows must still leave room for header and action row.
         let compact_height=460.0-theme::RECEPTION_VAT_LIST_SCREEN_RESERVE;
         assert_eq!(BandoEgui::vat_recipient_list_height(2,460.0),compact_height);
@@ -12737,6 +12890,74 @@ mod vat_settings_ui_tests {
         assert_eq!(draft.request(recipients).unwrap().value["recipientIds"],
             serde_json::json!(["b"]));
     }
+    #[test]
+    fn vat_management_keeps_window_and_actions_fixed_when_choices_are_clicked(){
+        use crate::ui_test_support::{test_context,painted_text_rects};
+        for (w,h) in [(1920.0,1080.0),(680.0,460.0)]{
+            let ctx=test_context();
+            let screen=Rect::from_min_size(egui::Pos2::ZERO,egui::vec2(w,h));
+            let area=screen.shrink(12.0);
+            let items=(0..15).map(|i|serde_json::json!({"id":format!("item-{i}"),"name":format!("품목 {i}")})).collect::<Vec<_>>();
+            let analysis=serde_json::json!({"recipients":[{"id":"r","name":"테스트 수취인","vatOverride":true,"items":items}]});
+            let mut app=BandoEgui::default();
+            app.active_id=Some("order".into());
+            app.raw_source="raw".into();
+            app.vat_dialog=Some(VatDialog::new("order".into(),"raw".into(),reception_service::recipients(&analysis)));
+            app.analysis=Some(reception_service::ReceptionAnalysis{
+                recognition:analysis,source_recognition:None,reference:Vec::new(),
+                client_match:serde_json::Value::Null,client_candidates:Vec::new(),
+                matched_client_name:None,chosen_client_name:None,directory_count:0,linked_spans:Vec::new(),
+            });
+            app.vat_dialog.as_mut().unwrap().menu_scope=VatScope::All;
+            let mut frame=|events|ctx.run(egui::RawInput{screen_rect:Some(screen),events,..Default::default()},|ctx|
+                app.show_vat_settings(ctx,area));
+            let _=frame(vec![]);
+            let _=frame(vec![]);
+            let initial=frame(vec![]);
+            let geometry=|out:&egui::FullOutput|{
+                let panel=ctx.memory(|mem|mem.area_rect(egui::Id::new("egui-order-vat-settings"))).unwrap();
+                let rect=|label|painted_text_rects(out,label).first().expect(label).0;
+                [panel,rect("닫기"),rect("취소"),rect("적용")]
+            };
+            let expected=geometry(&initial);
+            assert!(area.contains_rect(expected[0]),"{expected:?} in {area:?}");
+            let mut previous=initial;
+            for (label,table) in [("일부만 청구합니다",true),("청구하지 않습니다",false),("전부 청구합니다",false)]{
+                let at=painted_text_rects(&previous,label).first().expect(label).0.center();
+                let click=|pressed|egui::Event::PointerButton{pos:at,button:egui::PointerButton::Primary,
+                    pressed,modifiers:egui::Modifiers::NONE};
+                let _=frame(vec![egui::Event::PointerMoved(at),click(true)]);
+                previous=frame(vec![click(false)]);
+                assert_eq!(geometry(&previous),expected,"{label} moved the popup or its actions");
+                assert_eq!(!painted_text_rects(&previous,"수취인 및 품목").is_empty(),table);
+            }
+        }
+    }
+    #[test]
+    fn vat_management_prefills_existing_tax_and_sends_only_the_selected_scope(){
+        let rows=serde_json::json!([{"id":"recipient","vatOverride":true,
+            "items":[{"id":"speaker","vatIncluded":true},{"id":"stand","vatIncluded":true}],
+            "_freightVatSelected":true}]);
+        let rows=rows.as_array().unwrap();
+        let mut dialog=VatDialog::new("order".into(),"raw".into(),rows);
+        assert_eq!(dialog.menu_scope,VatScope::All);
+        assert!(!dialog.menu_changed());
+        dialog.menu_scope=VatScope::None;
+        let none=dialog.menu_request(rows).unwrap().value;
+        assert_eq!(none["recipientEdits"][0]["included"],false);
+        assert_eq!(none["lineEdits"][0]["items"],serde_json::json!({}));
+        dialog.menu_scope=VatScope::Partial;
+        let choices=dialog.choices.get_mut("recipient").unwrap();
+        choices.items.remove("stand");
+        let partial=dialog.menu_request(rows).unwrap().value;
+        assert_eq!(partial["recipientEdits"][0]["included"],true);
+        assert_eq!(partial["lineEdits"][0]["items"],serde_json::json!({"stand":false}));
+        dialog.menu_scope=VatScope::All;
+        let all=dialog.menu_request(rows).unwrap().value;
+        assert_eq!(all["recipientEdits"][0]["included"],true);
+        assert_eq!(all["lineEdits"][0]["items"],serde_json::json!({}));
+    }
+
     #[test]
     fn global_vat_checkboxes_reflect_each_individual_selection(){
         let rows=serde_json::json!([

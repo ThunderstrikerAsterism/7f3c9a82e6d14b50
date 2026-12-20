@@ -5062,11 +5062,23 @@ fn validate_cached_quote(draft: &WorkingReception, price: &Value) -> Result<(), 
             }
         }
     }
+    let vat_numbers=["supplyAmount","displayVatAmount","chargeAmount","vatAmount","transactionAmount","totalAmount","vatPreviewBase"];
+    let vat_flags=["vatIncluded","lineVatConfigured","chargeSelected","vatPreviewInputIncluded"];
+    let valid_vat_value=|key:&str,value:&Value|{
+        value.is_null() || if vat_numbers.contains(&key){value.as_i64().is_some()}
+        else if vat_flags.contains(&key){value.is_boolean()}
+        else{value.as_u64().is_some_and(|v|v<=10_000)}
+    };
     for line in price["linePrices"].as_array().into_iter().flatten() {
         let allowed=["recipientId","itemId","productId","variantId",
             "quantity","unitPrice","manualUnitPrice","amount"];
         let fields=line.as_object().ok_or("Rust 주문 품목 가격 결과 오류")?;
-        if fields.keys().any(|key|!allowed.contains(&key.as_str())) {
+        if fields.iter().any(|(key,value)|{
+            let key=key.as_str();
+            !allowed.contains(&key)&&
+                (!(vat_numbers.contains(&key)||vat_flags.contains(&key)||key=="vatPreviewRate")
+                    ||!valid_vat_value(key,value))
+        }) {
             return Err("Rust 계산 결과에 허용하지 않은 개인정보가 포함됐습니다.".into());
         }
     }
@@ -5077,7 +5089,10 @@ fn validate_cached_quote(draft: &WorkingReception, price: &Value) -> Result<(), 
             if columns.keys().any(|key|!matches!(key.as_str(),
                 "recipientId"|"origin"|"appliedCharge"|"billableCharge"
                 |"freightCode"|"source"|"billingReason"|"recipientCharge"
-                |"fulfillmentMethod"|"fulfillmentMethods"|"quickDeliveryEditable"))
+                |"fulfillmentMethod"|"fulfillmentMethods"|"quickDeliveryEditable")
+                &&!(vat_numbers.contains(&key.as_str())||vat_flags.contains(&key.as_str())||key=="vatPreviewRate"))
+                ||columns.iter().any(|(key,v)|(vat_numbers.contains(&key.as_str())||vat_flags.contains(&key.as_str())
+                    ||key=="vatPreviewRate")&&!valid_vat_value(key,v))
                 ||line.get("recipientCharge").is_some_and(|v|!v.is_null()&&v.as_u64().is_none()) {
                 return Err("허용되지 않은 운임 계산 필드입니다.".into());
             }

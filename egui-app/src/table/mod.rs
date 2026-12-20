@@ -763,6 +763,8 @@ impl ReceptionInlineRail{
 /// Shared inline container: the docked reception variant supplies its
 /// existing outer scroll rail; the worksheet inherits its enclosing scroll.
 pub(crate) enum InlineHeader<'a>{
+    ReceptionMoney{editable:bool,rail:&'a ReceptionInlineRail},
+    #[cfg(test)]
     ReceptionDocked{editable:bool,rail:&'a ReceptionInlineRail},
     ReceptionVat{editable:bool,rail:Option<&'a ReceptionInlineRail>,all:Option<&'a mut bool>,enabled:bool},
 }
@@ -771,6 +773,8 @@ pub(crate) fn inline<R>(
 )->R{
     let _direct_edges=GridEdgeCapture::direct(ui);
     let (rect,rail)=match header{
+        InlineHeader::ReceptionMoney{editable,rail}=>(reception_items_header_impl(ui,editable,true,None,false,true),Some(rail)),
+        #[cfg(test)]
         InlineHeader::ReceptionDocked{editable,rail}=>(reception_items_header(ui,editable),Some(rail)),
         InlineHeader::ReceptionVat{editable,rail,all,enabled}=>(reception_items_header_with_vat(ui,editable,true,all,enabled),rail),
     };
@@ -1857,16 +1861,20 @@ fn paint_reception_numeric_text(
 }
 
 /// One shared item header; remove_slot preserves the action-column footprint.
+#[cfg(test)]
 pub(crate) fn reception_items_header(ui:&mut Ui,remove_slot:bool)->Rect{
     reception_items_header_with_vat(ui,remove_slot,false,None,false)
 }
 fn reception_items_header_with_vat(ui:&mut Ui,remove_slot:bool,with_vat:bool,all:Option<&mut bool>,enabled:bool)->Rect{
+    reception_items_header_impl(ui,remove_slot,with_vat,all,enabled,false)
+}
+fn reception_items_header_impl(ui:&mut Ui,remove_slot:bool,with_vat:bool,all:Option<&mut bool>,enabled:bool,money:bool)->Rect{
     let (rect,columns,_,vat,charge)=reception_item_layout(ui,remove_slot,RECEPTION_ITEMS_HEADER_HEIGHT,with_vat);
     // The reception list has its own approved 32pt compact header, but
     // follows the master's raised header surface and INSIDE bottom band.
     // No extra layout height or clipped 1pt edge is introduced.
     let text_rect=header_begin(ui,rect,rect);
-    for (index, label) in ["품목", "수량", "금액"].iter().enumerate() {
+    for (index, label) in ["품목", "수량", if money{"공급가액"}else{"금액"}].iter().enumerate() {
         // Header and value cells use identical text start coordinates.
         let cell = reception_item_text_clip(
             columns[index].shrink2(egui::vec2(theme::SPACE_8, 0.0)),index
@@ -1886,9 +1894,10 @@ fn reception_items_header_with_vat(ui:&mut Ui,remove_slot:bool,with_vat:bool,all
         );
     }
     if let Some(cell)=vat{
-        let caption=typography::management_table_header_galley(ui,"부가세 포함");
+        let caption=typography::management_table_header_galley(ui,if money{"부가세"}else{"부가세 포함"});
         let has_checkbox=all.is_some();
-        let left=if has_checkbox{cell.left()+theme::SPACE_4}else{cell.center().x-caption.size().x/2.0};
+        let left=if money{cell.right()-theme::SPACE_8-caption.size().x}
+            else if has_checkbox{cell.left()+theme::SPACE_4}else{cell.center().x-caption.size().x/2.0};
         ui.painter().with_shared_clip(cell).galley(egui::pos2(left,text_rect.center().y-caption.size().y/2.0),
             caption,theme::text_ink(theme::TextRole::Label,theme::TextState::Normal));
         if let Some(all)=all{
@@ -1899,7 +1908,7 @@ fn reception_items_header_with_vat(ui:&mut Ui,remove_slot:bool,with_vat:bool,all
     }
     if let Some(cell)=charge{
         let cell=cell.shrink2(egui::vec2(theme::SPACE_8,0.0));
-        let galley=typography::management_table_header_galley(ui,"청구 금액");
+        let galley=typography::management_table_header_galley(ui,if money{"청구금액"}else{"청구 금액"});
         let origin=reception_item_value_origin(cell,galley.size(),true);
         ui.painter().with_shared_clip(cell).galley(origin,galley,
             theme::text_ink(theme::TextRole::Label,theme::TextState::Normal));

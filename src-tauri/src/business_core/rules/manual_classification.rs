@@ -322,13 +322,54 @@ pub(super) fn apply(payload: &Value) -> Result<Value, String> {
         if scope=="partial" && (chosen.is_empty() || chosen.len()>=rows.len()){
             return Err("일부 적용은 전체 배송건 중 일부를 선택하세요.".into());
         }
+        let mut recipient_edits=std::collections::HashMap::new();
+        if let Some(input)=settings.get("recipientEdits"){
+            for edit in input.as_array().ok_or("수취인별 부가세 설정을 확인해 주세요.")?{
+                let rid=required_str(edit,"recipientId")?;
+                let included=field(edit,"included").as_bool().ok_or("부가세 적용 여부를 선택해 주세요.")?;
+                if !ids.contains(rid) || recipient_edits.insert(rid,included).is_some(){
+                    return Err("수취인 목록이 바뀌었습니다. 다시 열어 주세요.".into());
+                }
+            }
+        }
+        let mut edits=std::collections::HashMap::new();
+        if let Some(input)=settings.get("lineEdits"){
+            for edit in input.as_array().ok_or("품목별 부가세 설정을 확인해 주세요.")?{
+                let rid=required_str(edit,"recipientId")?;
+                let row=rows.iter().find(|row|str_field(row,"id")==rid)
+                    .ok_or("수취인 목록이 바뀌었습니다. 다시 열어 주세요.")?;
+                let known=field(row,"items").as_array().map(Vec::as_slice).unwrap_or_default();
+                let items=field(edit,"items").as_object().ok_or("품목별 부가세 설정을 확인해 주세요.")?;
+                if items.iter().any(|(id,v)|id.is_empty()||!v.is_boolean()||
+                    !known.iter().any(|item|str_field(item,"id")==id)){
+                    return Err("품목 목록이 바뀌었습니다. 다시 열어 주세요.".into());
+                }
+                let freight=edit.get("freight").filter(|v|!v.is_null());
+                if freight.is_some_and(|v|!v.is_boolean())||edits.insert(rid,(items,freight)).is_some(){
+                    return Err("부가세 설정을 다시 확인해 주세요.".into());
+                }
+            }
+        }
         for row in rows {
             let included=match scope {
                 "none"=>false,"all"=>true,
                 _=>chosen.contains(str_field(row,"id"))
             };
-            set(row,"vatOverride",json!(included))?;
-            set(row,"vatRateBps",json!(rate))?;
+            if settings.get("recipientEdits").is_none(){
+                set(row,"vatOverride",json!(included))?;
+            }else if let Some(included)=recipient_edits.get(str_field(row,"id")){
+                set(row,"vatOverride",json!(included))?;
+            }
+            if settings["managedChoices"]!=true{set(row,"vatRateBps",json!(rate))?;}
+            if let Some((items,freight))=edits.get(str_field(row,"id")){
+                let managed=settings["managedChoices"]==true;
+                let mut overrides=json!({"items":items});
+                if managed{overrides["managed"]=json!(true);}
+                if let Some(freight)=freight{overrides["freight"]=(*freight).clone();}
+                if items.is_empty()&&freight.is_none()&&!managed{
+                    if let Some(row)=row.as_object_mut(){row.remove("lineVatOverrides");}
+                }else{set(row,"lineVatOverrides",overrides)?;}
+            }
         }
         return Ok(json!({"model":model}));
     }
@@ -655,6 +696,24 @@ mod tests {
         }));
         assert!(invalid.is_err());
     }
+    #[test]
+    fn vat_management_validates_sparse_recipient_and_item_changes_atomically(){
+        let model=json!({"rows":[
+            {"id":"a","vatOverride":true,"items":[{"id":"i"}]},
+            {"id":"b","vatOverride":false,"lineVatOverrides":{"items":{"j":true}},"items":[{"id":"j"}]}
+        ]});
+        let request=|id:&str|json!({"action":"set_manual_vat_settings","model":model,
+            "value":{"scope":"none","recipientIds":[],"rateBps":1000,
+                "recipientEdits":[{"recipientId":"a","included":false}],
+                "lineEdits":[{"recipientId":"a","items":{(id):true},"freight":false}]}
+        });
+        let updated=apply(&request("i")).unwrap()["model"].clone();
+        assert_eq!(updated["rows"][0]["vatOverride"],false);
+        assert_eq!(updated["rows"][0]["lineVatOverrides"],json!({"items":{"i":true},"freight":false}));
+        assert_eq!(updated["rows"][1]["lineVatOverrides"],model["rows"][1]["lineVatOverrides"]);
+        assert!(apply(&request("j")).is_err());
+    }
+
     #[test]
     fn address_fields_follow_original_parts_shape() {
         assert_eq!(manual_address_parts(""),json!({}));

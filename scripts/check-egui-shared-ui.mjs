@@ -152,7 +152,7 @@ const restrictedRowPaint = new Map([
   ["paint_management_table_row_background",new Set()],
   ["paint_management_row_surface",new Set(["composite_client.rs:management_row_with_tags"])],
   ["paint_management_row_edge",new Set(["composite_client.rs:management_row_with_tags"])],
-  ["paint_management_table_row_rule",new Set(["composite_reception.rs:reception_item_row_with_vat","ui_layout.rs:search_result_row"])],
+  ["paint_management_table_row_rule",new Set(["composite_reception.rs:reception_item_row_inner","ui_layout.rs:search_result_row"])],
   ["management_table_row_body",new Set()],
 ]);
 const componentContractCalls = new Set(Object.entries(tableContracts)
@@ -1504,7 +1504,7 @@ const compositeContracts = {
   "table/mod.rs:reception_item_layout":{"management_table_data_width":1,".shared_allocate_exact_size":1,"reception_item_columns":1},
   "table/mod.rs:reception_item_row_layout":{"reception_item_layout":1,"reception_item_text_clip":1,"highlight::item_cell_rect":1},
   "table/mod.rs:reception_item_value":{"text_fit::cached_reception_product":1,"text_fit::reception_compact_quantity":1,"text_fit::reception_pending_money_marker":1,"paint_editable_cell_text":1},
-  "table/mod.rs:reception_items_header_with_vat":{"reception_item_layout":1,"reception_item_text_clip":1,"header_finish":1},
+  "table/mod.rs:reception_items_header_impl":{"reception_item_layout":1,"reception_item_text_clip":1,"header_finish":1},
   "freight_manager.rs:show_groups":{"table::management_data_cell":2,"table::management_category_cell":1,"table::freight_selector_cell":1,"table::freight_settings_cell":1,"status_notice::management_body_state_overlay":1,"ui_layout::freight_assignment_toolbar_slot":2},
   "freight_manager.rs:show_rates":{"table::management_data_cell":2,"table::management_membership_cell":1,"status_notice::management_body_state_overlay":1},
   "freight_manager.rs:show_history":{"table::management_shortened_data_cell":9},
@@ -1586,7 +1586,9 @@ const compositeContracts = {
   "main.rs:source_section":{"card::reception_document_viewport":1},
   "main.rs:message_section":{"card::reception_document_viewport":1},
   "manual_workspace.rs:show":{"card::reception_document_viewport":1},
-  "composite_reception.rs:reception_item_row_with_vat":{
+  "composite_reception.rs:reception_item_money_row":{"reception_item_row_inner":1},
+  "composite_reception.rs:reception_item_row_with_vat":{"reception_item_row_inner":1},
+  "composite_reception.rs:reception_item_row_inner":{
     "button::remove_at":1,"table::reception_item_value":1,"table::editable_cell_hit":3,"table::reception_item_row_layout":1
   },
   "model_group_manager.rs:show_editor":reviewedComposition({"popup::modal_flow_workspace":1,"popup::bounded_modal_window":1,".body_region":1,"table::registry_table":1},"modal"),
@@ -1594,6 +1596,10 @@ const compositeContracts = {
   "alias_manager.rs:show_editor":reviewedComposition({"popup::modal_flow_workspace":1,"popup::bounded_modal_window":1,".fixed_form_region":1},"modal"),
   "category_manager.rs:show_overlays":reviewedComposition({"popup::bounded_modal_window":1,"popup::modal_flow_workspace":1,".body_region":1, "ui_layout::fixed_result_viewport":1,"popup::show_delete_confirmation":1},"modal"),
   "order_history_manager.rs:show_memo_modal":reviewedComposition({"popup::bounded_modal_window":1,"popup::modal_flow_workspace":1,".fixed_form_region":1},"modal"),
+  "main.rs:show_vat_settings":reviewedComposition({
+    "popup::fixed_form_editor_window":1,".fixed_form_region":1,".footer":1,
+    "table::registry_table_reserved_rows_with_budget":1
+  },"modal"),
   "main.rs:show_edit_history":reviewedComposition({"popup::bounded_modal_window":1,"popup::modal_flow_workspace":1,".fixed_form_region":1},"modal"),
   "notification_center.rs:show":reviewedComposition({"popup::bounded_modal_window":1,"popup::modal_flow_workspace":1,".header_with_status_actions":1,".toolbar_list_region":1},"modal"),
   "composite_workflow.rs:workflow_header":{"button::disclosure_preview_at":1,"workflow_menu":1,"workflow_title_fit":1},
@@ -1645,7 +1651,11 @@ const ownedCompositionScopes=new Set([...registryCompositionScopes,...dataCellSc
     scope.startsWith("composite_workflow.rs:")),
   ...Object.keys(compositeContracts).filter(scope=>scope.startsWith("order_history_manager.rs:")||
     scope.startsWith("table/mod.rs:history_")||scope.startsWith("table/mod.rs:reception_item")||
-    scope==="table/mod.rs:paint_editable_cell_text"||scope==="composite_reception.rs:reception_item_row_with_vat"),
+    scope==="table/mod.rs:paint_editable_cell_text"||[
+      "composite_reception.rs:reception_item_row_inner",
+      "composite_reception.rs:reception_item_money_row",
+      "composite_reception.rs:reception_item_row_with_vat"
+    ].includes(scope)),
   "table/mod.rs:management_data_cell","table/mod.rs:management_status_cell",
   "table/mod.rs:management_shortened_data_cell","table/mod.rs:management_category_cell","table/mod.rs:management_membership_cell",
   "address_search_popup.rs:show","address_search_popup.rs:detail_controls",
@@ -1694,7 +1704,7 @@ const compositeRawBans = {
   "settings_view.rs:show_basic":[".spacing_mut",".add_space",".horizontal",".with_layout","scrollbar::scroll_area","button::action"],
   ...Object.fromEntries([...registryCompositionScopes].filter(scope=>scope.startsWith("settings_view.rs:"))
     .map(scope=>[scope,registryScreenRawBans])),
-  "composite_reception.rs:reception_item_row_with_vat":[
+  "composite_reception.rs:reception_item_row_inner":[
     ".interact",".line_segment",".layout_no_wrap",".galley",".on_hover_cursor","ui_primitives::overflow_tooltip",
     ".shrink2","table::reception_item_columns","table::reception_item_text_clip","table::paint_editable_cell_text"
   ],
@@ -2031,10 +2041,9 @@ export function auditComposite(source,file,requireCalls=false,review=null,contex
       ["if open&&action.clicked(){event=Some(Event::SelectPendingRecipient(PendingTarget::recipient(&draft.id,recipient_id)));}",1]
     ],
     "main.rs:details_and_freight":[
-      ["let cells=crate::composite_reception::reception_item_row(",1],
-      ["let cells=crate::composite_reception::reception_item_row_with_vat(",2],
+      ["let cells=crate::composite_reception::reception_item_money_row(",3],
       ["let freight_actions=crate::composite_reception::reception_freight_row_controls(",1],
-      ["crate::composite_reception::reception_freight_table_row(",2],
+      ["crate::composite_reception::reception_freight_money_row(",2],
       ["freight_actions.amount_rect",1],["freight_actions.amount_clicked",1]
     ],
     "manual_workspace.rs:show":[
@@ -2059,11 +2068,13 @@ export function auditComposite(source,file,requireCalls=false,review=null,contex
   }
   return hits;
 }
-const receptionItemRowFixture="fn reception_item_row_with_vat(){table::reception_item_row_layout();button::remove_at();table::reception_item_value();table::editable_cell_hit();table::editable_cell_hit();table::editable_cell_hit();}";
+const receptionItemRowFixture="fn reception_item_row_inner(){table::reception_item_row_layout();button::remove_at();table::reception_item_value();table::editable_cell_hit();table::editable_cell_hit();table::editable_cell_hit();} fn reception_item_money_row(){reception_item_row_inner();} fn reception_item_row_with_vat(){reception_item_row_inner();}";
 function compositeSelfTest(){
   const file="composite_reception.rs";
   const good=receptionItemRowFixture;
   assert.equal(auditComposite(good,file,true).length,0);
+  const disconnected=good.replace("fn reception_item_money_row(){reception_item_row_inner();}", "fn reception_item_money_row(){}");
+  assert.ok(auditComposite(disconnected,file).some(hit=>hit.rule.includes("reception_item_money_row requires reception_item_row_inner")));
   assert.equal(auditComposite(good.replace("button::remove_at();","ui.interact(r,id,sense);"),file,true).length,2);
   assert.equal(auditComposite(good.replace("table::editable_cell_hit();","fake::editable_cell_hit();"),file,true).length,1);
   assert.equal(auditComposite(good.replace("table::editable_cell_hit();","table::editable_cell_hit();table::editable_cell_hit();"),file,true).length,1);
@@ -2077,11 +2088,15 @@ function compositeSelfTest(){
   // alongside the unrelated message/source snippets. Production admission
   // must still reject removal of the whole registered history function.
   const historyFixture='fn show_edit_history(){crate::popup::bounded_modal_window(ctx,"최초 분석 및 수정 이력","reception-correction-history",work_area,860.0).show(ctx,|ui|{crate::popup::modal_flow_workspace(ui,|workspace|{workspace.fixed_form_region(id,height,draw);});});}';
+  const vatFixture='fn show_vat_settings(){popup::fixed_form_editor_window(ctx,title,id,area,width,height,true,|workspace|{workspace.fixed_form_region(id,height,|ui|{table::registry_table_reserved_rows_with_budget(ui);});workspace.footer(a,b);});}';
   const mainHits=source=>auditComposite(source,"main.rs").filter(hit=>!hit.rule.startsWith("workflow native geometry: main.rs:details_and_freight "));
   assert.ok(mainHits("fn message_section(){}").some(hit=>hit.rule==="composition admission main.rs:show_edit_history: registered function missing"));
-  assert.deepEqual(mainHits(historyFixture),[]);
+  assert.deepEqual(mainHits(historyFixture+" "+vatFixture),[]);
+  assert.ok(mainHits(historyFixture+" "+vatFixture.replace(".fixed_form_region(",".body_region("))
+    .some(hit=>hit.rule.includes("composition admission main.rs:show_vat_settings:")));
+  assert.ok(mainHits(historyFixture).some(hit=>hit.rule==="composition admission main.rs:show_vat_settings: registered function missing"));
   assert.ok(mainHits(historyFixture.replace("workspace.fixed_form_region(id,height,draw);","")).some(hit=>hit.rule.includes("composition admission main.rs:show_edit_history:")));
-  const messageHits=source=>mainHits(historyFixture+" "+source);
+  const messageHits=source=>mainHits(historyFixture+" "+vatFixture+" "+source);
   assert.equal(messageHits("fn message_section(){ui.scope_builder(a,b);}").length,1);
   assert.equal(messageHits("fn source_section(){ui.scope_builder(a,b);}").length,0);
   // These are extensions of the existing ownership self-test, not a
@@ -2684,7 +2699,7 @@ const highlightContracts = {
   "composite_workflow.rs":{"workflow_shipment_row":{"highlight :: paint_parts (":1}},
   "composite_reception.rs":{
     "reception_recipient_emphasis":{"highlight :: field_background (":1},
-    "reception_item_row_with_vat":{"highlight :: field_background (":1,"highlight :: field_outline (":1}},
+    "reception_item_row_inner":{"highlight :: field_background (":1,"highlight :: field_outline (":1}},
   "input/mod.rs":{
     "reception_recipient_inline_cell_editor":{"highlight :: field_background (":1,"highlight :: field_outline (":1},
     "reception_money_editor_at_rect":{"highlight :: field_background (":1,"highlight :: field_outline (":1},
@@ -4108,10 +4123,12 @@ function enforcementPolicySelfTest(){
   const unrelated="fn unrelated(){}";
   assert.equal(auditComposite(unrelated,"screen.rs",false,review).length,0);
   assert.deepEqual(auditComposite(unrelated,"composite_reception.rs",false,review).map(hit=>hit.rule).sort(),[
-    "missing composite contract: composite_reception.rs:reception_item_row_with_vat requires button::remove_at (0/1)",
-    "missing composite contract: composite_reception.rs:reception_item_row_with_vat requires table::reception_item_value (0/1)",
-    "missing composite contract: composite_reception.rs:reception_item_row_with_vat requires table::editable_cell_hit (0/3)",
-    "missing composite contract: composite_reception.rs:reception_item_row_with_vat requires table::reception_item_row_layout (0/1)"
+    "missing composite contract: composite_reception.rs:reception_item_money_row requires reception_item_row_inner (0/1)",
+    "missing composite contract: composite_reception.rs:reception_item_row_with_vat requires reception_item_row_inner (0/1)",
+    "missing composite contract: composite_reception.rs:reception_item_row_inner requires button::remove_at (0/1)",
+    "missing composite contract: composite_reception.rs:reception_item_row_inner requires table::reception_item_value (0/1)",
+    "missing composite contract: composite_reception.rs:reception_item_row_inner requires table::editable_cell_hit (0/3)",
+    "missing composite contract: composite_reception.rs:reception_item_row_inner requires table::reception_item_row_layout (0/1)"
   ].sort());
   assert.equal(auditComposite(receptionItemRowFixture+" "+unrelated,"composite_reception.rs",false,review).length,0);
   assert.equal(auditHighlight("fn show(){painter.rect_filled(r,0.0,theme::selected_palette().fill);}","screen.rs",false).length,1);
@@ -4455,9 +4472,14 @@ function auditMigratedSourceContracts(sources,ids=["B","C","D"],contexts=new Map
     for(const [ui,title] of [["source_ui","발주 원문"],["sheet","배송 정보"],["sheet","품목 및 운임"]])
       expect(render,"crate::card::reception_section_with_header("+ui+","+JSON.stringify(title)+",");
     required(render,["crate::composite_reception::reception_recipient_fields_with_search(","crate::table::inline(","reception_item_row_with_vat(","reception_item_header_action(","reception_freight_table_row(","reception_item_origin_action_editable(","reception_recipient_navigator_with_feedback("]);
-    for(const shared of ["crate::table::inline(","reception_item_row_with_vat(","reception_item_numeric_editor(","reception_freight_table_row(","show_selection_modal("]){
+    for(const shared of ["crate::table::inline(","reception_item_numeric_editor(","show_selection_modal("]){
       expect(intake,shared);expect(manual,shared);
     }
+    required(intake,["reception_item_money_row(","reception_freight_money_row("]);
+    required(owner,[
+      "reception_item_row_inner(ui,name,quantity,amount,active,editable,remove_slot,vat,None)",
+      "reception_item_row_inner(ui,name,quantity,&supply,active,editable,remove_slot,None,Some(values))"
+    ]);
     for(const v of [render,activeIntake]){
       expect(v,"let (responses,search_clicked,base_hovered)=crate::composite_reception::reception_recipient_fields_with_search(fields,&mut name,&mut address,&mut mobile,&mut phone,&mut note,",1);
       required(v,['"name","address","mobile","phone","note"',"if search_clicked{address_search_target=Some(("]);

@@ -200,9 +200,12 @@ fn recipient_with_line_amounts(recipient:&Value,preview:&Value)->Value{
             let amount=rows(field(preview,"lineAmounts")).iter().find(|line|
                 text(line,"recipientId")==recipient_id &&
                 text(line,"itemId")==text(item,"id")
-            ).map(|line|field(line,"amount").clone()).unwrap_or(Value::Null);
+            );
             if let Some(object)=item.as_object_mut(){
-                object.insert("lineAmount".into(),amount);
+                object.insert("lineAmount".into(),amount.map(|line|line["amount"].clone()).unwrap_or(Value::Null));
+                for key in ["supplyAmount","displayVatAmount","chargeAmount","vatIncluded"]{
+                    object.insert(key.into(),amount.map(|line|line[key].clone()).unwrap_or(Value::Null));
+                }
             }
         }
     }
@@ -421,6 +424,15 @@ fn project_state(gateway:&dyn BandoGateway,state:&Value,scope:Option<&HashSet<St
                 else{order["senderSnapshot"].clone()};
             // Preserve the actual effective VAT choice in the presentation
             // projection even for legacy rows inheriting order.applyVat.
+            display_recipient["_vatApplied"]=field(native_ship,"vatIncluded").clone();
+            display_recipient["_vatCoverage"]=field(native_ship,"vatCoverage").clone();
+            display_recipient["_freightMoney"]=field(native_ship,"freightMoney").clone();
+            display_recipient["_vatPreviewBase"]=field(native_ship,"vatPreviewBase").clone();
+            display_recipient["_freightVatSelected"]=field(native_ship,"freightVatSelected").clone();
+            // Keep the existing summary flag while allowing the menu to read the exact override.
+            if let Some(override_value)=recipient.get("vatOverride"){
+                display_recipient["_vatExplicit"]=override_value.clone();
+            }
             display_recipient["vatOverride"]=field(native_ship,"vatIncluded").clone();
             if let Some(method)=native_ship.get("fulfillmentMethod"){
                 display_recipient["_fulfillmentMethod"]=method.clone();
