@@ -59,18 +59,29 @@ pub(super) fn card_save_footer(card:&mut Ui,enabled:bool)->bool{
 pub(super) fn card_header(form:&mut Ui,title:&str,count:Option<usize>,add:Option<(&str,bool)>)->bool{
     crate::popup::modal_form_row_spacing(form);
     let width=form.available_width();
-    let (_rect,added)=crate::ui_layout::fixed_row(form,Vec2::new(width,theme::ACTION_STANDARD_HEIGHT),
+    let (rect,added)=crate::ui_layout::fixed_row(form,Vec2::new(width,theme::ACTION_STANDARD_HEIGHT),
         Layout::right_to_left(Align::Center),|header|{
-            let added=add.is_some_and(|(label,enabled)|
-                crate::button::action(header,label,theme::ButtonRole::Standard,enabled).clicked());
+            let added=add.is_some_and(|(label,enabled)|{
+                let response=crate::button::action(header,label,theme::ButtonRole::Standard,enabled);
+                #[cfg(test)]
+                crate::ui_test_support::record_component_geometry("settings card header action",response.rect,header.clip_rect(),None);
+                response.clicked()
+            });
             header.with_layout(Layout::left_to_right(Align::Center),|heading|{
                 crate::settings_help::card_heading(heading,title,count);
             });
             added
         });
+    // Mirror the frame inset below the centered header row. The cursor
+    // already includes the form's row spacing; the body keeps its usual gap.
+    let frame_inset=theme::SECTION_PADDING+theme::FRAME_STROKE_WIDTH;
+    let top_gap=(rect.bottom()+frame_inset-form.cursor().top()).max(0.0);
+    let (_strip,_rule)=crate::ui_primitives::section_divider_with_top_gap(form,top_gap);
     #[cfg(test)]
-    crate::ui_test_support::record_component_geometry("settings card header",_rect,form.clip_rect(),None);
-    crate::ui_primitives::section_divider(form);
+    {
+        crate::ui_test_support::record_component_geometry("settings card header",rect,form.clip_rect(),None);
+        crate::ui_test_support::record_component_geometry("settings card header rule",_rule,form.clip_rect(),None);
+    }
     added
 }
 

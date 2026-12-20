@@ -2467,6 +2467,46 @@ pub(crate) mod general_screen_geometry_tests {
     }
 
     #[test]
+    fn actual_settings_card_headings_have_equal_clearance(){
+        use crate::ui_test_support::{begin_component_geometry,finish_component_geometry};
+        for (tab,card_count,action_count) in [(0,3,1),(1,1,1)]{
+            for scale in [1.0,1.25,1.5]{
+                let ctx=test_context();
+                ctx.set_pixels_per_point(scale);
+                let gateway:Arc<dyn BandoGateway>=Arc::new(GeometryGateway);
+                let mut page=crate::settings_view::SettingsView::geometry_registry_fixture(
+                    Arc::clone(&gateway),ctx.clone(),tab,2,false);
+                let screen=Rect::from_min_size(egui::Pos2::ZERO,egui::vec2(1920.0,1080.0));
+                let mut samples=Vec::new();
+                for _ in 0..3{
+                    begin_component_geometry();
+                    let _=ctx.run(egui::RawInput{screen_rect:Some(screen),..Default::default()},|ctx|{
+                        egui::CentralPanel::default().show(ctx,|ui|{
+                            page.show_page(ui,Arc::clone(&gateway));
+                        });
+                    });
+                    samples=finish_component_geometry(screen);
+                }
+                let headers=samples.iter().filter(|s|s.role=="settings card header").collect::<Vec<_>>();
+                let actions=samples.iter().filter(|s|s.role=="settings card header action").collect::<Vec<_>>();
+                assert_eq!(headers.len(),card_count,"tab {tab}");
+                assert_eq!(actions.len(),action_count,"tab {tab}");
+                for header in headers{
+                    let card=samples.iter().find(|s|s.role=="card"&&s.rect.contains_rect(header.rect)).unwrap();
+                    let accent=samples.iter().find(|s|s.role=="section title accent"&&header.rect.contains_rect(s.rect)).unwrap();
+                    let rule=samples.iter().find(|s|s.role=="settings card header rule"&&card.rect.contains_rect(s.rect)).unwrap();
+                    let above=accent.rect.top()-card.rect.top();
+                    let below=rule.rect.top()-accent.rect.bottom();
+                    assert!((above-below).abs()<=1.0,"tab {tab} at {scale}: above {above}, below {below}");
+                    if let Some(action)=actions.iter().find(|s|header.rect.contains_rect(s.rect)){
+                        assert!((accent.rect.center().y-action.rect.center().y).abs()<=1.0);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn actual_settings_registry_actions_remain_complete(){
         use crate::ui_test_support::{begin_component_geometry,finish_component_geometry,assert_registry_actions};
         // Exercise all five real registry routes, not the old empty fixture.

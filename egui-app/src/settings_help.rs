@@ -301,10 +301,10 @@ fn content(ui:&mut Ui,title:&str,help:HelpInfo){
 }
 /// Top-level settings card title only; structural form groups use ModalSectionStack.
 pub fn card_heading(ui:&mut Ui,title:&str,count:Option<usize>){
-    ui.horizontal(|heading|{
-        crate::ui_primitives::settings_card_title(heading,title,count);
-        icon(heading,title);
-    });
+    // The shared card header already provides a left-to-right centered row.
+    // A nested horizontal row uses its own default interaction height.
+    crate::ui_primitives::settings_card_title(ui,title,count);
+    icon(ui,title);
 }
 
 /// Mouse-only clickable ? help, using the same delayed, pinnable native
