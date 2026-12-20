@@ -82,7 +82,7 @@ struct DispatchTransfer{
     source:String,revision:u64,counts:[usize;6],selected:[bool;5],choice:String,
 }
 struct ChannelModal{row:Value,opening_row:Option<Value>,confirm_discard:bool,#[cfg(test)] other_platform:bool,business_locked:bool,
-    tab:usize,unlocked_tab:usize,vat_example:settings_vat::VatExampleDisclosure,parcel_freight_draft:Value,#[cfg(test)] tab_reveal_started:Option<f64>,
+    tab:usize,unlocked_tab:usize,last_rendered_tab:Option<usize>,vat_example:settings_vat::VatExampleDisclosure,parcel_freight_draft:Value,#[cfg(test)] tab_reveal_started:Option<f64>,
     amount_manager:Option<crate::freight_manager::FreightManager>,amount_management_open:bool,
     pending_direct_tariff:bool,intake_committed:bool,intake_kind:String,registration_committed:bool,
     product_vat:settings_vat::InterviewAnswers, freight_vat:settings_vat::InterviewAnswers,
@@ -126,7 +126,7 @@ impl ChannelModal{
         let intake_committed=!interview_sources(&row).is_empty();
         let existing=row["id"].as_str().is_some_and(|id|!id.is_empty());
         let mut modal=Self{row,opening_row:None,confirm_discard:false,#[cfg(test)] other_platform,business_locked,
-            tab:0,unlocked_tab:0,vat_example:Default::default(),parcel_freight_draft:Value::Null,#[cfg(test)] tab_reveal_started:None,amount_manager:None,amount_management_open:false,
+            tab:0,unlocked_tab:0,last_rendered_tab:None,vat_example:Default::default(),parcel_freight_draft:Value::Null,#[cfg(test)] tab_reveal_started:None,amount_manager:None,amount_management_open:false,
             pending_direct_tariff:pending.as_deref()==Some(bando_data_access::native_rules::sales_channel_policy::LEGACY_DIRECT_ROUTE),intake_committed,intake_kind:String::new(),registration_committed:existing,
             product_vat:settings_vat::InterviewAnswers::new(existing),
             freight_vat:settings_vat::InterviewAnswers::new(existing),
@@ -2518,6 +2518,8 @@ impl SettingsView{
                                 (tabs[index],selected,editing||selected||index<=modal.unlocked_tab.min(channel_ready_through(modal)))
                             });
                             if let Some(tab)=sections.navigation_tabs(&tabs,None){modal.tab=tab;}
+                            sections.set_interview_reveal(!editing&&modal.last_rendered_tab==Some(modal.tab));
+                            modal.last_rendered_tab=Some(modal.tab);
                             if modal.tab==0{
                                 sections.interview_question(!editing&&interview_order_type(&modal.row).is_empty(),|ui|{
                                     let mut kind=interview_order_type(&modal.row);

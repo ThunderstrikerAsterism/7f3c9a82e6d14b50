@@ -1,4 +1,4 @@
-﻿//! Modal presentation and geometry. Overlay owns window layers, input priority and lifetime.
+//! Modal presentation and geometry. Overlay owns window layers, input priority and lifetime.
 use crate::ui_layout::geometry::{SharedUiClipExt as _,SharedPainterClipExt as _};
 use crate::ui_layout::geometry::SharedAllocationExt as _;
 use crate::ui_layout::geometry::AlignedUiBuilderExt as _;
@@ -1038,14 +1038,31 @@ pub(crate) fn interview_multi_title(ui:&mut Ui,title:&str){
         ui.label(typography::caption("여러 개 선택 가능"));
     });
 }
-fn reveal_new_interview_panel(ui:&Ui,rect:egui::Rect,current:bool){
+#[derive(Clone,Copy)]
+struct InterviewReveal{frame:u64,height:f32,level:crate::ui_effects::EffectLevel,started:Option<f64>}
+
+fn reveal_new_interview_panel(ui:&Ui,rect:egui::Rect,current:bool,allow_effect:bool)->f32{
     let id=ui.unique_id().with("interview-reveal");
     let frame=ui.ctx().cumulative_frame_nr();
-    let previous_height=ui.data_mut(|data|{
-        let previous=data.get_temp::<(u64,f32)>(id);
-        data.insert_temp(id,(frame,rect.height()));
-        previous.filter(|(last,_)|frame.saturating_sub(*last)<=1).map(|(_,height)|height)
+    let now=ui.input(|input|input.time);
+    let level=crate::ui_effects::level(ui.ctx());
+    let duration=crate::ui_effects::question_reveal_seconds(level);
+    let (previous_height,opacity)=ui.data_mut(|data|{
+        let previous=data.get_temp::<InterviewReveal>(id)
+            .filter(|previous|frame.saturating_sub(previous.frame)<=1);
+        let mut started=if allow_effect&&current&&duration>0.0{
+            match previous{
+                None=>Some(now),
+                Some(previous) if previous.level==level=>previous.started,
+                _=>None,
+            }
+        }else{None};
+        let t=started.map_or(1.0,|start|crate::ui_effects::progress(now,start,duration));
+        if t>=1.0{started=None;}
+        data.insert_temp(id,InterviewReveal{frame,height:rect.height(),level,started});
+        (previous.map(|previous|previous.height),crate::ui_effects::ease_out_cubic(t))
     });
+    if opacity<1.0{ui.ctx().request_repaint();}
     let viewport=ui.clip_rect();
     if current&&rect.height()>previous_height.unwrap_or(0.0)+1.0&&rect.bottom()>viewport.bottom(){
         let start=rect.top()+previous_height.unwrap_or(0.0);
@@ -1054,19 +1071,80 @@ fn reveal_new_interview_panel(ui:&Ui,rect:egui::Rect,current:bool){
             rect.bottom().min(y+(viewport.height()-theme::SPACE_24).max(1.0))));
         ui.scroll_to_rect(target,None);
     }
+    opacity
 }
+#[cfg(test)]
+#[test]
+fn interview_reveal_changes_only_new_question_paint_and_respects_effect_level(){
+    use crate::ui_effects::{self,EffectLevel};
+    for level in EffectLevel::ALL{
+        let ctx=egui::Context::default();
+        ui_effects::set_level(&ctx,level);
+        let draw=|time,show_new,allow_effect|{
+            let mut rects=[egui::Rect::NOTHING;3];
+            let mut opacity=[1.0;2];
+            let _=ctx.run(egui::RawInput{
+                time:Some(time),
+                screen_rect:Some(egui::Rect::from_min_size(egui::Pos2::ZERO,egui::vec2(1920.0,1080.0))),
+                ..Default::default()
+            },|ctx|{
+                egui::TopBottomPanel::bottom("interview-test-footer").show(ctx,|ui|{
+                    rects[2]=ui.allocate_space(egui::vec2(180.0,30.0)).1;
+                });
+                egui::CentralPanel::default().show(ctx,|ui|{
+                    for (index,drawn) in [true,show_new].into_iter().enumerate(){
+                        if drawn{
+                            ui.push_id(index,|ui|{
+                                let rect=ui.allocate_space(egui::vec2(180.0,40.0)).1;
+                                rects[index]=rect;
+                                opacity[index]=reveal_new_interview_panel(ui,rect,index==1,allow_effect);
+                            });
+                        }
+                    }
+                });
+            });
+            (rects,opacity)
+        };
+        let _=draw(0.0,false,false);
+        let before=draw(0.01,false,false);
+        let first=draw(0.02,true,true);
+        let during=draw(0.09,true,true);
+        let done=draw(0.30,true,true);
+        assert_eq!(before.0[0],first.0[0]);
+        assert_eq!(before.0[2],first.0[2]);
+        assert_eq!(first.0,done.0);
+        assert_eq!(during.0,done.0);
+        assert_eq!(first.1[0],1.0);
+        if level==EffectLevel::Off{
+            assert_eq!(first.1[1],1.0);
+        }else{
+            assert_eq!(first.1[1],0.0);
+            assert!((0.0..1.0).contains(&during.1[1])&&during.1[1]>0.0);
+        }
+        assert_eq!(done.1[1],1.0);
+        let _=draw(0.40,false,false);
+        let _=draw(0.45,false,false);
+        assert_eq!(draw(0.50,true,false).1[1],1.0,"opening another tab does not replay motion");
+    }
+}
+
 pub(crate) const MODAL_NAVIGATION_TAB_BODY_GAP:f32=theme::SPACE_12+theme::SPACE_8;
 
 pub(crate) struct ModalSectionStack<'a>{
     form:ModalFormStack<'a>,
     flow:ModalSectionFlow,
     content_width:f32,
+    animate_new_question:bool,
 }
 impl ModalSectionStack<'_>{
+    pub(crate) fn set_interview_reveal(&mut self,enabled:bool){
+        self.animate_new_question=enabled;
+    }
     pub(crate) fn interview_question<R>(&mut self,current:bool,contents:impl FnOnce(&mut Ui)->R)->R{
         if self.flow.advance(){self.form.ui.add_space(theme::SPACE_12);}
         let width=self.content_width;
-        self.form.compact_group(|group|{
+        let animate=self.animate_new_question;
+        self.form.compact_group(|group|crate::ui_effects::reveal_paint(group,|group|{
             let fill=theme::interview_question_fill(current);
             let panel=Frame::NONE.inner_margin(egui::Margin::symmetric(10,6))
                 .corner_radius(MODAL_SECTION_RADIUS).fill(fill)
@@ -1077,9 +1155,9 @@ impl ModalSectionStack<'_>{
             #[cfg(test)]
             crate::ui_test_support::record_component_geometry(
                 "editor interview question",group.min_rect(),group.clip_rect(),None);
-            reveal_new_interview_panel(group,panel.response.rect,current);
-            panel.inner
-        })
+            let opacity=reveal_new_interview_panel(group,panel.response.rect,current,animate);
+            (panel.inner,opacity)
+        }))
     }
     pub(crate) fn interview_next(&mut self,enabled:bool,show_leading:bool,leading:impl FnOnce(&mut Ui))->bool{
         if (!enabled&&!show_leading)||!self.form.ui.is_enabled(){return false;}
@@ -1230,7 +1308,7 @@ pub(crate) fn modal_section_stack<R>(
         let bounds=form.available_rect_before_wrap();
         let right=grid.right;
         let content_width=(bounds.right().min(right)-bounds.left()).max(1.0);
-        let result=contents(&mut ModalSectionStack{form:ModalFormStack{ui:form},flow:ModalSectionFlow::default(),content_width});
+        let result=contents(&mut ModalSectionStack{form:ModalFormStack{ui:form},flow:ModalSectionFlow::default(),content_width,animate_new_question:false});
         #[cfg(test)]
         crate::ui_test_support::record_component_geometry(
             "editor section stack",Rect::from_min_max(bounds.min,egui::pos2(bounds.right(),form.min_rect().bottom())),

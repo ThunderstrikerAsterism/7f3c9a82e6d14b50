@@ -3147,11 +3147,11 @@ function auditSettingsSectionContracts(source,file,partial=false){
   if(file==="popup/mod.rs"){
     try{
       const fields=contractRange(code,"pub(crate) struct ModalSectionStack<'a>","impl ModalSectionStack<'_>");
-      if(fields.join(" ")!==contractValues("{form:ModalFormStack<'a>,flow:ModalSectionFlow,content_width:f32,}").join(" "))
+      if(fields.join(" ")!==contractValues("{form:ModalFormStack<'a>,flow:ModalSectionFlow,content_width:f32,animate_new_question:bool,}").join(" "))
         flag(0,"section stack fields must remain private");
       const body=contractRange(code,"impl ModalSectionStack<'_>","const MODAL_LABEL_GRID_TAG");
       const entry=contractRange(code,"pub(crate) fn modal_section_stack","pub(crate) fn modal_form_row_spacing");
-      expect(body,"fn section",1);expect(body,"fn navigation_tabs",1);expect(body,"fn interview_question",1);expect(body,"fn interview_next",1);expect(body,"fn interview_topic_gap",0);expect(body,"fn",4);expect(code,"ModalSectionStack",4);
+      expect(body,"fn section",1);expect(body,"fn navigation_tabs",1);expect(body,"fn interview_question",1);expect(body,"fn interview_next",1);expect(body,"fn interview_topic_gap",0);expect(body,"fn set_interview_reveal",1);expect(body,"fn",5);expect(code,"ModalSectionStack",4);
       expect(body,"pub(crate) fn navigation_tabs(&mut self,labels:&[(&str,bool,bool)],reveal:Option<f32>)->Option<usize>{let tabs=self.form.ui.scope(|ui|crate::button::management_tabs(ui,labels,reveal));#[cfg(test)] crate::ui_test_support::record_component_geometry(\"modal navigation tabs\",tabs.response.rect,self.form.ui.clip_rect(),None);self.form.ui.add_space(MODAL_NAVIGATION_TAB_BODY_GAP);tabs.inner}");
       expect(body,"let content_width=self.content_width;");
       expect(body,"if self.flow.advance(){let _rule=self.form.ui.scope(|divider|{divider.apply_shared_width(crate::ui_layout::geometry::CardWidthPolicy::Fixed,content_width);ModalSectionFlow::rule(divider)}).inner;");
@@ -3164,7 +3164,7 @@ function auditSettingsSectionContracts(source,file,partial=false){
       expect(body,".corner_radius(MODAL_SECTION_RADIUS).fill(fill)");
       for(const forbidden of ["restrict_shared_clip","set_clip_rect","shrink2","set_width"])
         expect(body,forbidden+"(",0);
-      expect(entry,'let bounds=form.available_rect_before_wrap();let right=grid.right;let content_width=(bounds.right().min(right)-bounds.left()).max(1.0);let result=contents(&mut ModalSectionStack{form:ModalFormStack{ui:form},flow:ModalSectionFlow::default(),content_width});');
+      expect(entry,'let bounds=form.available_rect_before_wrap();let right=grid.right;let content_width=(bounds.right().min(right)-bounds.left()).max(1.0);let result=contents(&mut ModalSectionStack{form:ModalFormStack{ui:form},flow:ModalSectionFlow::default(),content_width,animate_new_question:false});');
       expect(entry,"modal_master_controlled_spacing(form);");
       expect(code,"const FIXED_FORM_FRAME_RIGHT:f32=theme::SPACE_4-theme::FRAME_STROKE_WIDTH;");
       expect(code,"frame.inner_margin.right=FIXED_FORM_FRAME_RIGHT as i8;");
@@ -3539,8 +3539,9 @@ function settingsSectionSelfTest(){
   assert.ok(audit(dispatch.replace("detail_action=settings_layout","button::action(ui,caption,role,true);detail_action=settings_layout")).length>0);
   assert.ok(audit(dispatch.replace("detail_action=settings_layout","let alias=ui;extra(alias);detail_action=settings_layout")).length>0);
   assert.ok(audit(dispatch.replace("detail_actions(ui,active","detail_actions(other,active")).length>0);
-  const owner=`pub(crate) struct ModalSectionStack<'a>{form:ModalFormStack<'a>,flow:ModalSectionFlow,content_width:f32,}
-    impl ModalSectionStack<'_>{pub(crate) fn interview_question<R>(&mut self,current:bool,contents:impl FnOnce(&mut Ui)->R)->R{
+  const owner=`pub(crate) struct ModalSectionStack<'a>{form:ModalFormStack<'a>,flow:ModalSectionFlow,content_width:f32,animate_new_question:bool,}
+    impl ModalSectionStack<'_>{pub(crate) fn set_interview_reveal(&mut self,enabled:bool){self.animate_new_question=enabled;}
+    pub(crate) fn interview_question<R>(&mut self,current:bool,contents:impl FnOnce(&mut Ui)->R)->R{
         if self.flow.advance(){self.form.ui.add_space(theme::SPACE_12);}let width=self.content_width;
         self.form.compact_group(|group|{Frame::NONE.corner_radius(MODAL_SECTION_RADIUS).fill(fill).show(group,|body|{
           body.apply_shared_width(crate::ui_layout::geometry::CardWidthPolicy::Fixed,(width-20.0).max(1.0));contents(body)
@@ -3563,7 +3564,7 @@ function settingsSectionSelfTest(){
       let grid=modal_label_grid(ui).expect("modal section stack requires a measured form");
       ui.scope(|form|{modal_master_controlled_spacing(form);
         let bounds=form.available_rect_before_wrap();let right=grid.right;let content_width=(bounds.right().min(right)-bounds.left()).max(1.0);
-        let result=contents(&mut ModalSectionStack{form:ModalFormStack{ui:form},flow:ModalSectionFlow::default(),content_width});result}).inner}
+        let result=contents(&mut ModalSectionStack{form:ModalFormStack{ui:form},flow:ModalSectionFlow::default(),content_width,animate_new_question:false});result}).inner}
     pub(crate) fn modal_form_row_spacing(ui:&mut Ui){}
     const FIXED_FORM_FRAME_RIGHT:f32=theme::SPACE_4-theme::FRAME_STROKE_WIDTH;
     fn fixed_form_editor_window(){
@@ -3724,7 +3725,7 @@ function auditMaximumFormHeight(source,file){
     exact("measured_form_grid_geometry", '{let label_width=preferred.min((body_width-theme::MODAL_FORM_GRID_GAP-minimum_control_width).max(1.0));let value_width=(body_width-label_width-theme::MODAL_FORM_GRID_GAP).max(0.0);(label_width,value_width)}');
     exact("record_modal_grid_run","{ let mut runs = grid . runs . lock ( ) . expect ( \"form runs\" ) ; if let Some ( last ) = runs . last_mut ( ) { if ( last . bounds . left ( ) - bounds . left ( ) ) . abs ( ) <= 0.5 && ( last . next_y - start_y ) . abs ( ) <= 0.5 && last . clip == clip && bounds . top ( ) >= last . bounds . top ( ) { last . bounds . max . y = last . bounds . bottom ( ) . max ( bounds . bottom ( ) ) ; last . next_y = next_y ; return ; } } runs . push ( ModalGridRun { bounds , clip , next_y } ) ; }");
     exact("paint_modal_grid_dividers","{ for run in runs { let x = run . bounds . left ( ) + theme :: MODAL_FORM_GRID_GAP * 0.5 - theme :: SOFT_DIVIDER_WIDTH ; let rect = crate :: ui_layout :: geometry :: aligned_rect ( Rect :: from_min_size ( egui :: pos2 ( x , run . bounds . top ( ) ) , Vec2 :: new ( theme :: SOFT_DIVIDER_WIDTH , run . bounds . height ( ) ) ) ) ; let clip = run . clip . intersect ( ui . clip_rect ( ) ) ; if rect . intersect ( clip ) . is_positive ( ) { theme :: paint_form_grid_divider ( & ui . painter ( ) . with_shared_clip ( clip ) , rect ) ; # [ cfg ( test ) ] crate :: ui_test_support :: record_component_geometry ( \"editor grid divider\" , rect , clip , None ) ; } } }");
-    exact("modal_section_stack",  '{let grid=modal_label_grid(ui).expect("modal section stack requires a measured form");ui.scope(|form|{modal_master_controlled_spacing(form);let bounds=form.available_rect_before_wrap();let right=grid.right;let content_width=(bounds.right().min(right)-bounds.left()).max(1.0);let result=contents(&mut ModalSectionStack{form:ModalFormStack{ui:form},flow:ModalSectionFlow::default(),content_width});#[cfg(test)] crate::ui_test_support::record_component_geometry("editor section stack",Rect::from_min_max(bounds.min,egui::pos2(bounds.right(),form.min_rect().bottom())),form.clip_rect(),None);result}).inner}' );
+    exact("modal_section_stack",  '{let grid=modal_label_grid(ui).expect("modal section stack requires a measured form");ui.scope(|form|{modal_master_controlled_spacing(form);let bounds=form.available_rect_before_wrap();let right=grid.right;let content_width=(bounds.right().min(right)-bounds.left()).max(1.0);let result=contents(&mut ModalSectionStack{form:ModalFormStack{ui:form},flow:ModalSectionFlow::default(),content_width,animate_new_question:false});#[cfg(test)] crate::ui_test_support::record_component_geometry("editor section stack",Rect::from_min_max(bounds.min,egui::pos2(bounds.right(),form.min_rect().bottom())),form.clip_rect(),None);result}).inner}' );
     exact("modal_grid_row","{ let grid = modal_label_grid ( ui ) . expect ( \"modal grid row requires section stack\" ) ; let width = grid . label_width ; render_modal_labeled_row ( ui , label , width , Some ( grid ) , control ) }");
     exact("measured_labeled_row",'{let label=label.into();let grid=modal_label_grid(ui);let label_width=if grid.is_none(){measured_form_label_width(ui.ctx(),[label.caption()],label.has_required_gutter()).min((ui.available_width()-theme::SPACE_12-minimum_control_width).max(1.0))}else{0.0};render_modal_labeled_row(ui,label,label_width,grid,control)}');
     exact("render_modal_labeled_row","{ let start_y = ui . cursor ( ) . top ( ) ; let owner_width = grid . as_ref ( ) . map ( | grid | grid . label_width ) ; let control_right = grid . as_ref ( ) . map ( | grid | grid . right . min ( ui . available_rect_before_wrap ( ) . right ( ) ) . min ( ui . clip_rect ( ) . right ( ) ) ) ; let row = ui . horizontal ( | line | { if let Some ( right ) = control_right { let bounds = line . available_rect_before_wrap ( ) ; if bounds . right ( ) > right { line . apply_shared_width ( crate :: ui_layout :: geometry :: CardWidthPolicy :: UpperLimit , ( right - bounds . left ( ) ) . max ( 1.0 ) ) ; } } line . spacing_mut ( ) . item_spacing . x = if owner_width . is_some ( ) { theme :: MODAL_FORM_GRID_GAP } else { theme :: SPACE_12 } ; line . spacing_mut ( ) . interact_size . y = theme :: INPUT_HEIGHT ; let width = owner_width . unwrap_or_else ( || label_width . min ( ( line . available_width ( ) - theme :: SPACE_12 - 60.0 ) . max ( 1.0 ) ) ) ; let label_rect = form_field_label_sized ( line , label , width ) . rect ; line . spacing_mut ( ) . item_spacing . x = theme :: SPACE_8 ; let result = control ( line ) ; ( result , label_rect , line . clip_rect ( ) ) } ) ; let ( result , label_rect , clip ) = row . inner ; if let Some ( grid ) = grid { let x = label_rect . right ( ) ; let bounds = Rect :: from_min_max ( egui :: pos2 ( x , row . response . rect . top ( ) ) , egui :: pos2 ( x , row . response . rect . bottom ( ) ) ) ; record_modal_grid_run ( & grid , bounds , clip , start_y , ui . cursor ( ) . top ( ) ) ; } result }");
@@ -4689,7 +4690,7 @@ function auditRegistryInputContracts(sources,onlyFile=null){
   check("settings_layout.rs","form_text_controls",[
     ["row.render(ui,label,60.0,",1],["let width=preferred.min(line.available_width());",1],
     ["FormTextRole::Date=>crate::input::fixed_hyphen_field(line,value,width,crate::input::FixedHyphenPattern::CalendarDate,required)",1],
-    ["FormTextRole::FullPhone=>crate::input::phone_field(line,value,width,None)",1],
+    ["FormTextRole::ContactText=>theme::RECIPIENT_MOBILE_INPUT_WIDTH",1],
     ['crate::input::flexible_text_field_with_required(line,value,width,"",required)',1]
   ]);
   check("settings_layout.rs","directory_field_width",[["ui.available_width().min(theme::SETTINGS_ACCOUNT_PICKER_MAX_WIDTH)",1]]);
@@ -4706,10 +4707,18 @@ function auditRegistryInputContracts(sources,onlyFile=null){
   check("client_manager.rs","editor_fields_in_grid",[
     ['draft["businessAccountIds"]',0],['"business-account"',0]
   ]);
-  check("client_manager.rs","label_edit",[
-    ['let role=if matches!(key,"phone"|"mobile"){FormTextRole::FullPhone}else if key=="name"{FormTextRole::ClientName}else{FormTextRole::Full};',1],
-    ["let response=settings_layout::form_text_controls(ui,label,FieldRow::WidePage,role,&mut input,false);if response.changed(){draft[key]=json!(input);}",1],
-    ["crate::input::phone_field(",0],["crate::input::flexible_text_field(",0]
+  check("client_manager.rs","editor_fields_in_grid",[
+    ['Self::compact_contact_and_address(ui,draft,&mut self.address_parts,show_required,"client-registration-contact",',1],
+    ["crate::input::phone_field(",0]
+  ]);
+  check("client_manager.rs","compact_contact_and_address",[
+    ["show_required.then_some(!client_contact_complete(sender))",1],
+    ["crate::composite_reception::delivery_contact_row(body,row_id,name,contact_required,|line,index,width|",1],
+    ['let key=match index{0=>"name",2=>"mobile",_=>"phone"};',1],
+    ["if compact_name{width.min(theme::SETTINGS_CLIENT_NAME_FIELD_WIDTH)}else{width}",1],
+    ["crate::input::compact_text_field(line,&mut value,width,true)",1],
+    ["else{crate::input::phone_field(line,&mut value,width,None)};",1],
+    ["if response.changed(){sender[key]=Value::String(value);}",1]
   ]);
   for(const fn of ["client_reference_picker","client_tier_edit","client_payment_edit"]){
     check("client_manager.rs",fn,[["settings_layout::form_selection_controls(",1],["crate::dropdown::management_dropdown(",0]]);
@@ -4843,9 +4852,10 @@ function registryInputMutationSelfTest(sources){
     ["form date widget bypass","settings_layout.rs","form_text_controls","FormTextRole::Date=>crate::input::fixed_hyphen_field(line,value,width,crate::input::FixedHyphenPattern::CalendarDate,required)","FormTextRole::Date=>crate::input::flexible_text_field(line,value,width,\"\")"],
     ["form directory width override","settings_layout.rs","form_selection_controls","FormSelectionRole::Directory=>directory_field_width(line)","FormSelectionRole::Directory=>line.available_width()"],
     ["form identity required lost","settings_view.rs","edit_identity","settings_layout::form_text_controls(ui,label,FieldRow::Editor,role,&mut value,required)","settings_layout::form_text_controls(ui,label,FieldRow::Editor,role,&mut value,false)"],
-    ["client form phone bypass","client_manager.rs","label_edit","settings_layout::form_text_controls(ui,label,FieldRow::WidePage,role,&mut input,false)","crate::input::phone_field(ui,&mut input,200.0,None)"],
-    ["client input role reversed","client_manager.rs","label_edit","let role=if matches!(key,\"phone\"|\"mobile\"){FormTextRole::FullPhone}else if key==\"name\"{FormTextRole::ClientName}else{FormTextRole::Full};","let role=if matches!(key,\"phone\"|\"mobile\"){FormTextRole::Full}else{FormTextRole::FullPhone};"],
-    ["client changed result discarded","client_manager.rs","label_edit","if response.changed(){draft[key]=json!(input);}","if response.changed()&&false{draft[key]=json!(input);}"],
+    ["client form shared row bypass","client_manager.rs","compact_contact_and_address","crate::composite_reception::delivery_contact_row(body,row_id,name,contact_required,|line,index,width|","crate::composite_reception::delivery_contact_row(body,row_id,name,None,|line,index,width|"],
+    ["client phone editor bypass","client_manager.rs","compact_contact_and_address","else{crate::input::phone_field(line,&mut value,width,None)};","else{crate::input::compact_text_field(line,&mut value,width,true)};"],
+    ["client input role reversed","client_manager.rs","compact_contact_and_address",'let key=match index{0=>"name",2=>"mobile",_=>"phone"};','let key=match index{0=>"name",2=>"phone",_=>"mobile"};'],
+    ["client changed result discarded","client_manager.rs","compact_contact_and_address","if response.changed(){sender[key]=Value::String(value);}","if response.changed()&&false{sender[key]=Value::String(value);}"],
     ["shared width budget bypass","settings_layout.rs","input_action_controls","preferred_input.min(input_width.max(1.0))","preferred_input"],
     ["address required state lost","settings_layout.rs","address_search_controls","slot,value,width,\"\",required","slot,value,width,\"\",false"],
     ["postcode width overridden","settings_layout.rs","postcode_search_controls","InputAction::AddressSearch,|slot,width|crate::input::flexible_text_field(slot,value,width,\"\")","InputAction::AddressSearch,|slot,width|crate::input::flexible_text_field(slot,value,500.0,\"\")"],

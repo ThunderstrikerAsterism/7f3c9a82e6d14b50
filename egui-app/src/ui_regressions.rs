@@ -1672,6 +1672,9 @@ pub(crate) mod general_screen_geometry_tests {
     fn actual_current_channel_tabs_preserve_draft_and_close_only_on_valid_apply(){
         use crate::ui_test_support::{begin_component_geometry,finish_component_geometry,painted_text_rects,assert_rect_geometry};
         let ctx=test_context();
+        // This interaction test locates controls by painted text on the very
+        // first frame. The new-question paint timeline has its own test.
+        crate::ui_effects::set_level(&ctx,crate::ui_effects::EffectLevel::Off);
         let gateway:Arc<dyn BandoGateway>=Arc::new(GeometryGateway);
         let mut page=crate::settings_view::SettingsView::geometry_registry_fixture(Arc::clone(&gateway),ctx.clone(),4,2,false);
         let screen=Rect::from_min_size(egui::Pos2::ZERO,egui::vec2(1920.0,1080.0));

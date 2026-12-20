@@ -186,23 +186,155 @@ pub(crate) fn blend_color(rest:Color32,accent:Color32,strength:f32)->Color32{
     Color32::from(egui::lerp(egui::Rgba::from(rest)..=egui::Rgba::from(accent),strength))
 }
 
-/// Reuse egui's clipped height transition for an explicitly expandable body.
-/// The caller remains authoritative for open/closed state. Hover-only clones
-/// bypass the transition, so their fixed overlay anchor and timing stay intact.
+const ORDER_DISCLOSURE_SECONDS:f32=0.5;
+const SIMPLE_REVEAL_SECONDS:f64=0.15;
+
+pub(crate) fn question_reveal_seconds(level:EffectLevel)->f64{
+    match level{
+        EffectLevel::Normal=>0.24,
+        EffectLevel::Simple=>SIMPLE_REVEAL_SECONDS,
+        EffectLevel::Off=>0.0,
+    }
+}
+
+#[derive(Clone,Copy)]
+struct DisclosureMotion{open:bool,level:EffectLevel,started:Option<f64>}
+
+fn disclosure_opacity(ctx:&Context,id:egui::Id,open:bool)->f32{
+    let level=level(ctx);
+    let now=ctx.input(|input|input.time);
+    let opacity=ctx.data_mut(|data|{
+        let state=data.get_temp_mut_or_insert_with(id.with("disclosure-opacity"),
+            ||DisclosureMotion{open,level,started:None});
+        if level!=EffectLevel::Simple||state.level!=level||!open{state.started=None;}
+        else if !state.open{state.started=Some(now);}
+        state.open=open;
+        state.level=level;
+        let t=state.started.map_or(1.0,|start|progress(now,start,SIMPLE_REVEAL_SECONDS));
+        if t>=1.0{state.started=None;}
+        ease_out_cubic(t)
+    });
+    if opacity<1.0{ctx.request_repaint();}
+    opacity
+}
+
+/// Apply opacity to this draw only. Never disable, move, clip, or duplicate
+/// the controls; in particular, their widget IDs and focus stay unchanged.
+pub(crate) fn reveal_paint<R>(ui:&mut egui::Ui,render:impl FnOnce(&mut egui::Ui)->(R,f32))->R{
+    let ctx=ui.ctx().clone();
+    let layer=ui.layer_id();
+    let start=ctx.graphics_mut(|graphics|graphics.entry(layer).next_idx());
+    let (result,opacity)=render(ui);
+    if opacity>=1.0{return result;}
+    ctx.graphics_mut(|graphics|{
+        let list=graphics.entry(layer);
+        let end=list.next_idx();
+        for index in start.0..end.0{
+            list.mutate_shape(egui::layers::ShapeIdx(index),|entry|
+                fade_paint_shape(&mut entry.shape,opacity));
+        }
+    });
+    result
+}
+
+/// Full motion retains the existing height transition. Simple motion reserves
+/// the entire body on the first frame and only fades its content on opening.
+/// Off and hover-only preview bodies are immediate.
 pub(crate) fn disclosure_body(ui:&mut egui::Ui,id:egui::Id,open:bool,preview:bool,
     render:impl FnOnce(&mut egui::Ui)){
     if preview{
         if open{render(ui);}
         return;
     }
+    let opacity=disclosure_opacity(ui.ctx(),id,open);
     let mut state=egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(),id,open);
     state.set_open(open);
-    if level(ui.ctx())==EffectLevel::Off{
+    if level(ui.ctx())==EffectLevel::Normal{
+        let ctx=ui.ctx().clone();
+        let previous=ctx.style().animation_time;
+        // Limit the timing change to this native collapse body.
+        ctx.style_mut(|style|style.animation_time=ORDER_DISCLOSURE_SECONDS);
+        let _=state.show_body_unindented(ui,|ui|{
+            ctx.style_mut(|style|style.animation_time=previous);
+            render(ui);
+        });
+        ctx.style_mut(|style|style.animation_time=previous);
+    }else{
+        // Keep native state synchronized so switching back to Normal never
+        // animates a change the user already made in another effect mode.
+        let _=ui.ctx().animate_bool_with_time(id,open,0.0);
         state.store(ui.ctx());
-        if open{render(ui);}
-        return;
+        if open&&opacity<1.0{reveal_paint(ui,|ui|(render(ui),opacity));}
+        else if open{render(ui);}
     }
-    let _=state.show_body_unindented(ui,render);
+}
+
+#[cfg(test)]
+#[test]
+fn disclosure_modes_preserve_focus_and_only_normal_changes_height_across_frames(){
+    let id=egui::Id::new("disclosure-effect-test");
+    let focus=egui::Id::new("disclosure-effect-focus");
+    let marker=Color32::from_rgb(21,117,83);
+    for level in EffectLevel::ALL{
+        let ctx=Context::default();
+        set_level(&ctx,level);
+        let mut text=String::new();
+        let mut draw=|time,open,preview,focus_now|{
+            let mut after=egui::Rect::NOTHING;
+            let mut body=None;
+            let out=ctx.run(egui::RawInput{time:Some(time),screen_rect:Some(egui::Rect::from_min_size(egui::Pos2::ZERO,egui::vec2(1920.0,1080.0))),..Default::default()},|ctx|{
+                egui::CentralPanel::default().show(ctx,|ui|{
+                    let render=|ui:&mut egui::Ui|{
+                        let (rect,_)=ui.allocate_exact_size(egui::vec2(100.0,100.0),egui::Sense::hover());
+                        ui.painter().rect_filled(rect,0.0,marker);
+                        body=Some(rect);
+                    };
+                    disclosure_body(ui,id,open,preview,render);
+                    after=ui.add(egui::TextEdit::singleline(&mut text).id(focus)).rect;
+                    if focus_now{ui.memory_mut(|memory|memory.request_focus(focus));}
+                });
+            });
+            assert!(ctx.memory(|memory|memory.has_focus(focus)));
+            let painted=body.and_then(|rect|out.shapes.iter().find_map(|entry|match &entry.shape{
+                egui::Shape::Rect(shape) if shape.rect==rect=>Some(shape.fill),
+                _=>None,
+            }));
+            (after,painted)
+        };
+        let closed=draw(0.0,false,false,true).0;
+        let first=draw(0.01,true,false,false);
+        let middle=draw(0.07,true,false,false);
+        let mid_normal=draw(0.25,true,false,false);
+        let open=draw(0.55,true,false,false);
+        let closing=draw(1.01,false,false,false);
+        let settled=draw(2.0,false,false,false);
+        assert_eq!(settled.0,closed);
+        assert!(open.0.top()>closed.top());
+        match level{
+            EffectLevel::Normal=>{
+                assert!(first.0.top()<mid_normal.0.top());
+                assert!(mid_normal.0.top()<open.0.top());
+                assert!(closing.0.top()>closed.top());
+                assert_eq!(ctx.style().animation_time,Context::default().style().animation_time);
+            }
+            EffectLevel::Simple=>{
+                assert_eq!(first.0,open.0);
+                assert_eq!(middle.0,open.0);
+                assert_eq!(first.1,None);
+                assert!(middle.1.is_some_and(|fill|fill!=marker&&fill.a()>0));
+                assert_eq!(open.1,Some(marker));
+                assert_eq!(closing,(closed,None));
+            }
+            EffectLevel::Off=>{
+                assert_eq!(first,open);
+                assert_eq!(middle,open);
+                assert_eq!(open.1,Some(marker));
+                assert_eq!(closing,(closed,None));
+            }
+        }
+        assert_eq!(draw(2.1,true,true,false).1,Some(marker),"hover previews never fade");
+        assert_eq!(draw(2.2,false,true,false),(closed,None));
+    }
 }
 
 /// Fixed-viewport recipient transition. The previous page is a paint-only

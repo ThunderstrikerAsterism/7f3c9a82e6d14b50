@@ -756,13 +756,9 @@ mod maximum_settings_form_height_tests{
         for (index,height) in heights.into_iter().enumerate(){
             let create=height(ctx,tall,560.0,false);
             let edit=height(ctx,tall,560.0,true);
-            if index==3{
-                // Shipping now budgets the tallest body regardless of
-                // whether Basic has the existing-record actions.
-                assert_eq!(edit,create,"current channel shares the same tab viewport");
-            }else{
-                assert!(edit>create,"editor {index} must reserve its extra actions");
-            }
+            // Creation progressively asks questions; editing must fit all
+            // existing controls. Each mode reserves its own maximum across tabs.
+            assert!(edit>create,"editor {index} must reserve its extra actions");
             assert!(height(ctx,short,560.0,true)<edit);
             assert!(height(ctx,tall,330.0,true)>=edit);
         }
