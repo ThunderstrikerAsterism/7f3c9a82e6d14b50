@@ -831,7 +831,7 @@ impl VatDialog {
                         (line["amount"].as_i64()?,line["vatPreviewRate"].as_i64()?,
                          line["vatPreviewInputIncluded"].as_bool())
                     };
-                    gateway::rules::pricing::reception_managed_vat_preview_line(raw,rate,charged,included,&mut taxable)
+                    gateway::reception_managed_vat_preview_line(raw,rate,charged,included,&mut taxable)
                 });
                 let tax=money.map(|m|m.1).or_else(||(!charged).then_some(0));
                 recipient_tax=VatMenuMoney::add(recipient_tax,tax);
@@ -841,13 +841,13 @@ impl VatDialog {
             let freight=if confirmed{
                 if unchanged{VatMenuMoney::current(&row["_freightMoney"])}
                 else{row["_vatPreviewBase"].as_i64().and_then(|raw|
-                    gateway::rules::pricing::reception_managed_vat_preview_line(
+                    gateway::reception_managed_vat_preview_line(
                         raw,row["vatRateBps"].as_i64().unwrap_or(1000),charged,
                         row["lineVatRules"]["freightInputIncluded"].as_bool(),&mut taxable))}
             }else{
                 indexed_freight_vat(quote,row).and_then(|line|{
                     if unchanged{return VatMenuMoney::current(line);}
-                    gateway::rules::pricing::reception_managed_vat_preview_line(
+                    gateway::reception_managed_vat_preview_line(
                         line["vatPreviewBase"].as_i64()?,line["vatPreviewRate"].as_i64()?,charged,
                         line["vatPreviewInputIncluded"].as_bool(),&mut taxable)
                 })

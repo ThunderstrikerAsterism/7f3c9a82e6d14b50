@@ -28,13 +28,22 @@
 #[cfg(test)]
 mod shared_checkbox_contract_tests {
     #[test]
-    fn vat_dialog_uses_shared_checkbox_and_nested_frame_components(){
+    fn vat_dialog_uses_shared_table_checkbox_and_fixed_form_components(){
         let source=include_str!("../main.rs");
         let dialog=source.split("fn show_vat_settings(").nth(1).unwrap()
             .split("fn show_edit_history(").next().unwrap();
-        assert!(dialog.contains("crate::checkbox::checkbox("));
-        assert!(dialog.contains("crate::checkbox::checkbox_list_row("));
-        assert!(dialog.contains("crate::popup::modal_nested_role_frame(crate::popup::ModalNestedRole::RecipientChecklist)"));
+        let window=dialog.find("crate::popup::fixed_form_editor_window(").unwrap();
+        let region=dialog.find("workspace.fixed_form_region(").unwrap();
+        let detail=dialog.find("crate::ui_layout::geometry::fixed_detached_row(").unwrap();
+        let table=dialog.find("crate::table::registry_table_reserved_rows_with_budget(").unwrap();
+        assert!(window<region&&region<detail&&detail<table);
+        for role in ["vat-recipient","vat-item","vat-freight"]{
+            let (before,_)=dialog.split_once(&format!("\"{role}\"")).unwrap();
+            let element=before.rsplit_once("crate::checkbox::management_table_checkbox(").unwrap().1;
+            assert!(!element.contains(".changed()")&&!element.contains("VatRow::"));
+        }
+        assert!(!dialog.contains("ui.checkbox("));
+        assert!(!dialog.contains("crate::checkbox::checkbox_list_row("));
         assert!(!dialog.contains(".inner_margin("));
         assert!(!dialog.contains("egui::Checkbox::new("));
         assert!(!dialog.contains("egui::Frame::new()"));

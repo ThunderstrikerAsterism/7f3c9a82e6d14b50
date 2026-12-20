@@ -99,7 +99,7 @@ pub fn reception_vat_coverage(order:&Value)->Option<&'static str>{
 
 pub(super) fn reception_recipient_vat_coverage(order:&Value,row:&Value)->(bool,bool){
     if line_rules(row).is_some_and(|rules|rules.charge_by_trade_mode) ||
-        (line_rules(row).is_none() && field(row,"lineVatOverrides").is_object()){
+        (line_rules(row).is_none() && has_managed_vat_choices(row)){
         charged_vat_choices(order,row).fold((false,false),|(charged,uncharged),selected|
             (charged||selected,uncharged||!selected))
     }else{
@@ -215,7 +215,7 @@ mod line_vat_tests{
         assert_eq!(values(&row,1usize,&mut taxable),Some((5,0,5)));
         assert_eq!(reception_display_parts(&order,&row,None,supply,&mut taxable),Some((5,1,6)));
         assert_eq!(shipment_amounts(&order,&row,supply).unwrap()["total"],17);
-        row["lineVatOverrides"]=json!({"items":{"a":false},"freight":false});
+        row["lineVatOverrides"]=json!({"managed":true,"items":{"a":false},"freight":false});
         taxable=0;
         assert_eq!(values(&row,0usize,&mut taxable),Some((5,0,5)));
         assert_eq!(values(&row,1usize,&mut taxable),Some((5,1,6)));
@@ -283,14 +283,24 @@ mod line_vat_tests{
         assert!(shipment_amounts(&order,&row,None).unwrap()["total"].is_null());
         row.as_object_mut().unwrap().remove("lineVatRules");
         assert_eq!(shipment_amounts(&order,&row,Some(3300)).unwrap()["total"],103300);
+        assert_eq!(reception_recipient_vat_coverage(&order,&row),(false,true));
+        assert_eq!(reception_display_parts(&order,&row,Some(&row["items"][0]),Some(100000),&mut 0),
+            Some((100000,0,100000)));
+        row["lineVatOverrides"]["managed"]=json!(true);
+        assert_eq!(shipment_amounts(&order,&row,Some(3300)).unwrap()["total"],113300);
+        assert_eq!(reception_recipient_vat_coverage(&order,&row),(true,true));
     }
+}
+
+fn has_managed_vat_choices(row:&Value)->bool{
+    row["lineVatOverrides"]["managed"]==true
 }
 
 fn line_rules(row:&Value)->Option<super::sales_channel_policy::LineVatRules>{
     let mut rules=super::sales_channel_policy::LineVatRules::parse(row.get("lineVatRules")?).ok()?;
     // An explicit staff choice uses the payable mode, even for historical
     // configured orders whose legacy switch only changed presentation.
-    rules.charge_by_trade_mode|=row["lineVatOverrides"]["managed"]==true;
+    rules.charge_by_trade_mode|=has_managed_vat_choices(row);
     Some(rules)
 }
 pub(super) fn prune_line_vat_overrides(row:&mut Value){
@@ -301,13 +311,16 @@ pub(super) fn prune_line_vat_overrides(row:&mut Value){
     }
 }
 fn line_trade_included(order:&Value,row:&Value,item:Option<&Value>)->bool{
-    let over=field(row,"lineVatOverrides");
+    let rules=line_rules(row);
+    // Old per-line presentation overrides did not affect unconfigured
+    // orders. Only a new, explicitly saved management choice may do so.
+    let over=if rules.is_some()||has_managed_vat_choices(row){field(row,"lineVatOverrides")}else{&Value::Null};
     let explicit=match item{
         Some(item)=>field(field(over,"items"),str_field(item,"id")).as_bool(),
         None=>field(over,"freight").as_bool(),
     };
     explicit.unwrap_or_else(||{
-        if let Some(rules)=line_rules(row){
+        if let Some(rules)=rules{
             // Existing explicit recipient editing still controls the trade
             // presentation unless an item-level decision was made.
             field(row,"vatOverride").as_bool().unwrap_or(
@@ -379,7 +392,7 @@ pub(super) fn reception_display_parts(
 
 /// Read-only simulation of an explicit choice. Shares the same rounding and
 /// input-price interpretation as the authoritative saved order.
-pub(crate) fn reception_managed_vat_preview_line(
+pub fn reception_managed_vat_preview_line(
     input:i64,rate:i64,charged:bool,input_included:Option<bool>,taxable:&mut i64,
 )->Option<(i64,i64,i64)>{
     reception_vat_money_parts(input,rate,charged,input_included.map(|included|(included,true)),taxable)
@@ -453,7 +466,7 @@ pub(super) fn shipment_amounts(order:&Value,row:&Value,shipping:Option<i64>)->Re
             .and_then(|items|checked_sum(items.iter().map(|p|p.1).chain([f.1]))));
         (net_items,net_freight,vat)
     }else{
-        let vat=if field(row,"lineVatOverrides").is_object(){
+        let vat=if has_managed_vat_choices(row){
             explicit_legacy_vat(order,row,raw_subtotal,shipping,rate)
         }else{calculate_vat(raw_subtotal,shipping,vat_applies(order,row),rate)};
         (raw_subtotal,shipping,vat)
@@ -476,7 +489,7 @@ pub(super) fn totals(order:&Value,client:&Value)->Result<Value,String>{
         json!(0)
     }else{field(order,"shippingFee").clone()};
     let charge=safe(&shipping);
-    if recipients.len()==1&&(line_rules(row).is_some()||(field(row,"lineVatOverrides").is_object() && !flag(order,"pricesLocked"))){
+    if recipients.len()==1&&(line_rules(row).is_some()||(has_managed_vat_choices(row) && !flag(order,"pricesLocked"))){
         return shipment_amounts(order,row,charge);
     }
     let vat=if flag(order,"pricesLocked") && has_value(field(order,"vatAmount")){

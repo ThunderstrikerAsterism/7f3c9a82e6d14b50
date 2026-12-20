@@ -12,6 +12,8 @@
 use serde_json::Value;
 use std::sync::Arc;
 use crate::preview_store::{PreviewStore, WorkingSource};
+// Keep the VAT preview on the production rules export in test and app builds.
+pub(crate) use bando_data_access::native_rules::reception_managed_vat_preview_line;
 
 // Production uses the existing shared compiled engine. Retain the embedded
 // unit-test module paths (including their test-only instrumentation).
