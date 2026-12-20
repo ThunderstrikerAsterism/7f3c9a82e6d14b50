@@ -1538,8 +1538,14 @@ impl Default for BandoEgui {
 }
 
 // Keep the brand artwork aligned with the navigation strip in the unchanged header.
-const NAV_BRAND_ART: [Vec2; 2] = [egui::vec2(70.0, 48.0), egui::vec2(113.0, 42.0)];
-const NAV_BRAND_WIDTH: f32 = NAV_BRAND_ART[0].x + NAV_BRAND_ART[1].x + theme::SPACE_8 * 3.0;
+const NAV_WORDMARK_SCALE: f32 = 0.95;
+const NAV_BRAND_ART: [Vec2; 2] = [
+    egui::vec2(70.0, 48.0),
+    egui::vec2(113.0 * NAV_WORDMARK_SCALE, 42.0 * NAV_WORDMARK_SCALE),
+];
+// Overlap only the transparent right edge of the mark texture.
+const NAV_BRAND_ART_GAP: f32 = -8.0;
+const NAV_BRAND_WIDTH: f32 = NAV_BRAND_ART[0].x + NAV_BRAND_ART[1].x + theme::SPACE_8 * 2.0 + NAV_BRAND_ART_GAP;
 const NAV_BRAND_FILTER: egui::TextureOptions =
     egui::TextureOptions::LINEAR.with_mipmap_mode(Some(egui::TextureFilter::Linear));
 const NAV_BRAND_TEXTURES: [(&str, &[u8]); 2] = [
@@ -1552,7 +1558,7 @@ fn navigation_brand_rects(slot: Rect) -> (Rect, [Rect; 2]) {
     let mut x = block.left() + theme::SPACE_8;
     let art = NAV_BRAND_ART.map(|size| {
         let rect = Rect::from_center_size(egui::pos2(x + size.x * 0.5, block.center().y), size);
-        x += size.x + theme::SPACE_8;
+        x += size.x + NAV_BRAND_ART_GAP;
         rect
     });
     (block, art)
@@ -1571,12 +1577,31 @@ mod navigation_brand_tests {
         assert_eq!(block.top() - slot.top(), 6.0);
         assert_eq!(slot.bottom() - block.bottom(), 6.0);
         assert_eq!(mark.size(), egui::vec2(70.0, 48.0));
-        assert_eq!(wordmark.size(), egui::vec2(113.0, 42.0));
+        assert!((wordmark.width() - 107.35).abs() < 0.001);
+        assert!((wordmark.height() - 39.90).abs() < 0.001);
         assert_eq!(mark.center().y, slot.center().y);
         assert_eq!(wordmark.center().y, slot.center().y);
         assert_eq!(mark.left() - block.left(), 8.0);
-        assert_eq!(wordmark.left() - mark.right(), 8.0);
-        assert_eq!(block.right() - wordmark.right(), 8.0);
+        assert!((wordmark.left() - mark.right() + 8.0).abs() < 0.001);
+        let images = NAV_BRAND_TEXTURES.map(|(_, bytes)| {
+            eframe::icon_data::from_png_bytes(bytes).expect("checked-in PNG")
+        });
+        let [mark_alpha, wordmark_alpha] = images.map(|png| {
+            let width = png.width as usize;
+            let (mut left, mut right) = (width, 0);
+            for (index, pixel) in png.rgba.chunks_exact(4).enumerate() {
+                if pixel[3] != 0 {
+                    left = left.min(index % width);
+                    right = right.max(index % width + 1);
+                }
+            }
+            assert!(left < right, "brand image must contain visible pixels");
+            (left as f32 / width as f32, right as f32 / width as f32)
+        });
+        let visible_gap = wordmark.left() + wordmark.width() * wordmark_alpha.0
+            - (mark.left() + mark.width() * mark_alpha.1);
+        assert!((3.0..=6.0).contains(&visible_gap), "visible brand gap: {visible_gap}");
+        assert!((block.right() - wordmark.right() - 8.0).abs() < 0.001);
     }
 
     #[test]
@@ -1597,7 +1622,7 @@ mod navigation_brand_tests {
         let draw = || egui::RawInput { screen_rect: Some(screen), ..Default::default() };
         let _ = ctx.run(draw(), |ctx| app.top_bar(ctx));
         let output = ctx.run(draw(), |ctx| app.top_bar(ctx));
-        let brand = Rect::from_min_size(egui::pos2(16.0, 6.0), egui::vec2(207.0, 50.0));
+        let brand = Rect::from_min_size(egui::pos2(16.0, 6.0), egui::vec2(NAV_BRAND_WIDTH, 50.0));
         assert!(!output.shapes.iter().any(|clipped| matches!(
             &clipped.shape,
             egui::Shape::Rect(shape) if brand.contains_rect(shape.rect)
@@ -1621,8 +1646,14 @@ mod navigation_brand_tests {
             assert_eq!(items.len(), 1);
             items[0]
         });
-        assert_eq!(image_rects[0], Rect::from_min_size(egui::pos2(24.0, 7.0), egui::vec2(70.0, 48.0)));
-        assert_eq!(image_rects[1], Rect::from_min_size(egui::pos2(102.0, 10.0), egui::vec2(113.0, 42.0)));
+        let mark = image_rects[0];
+        assert!(mark.min.distance(egui::pos2(24.0, 7.0)) < 0.51);
+        assert!((mark.size() - egui::vec2(70.0, 48.0)).length() < 0.51);
+        let wordmark = image_rects[1];
+        assert!((wordmark.left() - 86.0).abs() < 0.51);
+        assert!((wordmark.center().y - 31.0).abs() < 0.51);
+        assert!((wordmark.width() - 107.35).abs() < 0.51);
+        assert!((wordmark.height() - 39.90).abs() < 0.51);
         assert!(painted_text_rects(&output, Page::Reception.label()).iter()
             .any(|(rect, clip)| rect.left() > brand.right() && clip.contains_rect(*rect)));
     }
