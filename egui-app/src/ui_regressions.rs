@@ -1811,13 +1811,13 @@ pub(crate) mod general_screen_geometry_tests {
         click(&mut page,"선택 완료");
         let (answered,answered_geometry)=draw(&mut page,vec![]);
         let answered_groups=answered_geometry.iter().filter(|s|s.role=="editor interview question").collect::<Vec<_>>();
-        assert_eq!(answered_groups.len(),4);
-        for (index,title) in [(2,"어떤 방법으로 주문을 받나요?"),(3,"이 경로로 받은 주문은 어떻게 등록하나요?")]{
+        assert_eq!(answered_groups.len(),5);
+        for (index,title) in [(3,"어떤 방법으로 주문을 받나요?"),(4,"이 경로로 받은 주문은 어떻게 등록하나요?")]{
             let top=painted_text_rects(&answered,title)[0].0.top();
             assert!(top-answered_groups[index].rect.top()>=14.0,"title needs a top inset: {title}");
         }
         let (next_button,_)=painted_text_rects(&answered,"다음")[0];
-        let next_gap=next_button.top()-answered_groups[3].rect.bottom();
+        let next_gap=next_button.top()-answered_groups[4].rect.bottom();
         assert!((0.0..=24.0).contains(&next_gap)&&next_button.bottom()<apply_button.top(),"next must sit directly underneath the last question: {next_gap}");
         assert_blocks(&answered_geometry,5);
         click(&mut page,"다음");

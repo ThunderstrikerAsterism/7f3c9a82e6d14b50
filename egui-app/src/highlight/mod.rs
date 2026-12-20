@@ -104,7 +104,8 @@ pub(crate) fn calendar_widget(ui:&mut Ui,selected:bool,today:bool,in_month:bool)
     let chosen_stroke=Stroke::new(theme::SELECTION_STROKE_WIDTH,theme::border_ink(theme::BorderRole::Focus));
     let today_stroke=Stroke::new(theme::FRAME_STROKE_WIDTH,theme::border_ink(theme::BorderRole::Standard));
     let cell_stroke=Stroke::new(theme::FRAME_STROKE_WIDTH,theme::border_ink(theme::BorderRole::Divider));
-    let cell_fill=theme::surface_palette(if in_month{theme::SurfaceRole::ModalSection}else{theme::SurfaceRole::Workspace},theme::VisualState::Normal).fill;
+    // Adjacent dates recede into the calendar popup instead of borrowing the app canvas hue.
+    let cell_fill=theme::surface_palette(if in_month{theme::SurfaceRole::ModalSection}else{theme::SurfaceRole::Modal},theme::VisualState::Normal).fill;
     for (visual,hovered,focused) in [
         (&mut widgets.inactive,false,false),
         (&mut widgets.hovered,true,false),
@@ -413,3 +414,23 @@ mod tests{
 #[cfg(test)]
 #[path = "regression_tests.rs"]
 mod rendered_geometry_tests;
+
+#[cfg(test)]
+#[test]
+fn calendar_adjacent_days_match_the_popup_and_current_days_stay_raised(){
+    use theme::{SurfaceRole,VisualState};
+    let ctx=egui::Context::default();
+    let _=ctx.run(egui::RawInput::default(),|ctx|{
+        egui::CentralPanel::default().show(ctx,|ui|{
+            calendar_widget(ui,false,false,false);
+            assert_eq!(ui.visuals().widgets.inactive.bg_fill,
+                theme::surface_palette(SurfaceRole::Modal,VisualState::Normal).fill);
+            calendar_widget(ui,false,false,true);
+            let day=theme::surface_palette(SurfaceRole::ModalSection,VisualState::Normal).fill;
+            assert_eq!(ui.visuals().widgets.inactive.bg_fill,day);
+            assert!(day.r()>theme::surface_palette(SurfaceRole::Modal,VisualState::Normal).fill.r());
+            calendar_widget(ui,true,false,false);
+            assert_eq!(ui.visuals().widgets.inactive.bg_fill,theme::ReviewTone::Info.palette().0);
+        });
+    });
+}
