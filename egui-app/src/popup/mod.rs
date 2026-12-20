@@ -1032,6 +1032,7 @@ pub(crate) fn interview_title(ui:&mut Ui,title:&str){
 }
 
 pub(crate) fn interview_multi_title(ui:&mut Ui,title:&str){
+    ui.add_space(theme::SPACE_8);
     ui.horizontal_wrapped(|ui|{
         ui.label(typography::subsection_heading(title));
         ui.label(typography::caption("여러 개 선택 가능"));
@@ -1054,6 +1055,8 @@ fn reveal_new_interview_panel(ui:&Ui,rect:egui::Rect,current:bool){
         ui.scroll_to_rect(target,None);
     }
 }
+pub(crate) const MODAL_NAVIGATION_TAB_BODY_GAP:f32=theme::SPACE_12+theme::SPACE_8;
+
 pub(crate) struct ModalSectionStack<'a>{
     form:ModalFormStack<'a>,
     flow:ModalSectionFlow,
@@ -1061,7 +1064,7 @@ pub(crate) struct ModalSectionStack<'a>{
 }
 impl ModalSectionStack<'_>{
     pub(crate) fn interview_question<R>(&mut self,current:bool,contents:impl FnOnce(&mut Ui)->R)->R{
-        if self.flow.advance(){self.form.ui.add_space(theme::SPACE_24);}
+        if self.flow.advance(){self.form.ui.add_space(theme::SPACE_12);}
         let width=self.content_width;
         self.form.compact_group(|group|{
             let fill=theme::interview_question_fill(current);
@@ -1078,18 +1081,25 @@ impl ModalSectionStack<'_>{
             panel.inner
         })
     }
-    pub(crate) fn interview_next(&mut self,enabled:bool)->bool{
-        if !enabled||!self.form.ui.is_enabled(){return false;}
+    pub(crate) fn interview_next(&mut self,enabled:bool,show_leading:bool,leading:impl FnOnce(&mut Ui))->bool{
+        if (!enabled&&!show_leading)||!self.form.ui.is_enabled(){return false;}
         self.form.ui.add_space(theme::SPACE_8);
-        self.form.ui.shared_allocate_ui_with_layout(egui::vec2(self.content_width,theme::ACTION_STANDARD_HEIGHT),egui::Layout::right_to_left(egui::Align::Center),|ui|{
-            crate::button::action(ui,"다음",theme::ButtonRole::Progression,true).clicked()
+        self.form.ui.shared_allocate_ui_with_layout(egui::vec2(self.content_width,theme::ACTION_STANDARD_HEIGHT),Layout::left_to_right(Align::Center),|ui|{
+            ui.columns(2,|columns|{
+                if show_leading{
+                    columns[0].with_layout(Layout::left_to_right(Align::Center),leading);
+                }
+                enabled&&columns[1].with_layout(Layout::right_to_left(Align::Center),|right|{
+                    crate::button::action(right,"다음",theme::ButtonRole::Progression,true).clicked()
+                }).inner
+            })
         }).inner
     }
     pub(crate) fn navigation_tabs(&mut self,labels:&[(&str,bool,bool)],reveal:Option<f32>)->Option<usize>{
         let tabs=self.form.ui.scope(|ui|crate::button::management_tabs(ui,labels,reveal));
         #[cfg(test)]
         crate::ui_test_support::record_component_geometry("modal navigation tabs",tabs.response.rect,self.form.ui.clip_rect(),None);
-        self.form.ui.add_space(theme::MODAL_MASTER_WORKSPACE_GAP);
+        self.form.ui.add_space(MODAL_NAVIGATION_TAB_BODY_GAP);
         tabs.inner
     }
     pub(crate) fn section<'a,R>(&mut self,title:impl Into<crate::ui_primitives::FormLabel<'a>>,contents:impl FnOnce(&mut Ui)->R)->R{

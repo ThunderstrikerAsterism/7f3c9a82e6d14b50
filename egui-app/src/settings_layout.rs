@@ -362,7 +362,7 @@ const CHANNEL_LOCATION_LIST_HEIGHT:f32=CHANNEL_LOCATION_ROWS as f32*theme::MANAG
 
 pub(super) fn channel_editor_body_height(ctx:&Context,area:egui::Rect,width:f32,editing:bool,current:bool)->f32{
     let budget=|tab:usize|crate::popup::maximum_fixed_form_body_height(area,width,
-        FORM_STATUS_LINE_HEIGHT+if current{crate::button::management_tabs_height()+theme::MODAL_MASTER_WORKSPACE_GAP}else{0.0},|body_width|{
+        FORM_STATUS_LINE_HEIGHT+if current{crate::button::management_tabs_height()+crate::popup::MODAL_NAVIGATION_TAB_BODY_GAP}else{0.0},|body_width|{
         let (value_width,_,_)=measured_editor_value_widths(ctx,body_width,"channel-editor-body");
         let manage_width=InputAction::Manage.button_width_at(ctx,&ctx.style());
         let managed=(2,2.0*(theme::INPUT_HEIGHT+input_action_extra_height(value_width,manage_width)));

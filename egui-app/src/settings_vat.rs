@@ -118,13 +118,14 @@ fn interview_boolean(ui:&mut Ui,id:&str,prefix:&str,question:&str,current:Option
 }
 pub(super) fn interview_input(ui:&mut Ui,policy:&mut Value,preview:&mut VatExampleDisclosure,answers:&mut InterviewAnswers,freight:bool,editing:bool){
     let mut choices=VatChoices::from_policy(policy);
-    let (key,table,input)=if freight{
-        ("vat-freight-input","운임표",&mut choices.freight_input_included)
+    let (key,input)=if freight{
+        ("vat-freight-input",&mut choices.freight_input_included)
     }else{
-        ("vat-product-input","가격표",&mut choices.item_input_included)
+        ("vat-product-input",&mut choices.item_input_included)
     };
     let current=answers.input.then_some(*input);
-    let picked=interview_boolean(ui,key,&format!("{table}에 적힌 금액은"),if freight{"부가세가 포함된 금액인가요?"}else{"부가세가 포함된 가격인가요?"},current,
+    let prefix=if freight{"택배 운임표에 적힌 금액은"}else{"상품 가격표에 적힌 금액은"};
+    let picked=interview_boolean(ui,key,prefix,if freight{"부가세가 포함된 금액인가요?"}else{"부가세가 포함된 가격인가요?"},current,
         ["부가세 별도 가격입니다.".into(),"부가세가 포함된 가격입니다.".into()]);
     if let Some(picked)=picked.filter(|picked|Some(*picked)!=current){
         if !editing{answers.charge=false;}
@@ -136,9 +137,9 @@ pub(super) fn interview_input(ui:&mut Ui,policy:&mut Value,preview:&mut VatExamp
 pub(super) fn interview_charge(ui:&mut Ui,policy:&mut Value,preview:&mut VatExampleDisclosure,answers:&mut InterviewAnswers,freight:bool){
     let mut choices=VatChoices::from_policy(policy);
     let (key,table,subject,input,charge)=if freight{
-        ("vat-freight-charge","운임표","운임은",choices.freight_input_included,&mut choices.freight_default_included)
+        ("vat-freight-charge","운임표","택배비는",choices.freight_input_included,&mut choices.freight_default_included)
     }else{
-        ("vat-product-charge","가격표","상품값은",choices.item_input_included,&mut choices.item_default_included)
+        ("vat-product-charge","가격표","상품 가격은",choices.item_input_included,&mut choices.item_default_included)
     };
     let rate=policy["vat"]["rateBps"].as_i64().unwrap_or(1000) as f64/100.0;
     let labels=if input{
@@ -160,7 +161,6 @@ fn write_interview_choices(policy:&mut Value,preview:&mut VatExampleDisclosure,c
     preview.example=None;
 }
 pub(super) fn interview_preview(ui:&mut Ui,policy:&Value,preview:&mut VatExampleDisclosure,freight:bool) {
-    ui.add_space(theme::SPACE_8);
     let scope=if freight{ExampleScope::Both}else{ExampleScope::Product};
     let trigger=button::action(ui,"계산 예시 보기",crate::theme::ButtonRole::Standard,true);
     crate::overlay::show_menu(&trigger,None,|popup|{

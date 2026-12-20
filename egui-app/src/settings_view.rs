@@ -2524,7 +2524,7 @@ impl SettingsView{
                             let parcel_price=channel_asks_parcel_price(modal,&locations,editing);
                             if modal.tab==1{
                                 if channel_current_policy(&modal.row){
-                                    sections.interview_question(!editing&&modal.row["policy"]["pricing"].is_null(),|ui|{crate::popup::interview_title(ui,"상품 가격");
+                                    sections.interview_question(!editing&&modal.row["policy"]["pricing"].is_null(),|ui|{
                                         if show_interview_price(ui,&mut modal.row,&self.draft)&&!editing{
                                             modal.product_vat=settings_vat::InterviewAnswers::new(false);
                                         }
@@ -2541,7 +2541,6 @@ impl SettingsView{
                                     }
                                     if (editing||channel_price_ready(modal))&&parcel_price{
                                         sections.interview_question(!editing&&!modal.freight_vat.input_answered(),|ui|{
-                                            crate::popup::interview_title(ui,"택배비");
                                             settings_vat::interview_input(ui,&mut modal.row["policy"],&mut modal.vat_example,&mut modal.freight_vat,true,editing);
                                         });
                                         if modal.freight_vat.input_answered(){
@@ -2589,12 +2588,6 @@ impl SettingsView{
                                 if (editing||channel_payment_ready(modal,parcel_price))&&(!accounts.is_empty()||!field(&modal.row,"accountId").is_empty()){
                                     sections.interview_question(!editing&&modal.row["accountId"].as_str().unwrap_or("").is_empty(),|ui|{crate::popup::interview_title(ui,"입금 계좌");show_interview_account(ui,&mut modal.row,accounts);});
                                 }
-                                if channel_current_policy(&modal.row)&&channel_payment_ready(modal,parcel_price)
-                                    &&(parcel_price||modal.product_vat.ready()&&modal.row["policy"]["pricing"]!="MANUAL_QUOTE"){
-                                    sections.interview_question(false,|ui|{
-                                        settings_vat::interview_preview(ui,&modal.row["policy"],&mut modal.vat_example,parcel_price);
-                                    });
-                                }
                             }
                             if modal.tab==2{
                                 if channel_current_policy(&modal.row){
@@ -2634,12 +2627,15 @@ impl SettingsView{
                                 }
                             }
                             if before!=modal.row{crate::floating_notice::clear_source(ctx,"settings.channel.apply");}
-                            if !editing&&modal.tab<2{
-                                let ready=!manage_blocked&&channel_order_ready(modal,false)&&(modal.tab==0||channel_payment_ready(modal,parcel_price));
-                                if sections.interview_next(ready){
-                                    modal.tab+=1;
-                                    modal.unlocked_tab=modal.unlocked_tab.max(modal.tab);
-                                }
+                            let show_preview=modal.tab==1&&channel_current_policy(&modal.row)&&channel_payment_ready(modal,parcel_price)
+                                &&(parcel_price||modal.product_vat.ready()&&modal.row["policy"]["pricing"]!="MANUAL_QUOTE");
+                            let ready=!editing&&modal.tab<2&&!manage_blocked&&channel_order_ready(modal,false)
+                                &&(modal.tab==0||channel_payment_ready(modal,parcel_price));
+                            if sections.interview_next(ready,show_preview,|ui|{
+                                settings_vat::interview_preview(ui,&modal.row["policy"],&mut modal.vat_example,parcel_price);
+                            }){
+                                modal.tab+=1;
+                                modal.unlocked_tab=modal.unlocked_tab.max(modal.tab);
                             }
                             (None,theme::message_ink(theme::MessageInkRole::Danger))
                     });

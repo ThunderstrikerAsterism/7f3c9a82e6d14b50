@@ -1689,8 +1689,12 @@ pub(crate) mod general_screen_geometry_tests {
         let assert_blocks=|samples:&[crate::ui_test_support::ComponentGeometry],count|{
             let blocks=samples.iter().filter(|s|s.role=="editor interview question").collect::<Vec<_>>();
             assert_eq!(blocks.len(),count);
+            let tabs=samples.iter().find(|s|s.role=="modal navigation tabs").unwrap();
+            let first_gap=blocks[0].rect.top()-tabs.rect.bottom();
+            assert!((first_gap-20.0).abs()<=0.5,"tab-to-first-question gap: {first_gap}");
             for pair in blocks.windows(2){
-                assert!(pair[1].rect.top()-pair[0].rect.bottom()>=crate::theme::SPACE_24);
+                let gap=pair[1].rect.top()-pair[0].rect.bottom();
+                assert!((gap-12.0).abs()<=0.5,"question-to-question gap: {gap}");
             }
         };
         let click=|page:&mut crate::settings_view::SettingsView,label:&str|{
@@ -1769,12 +1773,7 @@ pub(crate) mod general_screen_geometry_tests {
         click(&mut page,"2  가격 및 결제");
         assert_eq!(page.geometry_current_channel_state().1.unwrap().0,0);
         let (registration,question_geometry)=draw(&mut page,vec![]);
-        let question_groups=question_geometry.iter().filter(|s|s.role=="editor interview question").collect::<Vec<_>>();
-        assert_eq!(question_groups.len(),4);
-        for groups in question_groups.windows(2){
-            let gap=groups[1].rect.top()-groups[0].rect.bottom();
-            assert!(gap>=crate::theme::SPACE_24,"separate question groups need a visible gap: {gap}");
-        }
+        assert_blocks(&question_geometry,4);
         assert!(painted_text_rects(&registration,"다음").is_empty());
         let (apply_button,_)=painted_text_rects(&registration,"적용")[0];
         assert!(painted_text_rects(&registration,"이전").is_empty());
@@ -1786,20 +1785,21 @@ pub(crate) mod general_screen_geometry_tests {
         let (answered,answered_geometry)=draw(&mut page,vec![]);
         let answered_groups=answered_geometry.iter().filter(|s|s.role=="editor interview question").collect::<Vec<_>>();
         assert_eq!(answered_groups.len(),4);
+        for (index,title) in [(2,"어떤 방법으로 주문을 받나요?"),(3,"이 경로로 받은 주문은 어떻게 등록하나요?")]{
+            let top=painted_text_rects(&answered,title)[0].0.top();
+            assert!(top-answered_groups[index].rect.top()>=14.0,"title needs a top inset: {title}");
+        }
         let (next_button,_)=painted_text_rects(&answered,"다음")[0];
         let next_gap=next_button.top()-answered_groups[3].rect.bottom();
         assert!((0.0..=24.0).contains(&next_gap)&&next_button.bottom()<apply_button.top(),"next must sit directly underneath the last question: {next_gap}");
-        let group_gap=answered_groups[3].rect.top()-answered_groups[2].rect.bottom();
-        let choice_gap=painted_text_rects(&answered,"주문 파일을 불러옵니다.")[0].0.top()
-            -painted_text_rects(&answered,"주문 내용을 복사하거나 화면을 캡처합니다.")[0].0.bottom();
-        assert!(group_gap>=crate::theme::SPACE_24&&group_gap>=choice_gap+crate::theme::SPACE_12,
-            "answered sections must be easier to distinguish than choices within a section: group={group_gap}, choice={choice_gap}");
+        assert_blocks(&answered_geometry,4);
         click(&mut page,"다음");
         assert_eq!(page.geometry_current_channel_state().1.unwrap().0,1);
         let (price_question,price_geometry)=draw(&mut page,vec![]);
         assert_eq!(price_geometry.iter().filter(|s|s.role=="editor interview question").count(),1);
         assert!(!price_geometry.iter().any(|s|s.role=="editor section boundary"));
         assert!(!painted_text_rects(&price_question,"어떻게 정하나요?").is_empty());
+        assert!(painted_text_rects(&price_question,"상품 가격").is_empty());
         assert!(painted_text_rects(&price_question,"주문마다 견적을 내서 정합니다.").is_empty());
         assert!(page.geometry_current_channel_state().1.unwrap().1["policy"]["pricing"].is_null());
         assert!(painted_text_rects(&price_question,"다음").is_empty());
@@ -1810,23 +1810,29 @@ pub(crate) mod general_screen_geometry_tests {
         click(&mut page,"소매 가격표를 따릅니다.");
         let (price_basis,price_basis_geometry)=draw(&mut page,vec![]);
         assert_blocks(&price_basis_geometry,2);
+        assert!(!painted_text_rects(&price_basis,"상품 가격표에 적힌 금액은").is_empty());
         assert!(!painted_text_rects(&price_basis,"부가세가 포함된 가격인가요?").is_empty());
         assert!(painted_text_rects(&price_basis,"어떻게 청구하나요?").is_empty());
         click(&mut page,"부가세가 포함된 가격인가요?");
         click(&mut page,"부가세가 포함된 가격입니다.");
         let (vat_basis,vat_basis_geometry)=draw(&mut page,vec![]);
         assert_blocks(&vat_basis_geometry,3);
+        assert!(!painted_text_rects(&vat_basis,"거래처와 따로 정한 조건이 없으면 상품 가격은").is_empty());
         assert!(!painted_text_rects(&vat_basis,"어떻게 청구하나요?").is_empty());
         assert!(painted_text_rects(&vat_basis,"계산 예시 보기").is_empty());
         click(&mut page,"어떻게 청구하나요?");
         click(&mut page,"가격표 금액 그대로 청구합니다.");
         let (freight_basis,freight_basis_geometry)=draw(&mut page,vec![]);
         assert_blocks(&freight_basis_geometry,4);
+        assert!(!painted_text_rects(&freight_basis,"택배 운임표에 적힌 금액은").is_empty());
+        assert!(painted_text_rects(&freight_basis,"택배비").is_empty());
         assert!(!painted_text_rects(&freight_basis,"부가세가 포함된 금액인가요?").is_empty());
         assert!(painted_text_rects(&freight_basis,"다음").is_empty());
         assert!(painted_text_rects(&freight_basis,"계산 예시 보기").is_empty());
         click(&mut page,"부가세가 포함된 금액인가요?");
         click(&mut page,"부가세 별도 가격입니다.");
+        let (freight_charge,_)=draw(&mut page,vec![]);
+        assert!(!painted_text_rects(&freight_charge,"거래처와 따로 정한 조건이 없으면 택배비는").is_empty());
         click(&mut page,"어떻게 청구하나요?");
         click(&mut page,"운임표 금액 + 부가세 10%를 청구합니다.");
         let (free_shipping,_)=draw(&mut page,vec![]);
@@ -1843,7 +1849,14 @@ pub(crate) mod general_screen_geometry_tests {
             egui::Event::MouseWheel{unit:egui::MouseWheelUnit::Point,
                 delta:egui::vec2(0.0,-240.0),modifiers:egui::Modifiers::NONE}]);
         for _ in 0..6{let _=draw(&mut page,vec![]);}
-        let (priced,_)=draw(&mut page,vec![]);
+        let (priced,priced_geometry)=draw(&mut page,vec![]);
+        let last_question=priced_geometry.iter().filter(|s|s.role=="editor interview question").last().unwrap();
+        let example_button=painted_text_rects(&priced,"계산 예시 보기")[0].0;
+        let payment_next=painted_text_rects(&priced,"다음")[0].0;
+        assert!((example_button.center().y-payment_next.center().y).abs()<=0.5);
+        assert!(example_button.left()-last_question.rect.left()<24.0);
+        assert!(last_question.rect.right()-payment_next.right()<24.0);
+        assert!(example_button.top()>=last_question.rect.bottom());
         assert_eq!(painted_text_rects(&priced,"계산 예시 보기").len(),1);
         click(&mut page,"계산 예시 보기");
         let (payment_example,_)=draw(&mut page,vec![]);
@@ -1898,13 +1911,14 @@ pub(crate) mod general_screen_geometry_tests {
         let draft=page.geometry_current_channel_state().1.unwrap().1.clone();
         let (_,geometry)=draw(&mut page,vec![]);
         let form=geometry.iter().find(|sample|sample.role=="stable form viewport").and_then(|s|s.form).unwrap().outer;
-        for (tab,label,expected) in [(1,"다음","상품 가격"),(2,"다음","고객에게 보낼 메시지에 어떤 이름을 넣을까요?")]{
+        for (tab,label,expected) in [(1,"다음","상품 가격은"),(2,"다음","고객에게 보낼 메시지에 어떤 이름을 넣을까요?")]{
             click(&mut page,label);
             let (output,geometry)=draw(&mut page,vec![]);
             assert_eq!(page.geometry_current_channel_state().1.unwrap().0,tab);
             assert_eq!(page.geometry_current_channel_state().1.unwrap().1,&draft,"tab navigation is read-only");
             let after=geometry.iter().find(|sample|sample.role=="stable form viewport").and_then(|s|s.form).unwrap().outer;
             assert_rect_geometry("interview tab retains modal slot",form,after,0.5);
+            assert_blocks(&geometry,geometry.iter().filter(|s|s.role=="editor interview question").count());
             assert!(!painted_text_rects(&output,expected).is_empty());
             for removed in ["연결 사업자","접수창 표시","기본 송하인"]{
                 assert!(painted_text_rects(&output,removed).is_empty(),"removed question: {removed}");
