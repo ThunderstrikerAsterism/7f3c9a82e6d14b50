@@ -149,7 +149,7 @@ fn sorted_indices(data:&[Value],sort:Option<Sort>,payment:bool)->Vec<usize>{
     }
     indices
 }
-fn fetch(gateway:&dyn BandoGateway,date:&str,scope:&crate::business_scope::BusinessScope)->Result<Value,String>{
+fn fetch(gateway:&dyn BandoGateway,date:&str,scope:&crate::business_scope::SalesChannelScope)->Result<Value,String>{
     if !valid_date(date){return Err("결산 날짜를 확인하세요.".into());}
     // One snapshot for BOTH consecutive authoritative native Rust reads.
     // Never join separately loaded revisions or calculate amounts here.
@@ -302,7 +302,7 @@ pub struct DailySettlementManager{
     payment_cache:crate::screen_refresh::ViewProjectionCache<(Option<Sort>,bool),Vec<usize>>,
     error:Option<String>,
     date:String,
-    business_scope:crate::business_scope::BusinessScope,
+    business_scope:crate::business_scope::SalesChannelScope,
     business_directory:Value,
     date_input:String,
     calendar_month:NaiveDate,

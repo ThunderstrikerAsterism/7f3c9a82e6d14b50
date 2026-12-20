@@ -153,7 +153,7 @@ fn tracking_metadata(state:&Value)->Value{
 }
 fn fetch(
     gateway:&dyn BandoGateway,query:&str,from:&str,to:&str,
-    basis:HistoryDateBasis,scope:&crate::business_scope::BusinessScope
+    basis:HistoryDateBasis,scope:&crate::business_scope::SalesChannelScope
 )->Result<HistorySnapshot,String>{
     let state=gateway.load_business_state()?;
     let value=gateway.execute(ReadOperation::ListOrderHistoryView,json!({
@@ -785,7 +785,7 @@ pub struct OrderHistoryManager {
     geometry_cache:crate::screen_refresh::ViewProjectionCache<(Option<Sort>,BTreeSet<String>,[u32;7],u32), (Vec<HistoryLine>,Vec<DetailSpacing>,Vec<f32>,Vec<f32>)>,
     error:Option<String>,
     query:String,
-    business_scope:crate::business_scope::BusinessScope,
+    business_scope:crate::business_scope::SalesChannelScope,
     business_directory:Value,
     date_basis:HistoryDateBasis,
     date_from:String,

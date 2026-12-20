@@ -4,22 +4,19 @@ use serde_json::{json,Value};
 use std::collections::BTreeMap;
 
 #[derive(Clone,Default,PartialEq,Eq)]
-pub(crate) struct BusinessScope{
-    business:Option<String>,
+pub(crate) struct SalesChannelScope{
     channel:Option<String>,
 }
-impl BusinessScope{
+impl SalesChannelScope{
     pub(crate) fn payload(&self)->Value{
-        json!({"businessId":self.business,"salesChannelId":self.channel})
+        json!({"salesChannelId":self.channel})
     }
-    pub(crate) fn active(&self)->bool{self.business.is_some()||self.channel.is_some()}
+    pub(crate) fn active(&self)->bool{self.channel.is_some()}
     pub(crate) fn show(&mut self,ui:&mut Ui,directory:&Value)->bool{
-        let previous=self.clone();
-        select(ui,"business-scope-business",&mut self.business,&directory["businessProfiles"],
-            "전체 사업자","사업자 미지정");
+        let previous=self.channel.clone();
         select(ui,"business-scope-channel",&mut self.channel,&directory["salesChannels"],
             "전체 판매 경로","판매 경로 미지정");
-        *self!=previous
+        self.channel!=previous
     }
 }
 fn select(ui:&mut Ui,salt:&str,current:&mut Option<String>,options:&Value,all:&str,missing:&str){
@@ -64,13 +61,29 @@ pub(crate) fn directory(state:&Value)->Value{
                 .filter(|name|!name.is_empty()).unwrap_or(id));
         }
     }
-    let mut businesses=registered(state,"businessProfiles");
     let mut channels=registered(state,"salesChannels");
     for order in state["orders"].as_array().into_iter().flatten(){
-        historical(&mut businesses,order,"businessId","businessName");
         historical(&mut channels,order,"salesChannelId","salesChannelName");
     }
     let project=|entries:BTreeMap<&str,&str>|Value::Array(entries.into_iter()
         .map(|(id,name)|json!({"id":id,"name":name})).collect());
-    json!({"businessProfiles":project(businesses),"salesChannels":project(channels)})
+    json!({"salesChannels":project(channels)})
+}
+
+#[cfg(test)]
+#[test]
+fn sales_channel_scope_retains_historical_channels_and_ignores_businesses(){
+    let projected=directory(&json!({
+        "settings":{"businessProfiles":[{"id":"b1","name":"Company"}],
+            "salesChannels":[{"id":"shop","name":"Shop"}]},
+        "orders":[{"businessId":"b2","salesChannelId":"closed","salesChannelName":"Closed"}]
+    }));
+    assert!(projected.get("businessProfiles").is_none());
+    assert_eq!(projected["salesChannels"],json!([{"id":"closed","name":"Closed"},{"id":"shop","name":"Shop"}]));
+    assert_eq!(SalesChannelScope::default().payload(),json!({"salesChannelId":null}));
+    for channel in ["shop",""]{
+        let scope=SalesChannelScope{channel:Some(channel.into())};
+        assert!(scope.active());
+        assert_eq!(scope.payload(),json!({"salesChannelId":channel}));
+    }
 }
