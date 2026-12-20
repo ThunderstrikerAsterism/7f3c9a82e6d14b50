@@ -824,6 +824,13 @@ fn restored_sender_quote_needs_refresh(row: &WorkingReception, quote: &serde_jso
     })
 }
 
+/// Legacy order-level VAT has no per-line transaction amount, even though the
+/// native quote has already priced the item. Do not confuse JSON null with
+/// a usable amount, or a numeric zero with a missing one.
+fn reception_quoted_item_amount(line:&serde_json::Value)->Option<i64>{
+    line["transactionAmount"].as_i64().or_else(||line["amount"].as_i64())
+}
+
 fn complete_reception_quote(quote:&serde_json::Value)->bool{
     quote.get("linePrices").and_then(serde_json::Value::as_array)
         .is_some_and(|lines|lines.iter().all(|line|line.get("amount").is_some()))
@@ -1175,6 +1182,24 @@ mod quote_identity_tests {
         assert_eq!(entries[9].target.field,"shippingCharge");
         assert!(!entries[9].cell.enabled);
         assert!(inline_navigation_entries(&recipient,false,true).iter().all(|e|!e.cell.enabled));
+    }
+
+    #[test]
+    fn reception_item_amount_preserves_legacy_price_when_line_vat_is_absent(){
+        let quote=serde_json::json!({"orderId":"o","linePrices":[
+            {"itemId":"legacy","transactionAmount":null,"amount":2220000,"lineVatConfigured":false},
+            {"itemId":"current","transactionAmount":10000,"amount":11000,"lineVatConfigured":true},
+            {"itemId":"manual-pending","transactionAmount":null,"amount":null},
+            {"itemId":"older-cache","amount":365000},
+            {"itemId":"zero","transactionAmount":0,"amount":1000}
+        ]});
+        let index=indexed_quote(&quote);
+        for (item,expected) in [
+            ("legacy",Some(2220000)),("current",Some(10000)),("manual-pending",None),
+            ("older-cache",Some(365000)),("zero",Some(0)),("missing",None)
+        ]{
+            assert_eq!(index.item(item).and_then(reception_quoted_item_amount),expected);
+        }
     }
 
     #[test]
@@ -9923,7 +9948,7 @@ fn vat_recipient_list_height(count:usize,work_area_height:f32)->f32{
                                                             .unwrap_or_else(||"—".into());
                                                         let amount=quote_index.as_deref()
                                                             .and_then(|quote|quote.item(item_id))
-                                                            .and_then(|line|line["transactionAmount"].as_i64().or_else(||line["amount"].as_i64()))
+                                                            .and_then(reception_quoted_item_amount)
                                                             .map(crate::display_format::display_won)
                                                             .unwrap_or_else(||"—".into());
                                                         let recipient_id=reception_service::text(row,"id");
@@ -10394,8 +10419,7 @@ fn vat_recipient_list_height(count:usize,work_area_height:f32)->f32{
                                                 // The UI only reads its exact computed amount.
                                                 let amount=quote_index.as_deref()
                                                     .and_then(|quote|quote.item(item_id))
-                                                    .and_then(|line|line.get("transactionAmount").or_else(||line.get("amount")))
-                                                    .and_then(serde_json::Value::as_i64)
+                                                    .and_then(reception_quoted_item_amount)
                                                     .map(crate::display_format::display_won)
                                                     .unwrap_or_else(||"—".to_owned());
                                                 let active_fields=[
