@@ -1551,8 +1551,17 @@ const NAV_MARK_LEFT_TRIM: f32 = 12.5;
 const NAV_BRAND_SIDE_INSET: f32 = theme::SPACE_16;
 const NAV_BRAND_WIDTH: f32 = 2.0 * NAV_BRAND_SIDE_INSET + NAV_BRAND_ART[0].x - NAV_MARK_LEFT_TRIM
     + NAV_BRAND_ART[1].x + NAV_BRAND_ART_GAP;
-const NAV_BRAND_FILTER: egui::TextureOptions =
-    egui::TextureOptions::LINEAR.with_mipmap_mode(Some(egui::TextureFilter::Linear));
+// The source is already prefiltered at 2x. Sample it once, on a device-aligned
+// rectangle, rather than blending two successively softened mipmap levels.
+const NAV_BRAND_FILTER: egui::TextureOptions = egui::TextureOptions::LINEAR;
+fn navigation_brand_image(mut png:egui::IconData)->egui::ColorImage{
+    for pixel in png.rgba.chunks_exact_mut(4){
+        let a=pixel[3] as u16;
+        // Remove the faint fringe and reinforce the core, but retain a graded edge.
+        pixel[3]=((a.saturating_sub(14)*255+113)/226).min(255) as u8;
+    }
+    egui::ColorImage::from_rgba_unmultiplied([png.width as usize,png.height as usize],&png.rgba)
+}
 const NAV_BRAND_TEXTURES: [(&str, &[u8]); 2] = [
     ("asterism-mark", include_bytes!("../assets/branding/Asterism-Nav-Mark-2x.png")),
     ("asterism-wordmark", include_bytes!("../assets/branding/Asterism-Nav-Wordmark-2x.png")),
@@ -1620,6 +1629,18 @@ mod navigation_brand_tests {
     }
 
     #[test]
+    fn brand_texture_clears_the_halo_without_removing_antialiasing(){
+        let png=egui::IconData{
+            width:5,height:1,rgba:[0,10,128,245,255].into_iter()
+                .flat_map(|a|[255,204,0,a]).collect(),
+        };
+        let a=navigation_brand_image(png).pixels.iter().map(|pixel|pixel.a()).collect::<Vec<_>>();
+        assert_eq!(a[0..2],[0,0]);
+        assert!((100..=150).contains(&a[2]));
+        assert_eq!(a[3..],[255,255]);
+    }
+
+    #[test]
     fn production_header_paints_artwork_without_a_separate_background() {
         use crate::ui_test_support::{painted_text_rects, test_context};
 
@@ -1627,10 +1648,7 @@ mod navigation_brand_tests {
         let mut app = BandoEgui::default();
         app.brand_textures = Some(NAV_BRAND_TEXTURES.map(|(name, bytes)| {
             let png = eframe::icon_data::from_png_bytes(bytes).expect("checked-in PNG");
-            let image = egui::ColorImage::from_rgba_unmultiplied(
-                [png.width as usize, png.height as usize], &png.rgba,
-            );
-            ctx.load_texture(name, image, NAV_BRAND_FILTER)
+            ctx.load_texture(name, navigation_brand_image(png), NAV_BRAND_FILTER)
         }));
         let textures = app.brand_textures.as_ref().unwrap().each_ref().map(|texture| texture.id());
         let screen = Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1920.0, 1080.0));
@@ -7116,7 +7134,9 @@ fn vat_recipient_list_height(count:usize,work_area_height:f32)->f32{
                             let uv = [NAV_MARK_LEFT_TRIM / NAV_BRAND_ART[0].x, 0.0];
                             for ((texture, rect), left) in textures.iter().zip(art).zip(uv) {
                                 let sample = Rect::from_min_max(egui::pos2(left, 0.0), egui::pos2(1.0, 1.0));
-                                bar.painter().image(texture.id(), rect, sample, theme::image_tint());
+                                crate::ui_layout::pixel_paint::paint_device_aligned_image(
+                                    bar, texture.id(), rect, sample, theme::image_tint(),
+                                );
                             }
                         }
                         let brand_drag_rect=Rect::from_min_max(
@@ -13012,8 +13032,7 @@ fn main() -> eframe::Result<()> {
     let app_icon = load_brand_asset(include_bytes!("../assets/branding/Asterism-Window-Icon.png"));
     // Prefiltered at 2x; the renderer filters the same texture at any display scale.
     let brand_images = NAV_BRAND_TEXTURES.map(|(name, bytes)| {
-        let image = load_brand_asset(bytes);
-        (name, egui::ColorImage::from_rgba_unmultiplied([image.width as usize, image.height as usize], &image.rgba))
+        (name, navigation_brand_image(load_brand_asset(bytes)))
     });
     let options = eframe::NativeOptions {
         viewport: application_viewport(app_icon),

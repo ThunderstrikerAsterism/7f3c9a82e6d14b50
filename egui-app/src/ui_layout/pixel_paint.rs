@@ -2,6 +2,12 @@
 //! hit testing, clipping, or logical layout. Native OS coordinates are separate.
 use eframe::egui::{self,Color32,CornerRadius,Painter,Rect,Stroke};
 
+/// Align image sampling to device pixels without changing its layout or hit box.
+pub(crate) fn paint_device_aligned_image(ui:&egui::Ui,id:egui::TextureId,rect:Rect,uv:Rect,tint:Color32){
+    let paint_rect=snap_paint_rect(rect,ui.ctx().pixels_per_point());
+    ui.painter().image(id,paint_rect.0,uv,tint);
+}
+
 /// Paint-only rectangle in egui points, snapped to the device grid.
 /// No production accessor, Deref or conversion into logical Rect.
 #[derive(Clone,Copy,Debug)]
