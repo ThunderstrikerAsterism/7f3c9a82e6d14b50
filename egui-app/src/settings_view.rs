@@ -86,7 +86,7 @@ struct ChannelModal{row:Value,opening_row:Option<Value>,confirm_discard:bool,#[c
     amount_manager:Option<crate::freight_manager::FreightManager>,amount_management_open:bool,
     pending_direct_tariff:bool,intake_committed:bool,intake_kind:String,registration_committed:bool,
     product_vat:settings_vat::InterviewAnswers, freight_vat:settings_vat::InterviewAnswers,
-    locations_committed:bool, default_location_answered:bool, free_parcel_answered:bool, free_parcel_minimum_confirmed:bool}
+    locations_committed:bool, default_location_answered:bool, free_parcel_answered:bool, free_parcel_minimum_confirmed:bool, account_answered:bool}
 // Clock time belongs to the draft's availability transition, never the
 // active tab. A fresh editor with all tabs available has no start time.
 #[cfg(test)]
@@ -125,12 +125,13 @@ impl ChannelModal{
             !bando_data_access::CURRENT_PLATFORMS.iter().any(|(key,_)|*key==platform.as_str());
         let intake_committed=!interview_sources(&row).is_empty();
         let existing=row["id"].as_str().is_some_and(|id|!id.is_empty());
+        let account_answered=existing||!field(&row,"accountId").is_empty();
         let mut modal=Self{row,opening_row:None,confirm_discard:false,#[cfg(test)] other_platform,business_locked,
             tab:0,unlocked_tab:0,last_rendered_tab:None,vat_example:Default::default(),parcel_freight_draft:Value::Null,#[cfg(test)] tab_reveal_started:None,amount_manager:None,amount_management_open:false,
             pending_direct_tariff:pending.as_deref()==Some(bando_data_access::native_rules::sales_channel_policy::LEGACY_DIRECT_ROUTE),intake_committed,intake_kind:String::new(),registration_committed:existing,
             product_vat:settings_vat::InterviewAnswers::new(existing),
             freight_vat:settings_vat::InterviewAnswers::new(existing),
-            locations_committed:existing,default_location_answered:existing,free_parcel_answered:existing,free_parcel_minimum_confirmed:existing};
+            locations_committed:existing,default_location_answered:existing,free_parcel_answered:existing,free_parcel_minimum_confirmed:existing,account_answered};
         if let Some(key)=pending{
             // Prepare the existing editor draft, not the stored row. Cancel
             // retains the unconfigured registration and its stable identity.
@@ -490,15 +491,21 @@ fn retain_parcel_price_draft(modal:&mut ChannelModal,previous:Value){
         modal.row["policy"]["freight"]=modal.parcel_freight_draft.clone();
     }
 }
-fn show_interview_account(ui:&mut Ui,row:&mut Value,accounts:&[Value]){
-    if accounts.is_empty()&&field(row,"accountId").is_empty(){return;}
-    let mut selected=field(row,"accountId");
-    let before=selected.clone();
-    let mut choices=accounts.iter().filter(|account|account["active"]!=false&&account_complete(account))
-        .map(|account|(field(account,"id"),format!("{} 계좌로 받습니다.",account_display(account)))).collect::<Vec<_>>();
-    if !selected.is_empty(){choices.insert(0,(String::new(),"주문에서 정합니다.".into()));}
-    interview_dropdown(ui,"channel-account-interview","주문 대금은","어느 계좌로 받나요?",&mut selected,&choices,None);
-    if selected!=before{row["accountId"]=json!(selected);}
+fn selectable_interview_account(account:&Value)->bool{
+    account["active"]!=false&&!field(account,"id").is_empty()&&account_complete(account)
+}
+fn show_interview_account(ui:&mut Ui,row:&mut Value,accounts:&[Value],answered:&mut bool){
+    let id=field(row,"accountId");
+    let mut choice=if !id.is_empty(){format!("account:{id}")}else if *answered{"per-order".into()}else{String::new()};
+    let before=choice.clone();
+    let mut choices=vec![("per-order".into(),"주문마다 정합니다.".into())];
+    choices.extend(accounts.iter().filter(|account|selectable_interview_account(account))
+        .map(|account|(format!("account:{}",field(account,"id")),format!("{} 계좌로 받습니다.",account_display(account)))));
+    interview_dropdown(ui,"channel-account-interview","주문 대금은","어느 계좌로 받나요?",&mut choice,&choices,None);
+    if choice!=before{
+        *answered=true;
+        row["accountId"]=json!(choice.strip_prefix("account:").unwrap_or_default());
+    }
 }
 fn show_interview_customer_name(ui:&mut Ui,row:&mut Value){
     let mut customer=field(row,"customerDisplayName");
@@ -2572,6 +2579,7 @@ impl SettingsView{
                                 }
                             }
                             let parcel_price=channel_uses_parcel_policy(&modal.row);
+                            let has_account_question=accounts.iter().any(selectable_interview_account)||!field(&modal.row,"accountId").is_empty();
                             if modal.tab==2{
                                 if channel_current_policy(&modal.row){
                                     sections.interview_question(!editing&&modal.row["policy"]["pricing"].is_null(),|ui|{
@@ -2635,8 +2643,8 @@ impl SettingsView{
                                         }
                                     }
                                 }
-                                if (editing||channel_payment_ready(modal,parcel_price))&&(!accounts.is_empty()||!field(&modal.row,"accountId").is_empty()){
-                                    sections.interview_question(!editing&&modal.row["accountId"].as_str().unwrap_or("").is_empty(),|ui|{crate::popup::interview_title(ui,"입금 계좌");show_interview_account(ui,&mut modal.row,accounts);});
+                                if (editing||channel_payment_ready(modal,parcel_price))&&has_account_question{
+                                    sections.interview_question(!editing&&!modal.account_answered,|ui|{crate::popup::interview_title(ui,"입금 계좌");show_interview_account(ui,&mut modal.row,accounts,&mut modal.account_answered);});
                                 }
                             }
                             if modal.tab==1{
@@ -2680,6 +2688,7 @@ impl SettingsView{
                             }
                             if before!=modal.row{crate::floating_notice::clear_source(ctx,"settings.channel.apply");}
                             let show_preview=modal.tab==2&&channel_current_policy(&modal.row)&&channel_payment_ready(modal,parcel_price)
+                                &&(!has_account_question||modal.account_answered)
                                 &&(parcel_price||modal.product_vat.ready()&&modal.row["policy"]["pricing"]!="MANUAL_QUOTE");
                             let ready=!editing&&!manage_blocked&&modal.tab<channel_ready_through(modal);
                             if sections.interview_next(ready,show_preview,|ui|{

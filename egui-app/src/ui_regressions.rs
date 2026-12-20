@@ -1817,7 +1817,7 @@ pub(crate) mod general_screen_geometry_tests {
         let (shipping,_)=draw(&mut page,vec![]);
         let heading="상품이 출고되는 장소를 선택합니다. (여러 개 선택 가능)";
         assert!(!painted_text_rects(&shipping,heading).is_empty());
-        for moved in ["택배 운임표에 적힌 금액은","계산 예시 보기","고객에게 보낼 메시지에 어떤 이름을 넣을까요?","다음"]{
+        for moved in ["택배 운임표에 적힌 금액은","상품 가격과 택배비 계산 예시 보기","고객에게 보낼 메시지에 어떤 이름을 넣을까요?","다음"]{
             assert!(painted_text_rects(&shipping,moved).is_empty(),"premature shipping question: {moved}");
         }
         click(&mut page,"3  가격 및 결제");
@@ -1842,7 +1842,7 @@ pub(crate) mod general_screen_geometry_tests {
         assert!(painted_text_rects(&price_question,"다음").is_empty());
         assert_eq!(page.geometry_current_channel_state().1.unwrap().0,2);
         assert!(painted_text_rects(&price_question,"부가세가 포함된 가격인가요?").is_empty());
-        assert!(painted_text_rects(&price_question,"계산 예시 보기").is_empty());
+        assert!(painted_text_rects(&price_question,"상품 가격과 택배비 계산 예시 보기").is_empty());
         click(&mut page,"어떻게 정하나요?");
         click(&mut page,"소매 가격표를 따릅니다.");
         let (price_basis,price_basis_geometry)=draw(&mut page,vec![]);
@@ -1856,7 +1856,7 @@ pub(crate) mod general_screen_geometry_tests {
         assert_blocks(&vat_basis_geometry,3);
         assert!(!painted_text_rects(&vat_basis,"거래처와 따로 정한 조건이 없으면 상품 가격은").is_empty());
         assert!(!painted_text_rects(&vat_basis,"어떻게 청구하나요?").is_empty());
-        assert!(painted_text_rects(&vat_basis,"계산 예시 보기").is_empty());
+        assert!(painted_text_rects(&vat_basis,"상품 가격과 택배비 계산 예시 보기").is_empty());
         click(&mut page,"어떻게 청구하나요?");
         click(&mut page,"가격표 금액 그대로 청구합니다.");
         let (freight_basis,freight_basis_geometry)=draw(&mut page,vec![]);
@@ -1865,7 +1865,7 @@ pub(crate) mod general_screen_geometry_tests {
         assert!(painted_text_rects(&freight_basis,"택배비").is_empty());
         assert!(!painted_text_rects(&freight_basis,"부가세가 포함된 금액인가요?").is_empty());
         assert!(painted_text_rects(&freight_basis,"다음").is_empty());
-        assert!(painted_text_rects(&freight_basis,"계산 예시 보기").is_empty());
+        assert!(painted_text_rects(&freight_basis,"상품 가격과 택배비 계산 예시 보기").is_empty());
         click(&mut page,"부가세가 포함된 금액인가요?");
         click(&mut page,"부가세 별도 가격입니다.");
         let (freight_charge,_)=draw(&mut page,vec![]);
@@ -1904,7 +1904,7 @@ pub(crate) mod general_screen_geometry_tests {
             let (typing,_)=draw(&mut page,vec![egui::Event::Text(digits.to_owned())]);
             assert!(painted_text_rects(&typing,"입금 계좌").is_empty(),"typing is not completion");
             assert!(painted_text_rects(&typing,"다음").is_empty());
-            assert!(painted_text_rects(&typing,"계산 예시 보기").is_empty());
+            assert!(painted_text_rects(&typing,"상품 가격과 택배비 계산 예시 보기").is_empty());
         }
         assert_eq!(page.geometry_current_channel_state().1.unwrap().1["policy"]["freight"]["minimum"],50000);
         let _=draw(&mut page,vec![egui::Event::Key{key:egui::Key::Enter,physical_key:None,pressed:true,
@@ -1918,16 +1918,23 @@ pub(crate) mod general_screen_geometry_tests {
             egui::Event::MouseWheel{unit:egui::MouseWheelUnit::Point,
                 delta:egui::vec2(0.0,-240.0),modifiers:egui::Modifiers::NONE}]);
         for _ in 0..6{let _=draw(&mut page,vec![]);}
+        let (unanswered,_)=draw(&mut page,vec![]);
+        assert!(!painted_text_rects(&unanswered,"입금 계좌").is_empty());
+        assert!(painted_text_rects(&unanswered,"상품 가격과 택배비 계산 예시 보기").is_empty(),
+            "the calculation example waits while the payment account is unanswered");
+        click(&mut page,"어느 계좌로 받나요?");
+        click(&mut page,"주문마다 정합니다.");
+        assert_eq!(page.geometry_current_channel_state().1.unwrap().1["accountId"],"");
         let (priced,priced_geometry)=draw(&mut page,vec![]);
         let last_question=priced_geometry.iter().filter(|s|s.role=="editor interview question").last().unwrap();
-        let example_button=painted_text_rects(&priced,"계산 예시 보기")[0].0;
+        let example_button=painted_text_rects(&priced,"상품 가격과 택배비 계산 예시 보기")[0].0;
         let payment_next=painted_text_rects(&priced,"다음")[0].0;
         assert!((example_button.center().y-payment_next.center().y).abs()<=0.5);
         assert!(example_button.left()-last_question.rect.left()<24.0);
         assert!(last_question.rect.right()-payment_next.right()<24.0);
         assert!(example_button.top()>=last_question.rect.bottom());
-        assert_eq!(painted_text_rects(&priced,"계산 예시 보기").len(),1);
-        click(&mut page,"계산 예시 보기");
+        assert_eq!(painted_text_rects(&priced,"상품 가격과 택배비 계산 예시 보기").len(),1);
+        click(&mut page,"상품 가격과 택배비 계산 예시 보기");
         let (payment_example,_)=draw(&mut page,vec![]);
         let next_fill=crate::theme::button_visual(crate::theme::ButtonRole::ActiveManagementTab,crate::theme::VisualState::Normal,false).1;
         let is_blue_next=|output:&egui::FullOutput|{
@@ -1948,7 +1955,7 @@ pub(crate) mod general_screen_geometry_tests {
         for label in ["다음","적용","운임표 금액 + 부가세 10%를 청구합니다."]{
             assert_rect_geometry(label,painted_text_rects(&priced,label)[0].0,painted_text_rects(&payment_example,label)[0].0,0.5);
         }
-        click(&mut page,"계산 예시 보기");
+        click(&mut page,"상품 가격과 택배비 계산 예시 보기");
         let (closed,_)=draw(&mut page,vec![]);
         assert!(painted_text_rects(&closed,"거래 방식").is_empty(),"close the overlay before scrolling the form");
         let _=draw(&mut page,vec![egui::Event::PointerMoved(pointer),
@@ -1964,7 +1971,7 @@ pub(crate) mod general_screen_geometry_tests {
         click(&mut page,"다음");
         assert_eq!(page.geometry_current_channel_state().1.unwrap().0,3);
         let (finish,_)=draw(&mut page,vec![]);
-        for moved in ["택배비","운임표 금액 + 부가세 10%를 청구합니다.","무료배송 조건이 없습니다.","계산 예시 보기"]{
+        for moved in ["택배비","운임표 금액 + 부가세 10%를 청구합니다.","무료배송 조건이 없습니다.","상품 가격과 택배비 계산 예시 보기"]{
             assert!(painted_text_rects(&finish,moved).is_empty(),"duplicate payment question: {moved}");
         }
         click(&mut page,"3  가격 및 결제");

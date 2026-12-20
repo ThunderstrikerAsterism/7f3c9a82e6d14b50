@@ -160,9 +160,12 @@ fn write_interview_choices(policy:&mut Value,preview:&mut VatExampleDisclosure,c
     policy["vat"]["lineRules"]["chargeByTradeMode"]=json!(true);
     preview.example=None;
 }
+pub(super) fn interview_preview_label(freight:bool)->&'static str{
+    if freight{"상품 가격과 택배비 계산 예시 보기"}else{"상품 가격 계산 예시 보기"}
+}
 pub(super) fn interview_preview(ui:&mut Ui,policy:&Value,preview:&mut VatExampleDisclosure,freight:bool) {
     let scope=if freight{ExampleScope::Both}else{ExampleScope::Product};
-    let trigger=button::action(ui,"계산 예시 보기",crate::theme::ButtonRole::Standard,true);
+    let trigger=button::action(ui,interview_preview_label(freight),crate::theme::ButtonRole::Standard,true);
     crate::overlay::show_menu(&trigger,None,|popup|{
         let width=(popup.ctx().content_rect().width()-theme::SPACE_24).clamp(1.0,700.0);
         popup.apply_shared_width(CardWidthPolicy::Fixed,width);
@@ -641,14 +644,15 @@ mod tests {
             };
             let closed=render(vec![]);
             assert!(painted_text_rects(&closed,"거래 방식").is_empty());
-            let button=painted_text_rects(&closed,"계산 예시 보기")[0].0.center();
+            let caption=if freight{"상품 가격과 택배비 계산 예시 보기"}else{"상품 가격 계산 예시 보기"};
+            let button=painted_text_rects(&closed,caption)[0].0.center();
             let click=|pos,pressed|egui::Event::PointerButton{pos,button:egui::PointerButton::Primary,
                 pressed,modifiers:egui::Modifiers::NONE};
             let _=render(vec![egui::Event::PointerMoved(button),click(button,true)]);
             let _=render(vec![click(button,false)]);
             let mut open=render(vec![]);
             for _ in 0..4{open=render(vec![]);}
-            for label in ["앞 질문","다음 질문","계산 예시 보기"]{
+            for label in ["앞 질문","다음 질문",caption]{
                 assert_rect_geometry(label,painted_text_rects(&closed,label)[0].0,
                     painted_text_rects(&open,label)[0].0,0.5);
             }
