@@ -20,7 +20,7 @@ mod settings_vat;
 pub enum SettingsTab { Basic, Business, Accounts, Senders, Channels, Files, System, Origins }
 impl SettingsTab{
     // Display order follows the approved setup workflow; fixture indices retain their historical meaning.
-    const DISPLAY_ORDER:[Self;8]=[Self::Basic,Self::Files,Self::Business,Self::Accounts,Self::Senders,Self::Origins,Self::Channels,Self::System];
+    const DISPLAY_ORDER:[Self;8]=[Self::Basic,Self::Business,Self::Accounts,Self::Senders,Self::Origins,Self::Channels,Self::Files,Self::System];
     #[cfg(test)]
     const ALL:[Self;8]=[Self::Basic,Self::Business,Self::Accounts,Self::Senders,Self::Channels,Self::Files,Self::System,Self::Origins];
     fn page_role(self)->settings_layout::PageRole{
@@ -1095,6 +1095,7 @@ pub struct SettingsView{
     dispatch_modal:Option<DispatchModal>,
     business_modal:Option<BusinessModal>,
     channel_modal:Option<ChannelModal>,
+    channel_delete:Option<Value>,
     dispatch_usage_job:crate::latest_job::LatestJob<Value>,
     dispatch_usage_revision:Option<u64>,
     dispatch_usage:Value,
@@ -1534,7 +1535,7 @@ impl SettingsView{
             tab:SettingsTab::Basic,tab_snapshots:crate::view_state::NavigationSnapshots::new(0),source:Value::Null,draft:Value::Null,
             loaded:false,loading,saving:None,
             folder_picker:None,requested_tab:None,switch_after_save:false,
-            reload_confirmation:false,account_transfer:None,sender_modal:None,dispatch_modal:None,business_modal:None,channel_modal:None,
+            reload_confirmation:false,account_transfer:None,sender_modal:None,dispatch_modal:None,business_modal:None,channel_modal:None,channel_delete:None,
             dispatch_usage_job:crate::latest_job::LatestJob::default(),dispatch_usage_revision:None,dispatch_usage:Value::Null,
             error:None,notice:None,address_popup:None,
             address_install_job:crate::latest_job::LatestJob::default()
@@ -1558,7 +1559,7 @@ impl SettingsView{
     }
     pub fn busy(&self)->bool{
         self.loading.pending()||self.saving.is_some()||
-            self.folder_picker.is_some()||self.address_popup.is_some()||self.account_transfer.is_some()||self.sender_modal.is_some()||self.dispatch_modal.is_some()||self.business_modal.is_some()||self.channel_modal.is_some()
+            self.folder_picker.is_some()||self.address_popup.is_some()||self.account_transfer.is_some()||self.sender_modal.is_some()||self.dispatch_modal.is_some()||self.business_modal.is_some()||self.has_channel_modal()
     }
     pub fn read_only(&self)->bool {
         self.loading.required() || self.source.get("readOnly").and_then(Value::as_bool).unwrap_or(true)
@@ -1908,7 +1909,7 @@ impl SettingsView{
             }
             settings_registry::detail_rows(form,settings_registry::Role::Dispatch,"dispatch-registry",["입출고지 명칭","주소","출고 처리 방식","상품 인계 방식"],
                 crate::table::RegistryColumns::balanced_text(theme::SETTINGS_DISPATCH_COLUMNS,4).left_text_headings(),
-                rows.len(),editable,None,|row,cells,i,clicked|{
+                rows.len(),editable,None,|row,cells,i,clicked,_|{
                     let location=&rows[i];let id=field(location,"id");
                     let active=location["active"]!=false;
                     let name=if active{field(location,"name")}else{format!("{} (일시 중지)",field(location,"name"))};
@@ -2235,7 +2236,7 @@ impl SettingsView{
                 }
             settings_registry::detail_rows(form,settings_registry::Role::Business,"business-registry",["상호명","사업자등록번호","대표자"],
                 crate::table::RegistryColumns::balanced_text(theme::SETTINGS_BUSINESS_COLUMNS,3).left_text_headings(),
-                rows.len(),editable,None,|ui,cells,i,clicked|{
+                rows.len(),editable,None,|ui,cells,i,clicked,_|{
                     let row=&rows[i];let id=field(row,"id");
                     let active=row["active"]!=false;
                     let name=if active{field(row,"name")}else{format!("{} (사용 중지)",field(row,"name"))};
@@ -2435,11 +2436,40 @@ impl SettingsView{
         }
         self.business_modal=Some(modal);
     }
+    fn channel_row_menu(ui:&mut Ui,slot:egui::Rect,id:&str,editable:bool,permissions:&DirectoryDetail)->Option<settings_layout::DetailAction>{
+        if !slot.is_positive(){return None;}
+        let rect=slot.shrink(theme::SPACE_4);
+        if !rect.is_positive(){return None;}
+        let id=ui.id().with(("channel-row-menu",id));
+        let response=crate::button::workflow_fixed_action(ui,id,rect,crate::button::WorkflowFixedAction::More,editable);
+        response.widget_info(||egui::WidgetInfo::labeled(egui::WidgetType::Button,editable,"판매 경로 관리 메뉴"));
+        #[cfg(test)]
+        crate::ui_test_support::record_control_response("channel row menu",&response,ui.clip_rect(),None);
+        if !editable{
+            crate::overlay::dismiss_input_menu(ui.ctx(),crate::overlay::input_menu_id(&response));
+            return None;
+        }
+        let response=crate::ui_primitives::overflow_tooltip(response,true,"판매 경로 관리 메뉴");
+        crate::overlay::show_menu(&response,Some(egui::RectAlign::BOTTOM_END),|ui|{
+            let toggle=crate::button::action(ui,if permissions.active{"일시 중지"}else{"사용 재개"},
+                ButtonRole::Standard,permissions.toggle_reason.is_none());
+            let delete=crate::button::action(ui,"삭제",ButtonRole::Danger,permissions.delete_reason.is_none());
+            let toggle=crate::ui_primitives::overflow_tooltip(toggle,permissions.toggle_reason.is_some(),
+                permissions.toggle_reason.as_deref().unwrap_or(""));
+            let delete=crate::ui_primitives::overflow_tooltip(delete,permissions.delete_reason.is_some(),
+                permissions.delete_reason.as_deref().unwrap_or(""));
+            let action=if toggle.clicked(){Some(settings_layout::DetailAction::Toggle)}
+                else if delete.clicked(){Some(settings_layout::DetailAction::Delete)}else{None};
+            if action.is_some(){ui.close();}
+            action
+        }).and_then(|menu|menu.inner)
+    }
     fn show_channel_registry(&mut self,ui:&mut Ui,editable:bool,gateway:Arc<dyn BandoGateway>)->bool{
         let _=self.ensure_directory_usage(ui,gateway);
         let rows=self.draft["salesChannels"].as_array().cloned().unwrap_or_default();
         let locations=canonical("dispatchLocations",self.draft.get("dispatchLocations"));
         let mut open=None;
+        let mut action=None;
         settings_registry::show(ui,settings_registry::Role::Channel,editable,rows.len(),|form,added|{
                 if added{
                     open=Some(ChannelModal::new_registration());
@@ -2448,7 +2478,7 @@ impl SettingsView{
             settings_registry::detail_rows(form,settings_registry::Role::Channel,"channel-registry",
                 ["판매 경로 명칭","주문을 받는 곳","거래 형태","기본 출고지"],
                 crate::table::RegistryColumns::balanced_text([name_width,platform_width,business_width,origin_width],4).left_text_headings(),
-                rows.len(),editable,None,|ui,cells,i,clicked|{
+                rows.len(),editable,None,|ui,cells,i,clicked,trailing|{
                     let row=&rows[i];let id=field(row,"id");let active=row["active"]!=false;
                     let origin=locations.as_array().into_iter().flatten().find(|r|r["id"]==row["defaultDispatchLocationId"])
                         .map(|r|field(r,"name")).unwrap_or_else(||"미지정".into());
@@ -2469,17 +2499,55 @@ impl SettingsView{
                         crate::table::registry_cell(ui,cells[j],value,
                             if active{typography::ManagementTableCellRole::Text}else{typography::ManagementTableCellRole::Muted},false,(&id,j));
                     }
+                    if let Some(slot)=trailing{
+                        let permissions=self.directory_detail(settings_registry::Role::Channel,row);
+                        if let Some(choice)=Self::channel_row_menu(ui,slot,&id,editable,&permissions){
+                            action=Some((i,choice));
+                        }
+                    }
                     if clicked{
                         let current=self.directory_detail(settings_registry::Role::Channel,row).current;
                         open=Some(ChannelModal::from_registry_row(row.clone(),current,&self.draft));
                     }
                 });
-            if let Some(modal)=open{self.channel_modal=Some(modal);}
+            if let Some((index,choice))=action{
+                match choice{
+                    settings_layout::DetailAction::Delete=>self.channel_delete=Some(rows[index].clone()),
+                    settings_layout::DetailAction::Toggle=>{
+                        if self.apply_directory_detail(settings_registry::Role::Channel,&rows[index],choice){
+                            self.error=None;
+                        }
+                    }
+                    settings_layout::DetailAction::Transfer=>{}
+                }
+            }else if let Some(modal)=open{self.channel_modal=Some(modal);}
             Some(self.save_enabled())
         })
     }
-    pub fn has_channel_modal(&self)->bool{self.channel_modal.is_some()}
+    pub fn has_channel_modal(&self)->bool{self.channel_modal.is_some()||self.channel_delete.is_some()}
+    fn show_channel_delete_confirmation(&mut self,ctx:&Context,area:egui::Rect){
+        let Some(row)=self.channel_delete.take()else{return;};
+        let current=self.draft["salesChannels"].as_array().is_some_and(|rows|rows.contains(&row));
+        let can_delete=current&&!self.read_only()&&!self.busy()
+            &&self.directory_detail(settings_registry::Role::Channel,&row).delete_reason.is_none();
+        crate::popup::modal_backdrop(ctx,"channel-delete-backdrop",false);
+        let decision=crate::popup::show_delete_confirmation(
+            ctx,area,"channel-delete-confirmation","판매 경로 삭제","삭제",
+            true,can_delete,crate::popup::DeleteBody::Plain,|body|{
+                body.add(egui::Label::new(typography::body(&format!("‘{}’ 판매 경로를 삭제할까요?",field(&row,"name")))).wrap());
+            });
+        match decision{
+            crate::popup::ConfirmDecision::Pending=>self.channel_delete=Some(row),
+            crate::popup::ConfirmDecision::Confirm=>{
+                if self.apply_directory_detail(settings_registry::Role::Channel,&row,settings_layout::DetailAction::Delete){
+                    self.error=None;
+                }
+            }
+            crate::popup::ConfirmDecision::Cancel=>{}
+        }
+    }
     pub fn show_channel_modal(&mut self,ctx:&Context,area:egui::Rect,gateway:Arc<dyn BandoGateway>){
+        if self.channel_delete.is_some(){self.show_channel_delete_confirmation(ctx,area);return;}
         let Some(mut modal)=self.channel_modal.take()else{return;};
         if channel_uses_parcel_policy(&modal.row)&&modal.amount_manager.is_none(){
             modal.amount_manager=Some(crate::freight_manager::FreightManager::new(Arc::clone(&gateway),ctx.clone()));
@@ -2512,13 +2580,11 @@ impl SettingsView{
         let locations=canonical("dispatchLocations",self.draft.get("dispatchLocations")).as_array().cloned().unwrap_or_default();
         let original=self.draft["salesChannels"].as_array().into_iter().flatten()
             .find(|row|!field(&modal.row,"id").is_empty()&&row["id"]==modal.row["id"]).cloned();
-        let permissions=original.as_ref().map(|row|self.directory_detail(settings_registry::Role::Channel,row));
         let manage_blocked=self.read_only()||self.busy();
-        let mut detail_action=None;
         let title=if field(&modal.row,"id").is_empty(){"판매 경로 등록"}else{"판매 경로 수정"};
         let mut cancel=false;let mut apply=false;
         let width=crate::popup::modal_bounded_content_width(area.width(),724.0);
-        let height=settings_layout::channel_editor_body_height(ctx,area,width,original.is_some(),true);
+        let height=settings_layout::channel_editor_body_height(ctx,area,width);
         crate::popup::modal_backdrop(ctx,"channel-editor-backdrop",false);
         let close=crate::popup::fixed_form_editor_window(ctx,title,"channel-editor",area,width,height,!modal.confirm_discard,|workspace|{
                     settings_layout::editor_sections(workspace,"channel-editor-body",height,true,true,&mut modal,|sections,modal|{
@@ -2559,12 +2625,6 @@ impl SettingsView{
                                     sections.interview_question(!editing&&!modal.registration_committed,|ui|{
                                         crate::popup::interview_multi_title(ui,"이 경로로 받은 주문은 어떻게 등록하나요?");
                                         show_registration_methods(ui,modal,editing);
-                                    });
-                                }
-                                if let (Some(original),Some(permissions))=(original.as_ref(),permissions.as_ref()){
-                                    sections.section("상세 관리",|ui|{
-                                        let blocked=manage_blocked||original!=&modal.row;
-                                        detail_action=permissions.draw(ui,blocked.then_some("현재 변경을 적용하거나 취소한 뒤 진행하세요."));
                                     });
                                 }
                             }
@@ -2731,12 +2791,6 @@ impl SettingsView{
             return;
         }
         if modal.amount_management_open{crate::floating_notice::clear_source(ctx,"settings.channel.apply");self.channel_modal=Some(modal);return;}
-        if let (Some(action),Some(original))=(detail_action,original.as_ref()){
-            if !manage_blocked&&original==&modal.row&&self.apply_directory_detail(settings_registry::Role::Channel,original,action){
-                crate::floating_notice::clear_source(ctx,"settings.channel.apply");
-                return;
-            }
-        }
         if apply{
             let result=(||->Result<Value,String>{
                 if let Some(error)=bando_data_access::sales_channel_error(&self.draft,&rows,&modal.row){
@@ -2809,7 +2863,7 @@ impl SettingsView{
             settings_registry::detail_rows(ui,settings_registry::Role::Sender,"sender-registry",
                 ["송하인","주소","연락처","상태"],
                 crate::table::RegistryColumns::balanced_text(theme::SETTINGS_SENDER_COLUMNS,3).left_text_headings(),
-                rows.len(),editable,body_budget,|row,cells,i,clicked|{
+                rows.len(),editable,body_budget,|row,cells,i,clicked,_|{
                     let sender=&rows[i];let id=field(sender,"id");
                     let active=sender["active"]!=false;
                     let contact=[field(sender,"phone"),field(sender,"mobile")].into_iter().filter(|s|!s.is_empty()).collect::<Vec<_>>().join(" / ");
@@ -3496,7 +3550,7 @@ mod management_async_layout_tests{
     #[test]
     fn settings_tabs_show_business_and_prerequisites_before_sales_channels(){
         assert_eq!(super::SettingsTab::DISPLAY_ORDER.map(super::SettingsTab::label),
-            ["기본 설정","파일 관리","사업자 관리","계좌 관리","송하인 관리","입출고지 관리","판매 경로 관리","시스템"]);
+            ["기본 설정","사업자 관리","계좌 관리","송하인 관리","입출고지 관리","판매 경로 관리","파일 관리","시스템"]);
     }
     use super::*;
 

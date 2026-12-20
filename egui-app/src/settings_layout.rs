@@ -369,23 +369,22 @@ pub(super) fn channel_location_columns(ui:&Ui)->crate::table::RegistryColumns<3>
 const CHANNEL_LOCATION_LIST_HEIGHT:f32=CHANNEL_LOCATION_ROWS as f32*theme::MANAGEMENT_COMPACT_ROW_HEIGHT
     +theme::MANAGEMENT_TABLE_HEADER_HEIGHT+theme::SPACE_12;
 
-pub(super) fn channel_editor_body_height(ctx:&Context,area:egui::Rect,width:f32,editing:bool,current:bool)->f32{
+pub(super) fn channel_editor_body_height(ctx:&Context,area:egui::Rect,width:f32)->f32{
     let budget=|tab:usize|crate::popup::maximum_fixed_form_body_height(area,width,
-        FORM_STATUS_LINE_HEIGHT+if current{crate::button::management_tabs_height()+crate::popup::MODAL_NAVIGATION_TAB_BODY_GAP}else{0.0},|body_width|{
+        FORM_STATUS_LINE_HEIGHT+crate::button::management_tabs_height()+crate::popup::MODAL_NAVIGATION_TAB_BODY_GAP,|body_width|{
         let (value_width,_,_)=measured_editor_value_widths(ctx,body_width,"channel-editor-body");
         let manage_width=InputAction::Manage.button_width_at(ctx,&ctx.style());
         let managed=(2,2.0*(theme::INPUT_HEIGHT+input_action_extra_height(value_width,manage_width)));
         let narrow=body_width<450.0;
         match tab{
-            0 if editing=>[field_rows(if narrow{15}else{11}),field_rows(4),detail_rows(editing,3),(0,0.0)],
-            0=>[field_rows(if narrow{14}else{6}),field_rows(1),detail_rows(editing,2),(0,0.0)],
+            0=>[field_rows(if narrow{15}else{11}),field_rows(4),(0,0.0),(0,0.0)],
             1=>[(1,CHANNEL_LOCATION_LIST_HEIGHT),managed,field_rows(2),(0,0.0)],
             2=>[field_rows(2),(7,7.0*theme::INPUT_HEIGHT+2.0*theme::SPACE_8+4.0*theme::SPACE_12),(0,0.0),(0,0.0)],
             3=>[field_rows(3),(0,0.0),(0,0.0),(0,0.0)],
-            _=>[field_rows(3),field_rows(4),managed,detail_rows(editing,2)],
+            _=>unreachable!(),
         }
     });
-    if current{budget(0).max(budget(1)).max(budget(2)).max(budget(3))}else{budget(4)}
+    budget(0).max(budget(1)).max(budget(2)).max(budget(3))
 }
 
 // Shared maximum layout of the seven sender fields in edit and transfer.
@@ -747,12 +746,11 @@ mod maximum_settings_form_height_tests{
         assert_eq!(crate::popup::maximum_fixed_form_body_height(tall,560.0,24.0,|_|[(1,36.0)]),99.0);
         assert_eq!(crate::popup::maximum_fixed_form_body_height(tall,560.0,0.0,|_|[(1,36.0)]),67.0);
         assert_eq!(crate::popup::maximum_fixed_form_body_height(tall,560.0,24.0,|_|[(0,0.0)]),24.0);
-        // Exercise both legacy and current channel geometry without dropping the
-        // existing edit/create, short-height and narrow-width expectations.
-        let legacy_channel=|ctx:&Context,area:egui::Rect,width:f32,editing:bool|channel_editor_body_height(ctx,area,width,editing,false);
-        let current_channel=|ctx:&Context,area:egui::Rect,width:f32,editing:bool|channel_editor_body_height(ctx,area,width,editing,true);
-        let heights:[fn(&Context,egui::Rect,f32,bool)->f32;5]=[
-            dispatch_editor_body_height,business_editor_body_height,legacy_channel,current_channel,sender_editor_body_height];
+        let channel_height=channel_editor_body_height(ctx,tall,560.0);
+        assert!(channel_editor_body_height(ctx,short,560.0)<channel_height);
+        assert!(channel_editor_body_height(ctx,tall,330.0)>=channel_height);
+        let heights:[fn(&Context,egui::Rect,f32,bool)->f32;3]=[
+            dispatch_editor_body_height,business_editor_body_height,sender_editor_body_height];
         for (index,height) in heights.into_iter().enumerate(){
             let create=height(ctx,tall,560.0,false);
             let edit=height(ctx,tall,560.0,true);

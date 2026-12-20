@@ -1731,6 +1731,7 @@ pub(crate) mod general_screen_geometry_tests {
         let (initial,geometry)=draw(&mut page,vec![]);
         assert!(painted_text_rects(&initial,"다음").is_empty());
         let form=geometry.iter().find(|sample|sample.role=="stable form viewport").and_then(|s|s.form).unwrap().outer;
+        let first_tab=geometry.iter().find(|sample|sample.role=="modal navigation tabs").unwrap().rect;
         let original_heading=painted_text_rects(&initial,"이 판매 경로에서는")[0].0;
         assert!(painted_text_rects(&initial,"판매 경로 이름").is_empty());
         assert!(!painted_text_rects(&initial,"적용").is_empty());
@@ -2030,9 +2031,18 @@ pub(crate) mod general_screen_geometry_tests {
         let saved=rows.clone();
         page.geometry_reopen_last_current_channel();
         for _ in 0..4{let _=draw(&mut page,vec![]);}
-        let (edited,_)=draw(&mut page,vec![]);
-        assert!(!painted_text_rects(&edited,"상세 관리").is_empty());
-        for removed in ["접수창에서 숨기기","접수창에 표시"]{
+        let (edited,edit_geometry)=draw(&mut page,vec![]);
+        let edit_form=edit_geometry.iter().find(|sample|sample.role=="stable form viewport").and_then(|s|s.form).unwrap().outer;
+        assert_rect_geometry("registration and editing share the same modal size",form,edit_form,0.5);
+        let tab_rect=|samples:&[crate::ui_test_support::ComponentGeometry]|samples.iter()
+            .find(|sample|sample.role=="modal navigation tabs").unwrap().rect;
+        assert_rect_geometry("registration and editing share the same tabs",first_tab,tab_rect(&edit_geometry),0.5);
+        for label in ["이 판매 경로에서는","취소","적용","닫기"]{
+            let rect=|output:&egui::FullOutput|painted_text_rects(output,label).first()
+                .unwrap_or_else(||panic!("missing shared anchor: {label}")).0;
+            assert_rect_geometry(label,rect(&initial),rect(&edited),0.5);
+        }
+        for removed in ["상세 관리","일시 중지","삭제","접수창에서 숨기기","접수창에 표시"]{
             assert!(painted_text_rects(&edited,removed).is_empty(),"removed editor action: {removed}");
         }
         assert_eq!(page.geometry_current_channel_state().1.unwrap().1["showInReception"],true);
@@ -2042,6 +2052,71 @@ pub(crate) mod general_screen_geometry_tests {
         assert_eq!(page.geometry_current_channel_state().1.unwrap().1["registrationMethods"],serde_json::json!(["direct"]));
         click(&mut page,"취소");
         assert_eq!(page.geometry_current_channel_state().0,&saved);
+    }
+
+    #[test]
+    fn actual_channel_row_menu_is_separate_and_delete_requires_confirmation(){
+        use crate::ui_test_support::{begin_component_geometry,finish_component_geometry,painted_text_rects};
+        let ctx=test_context();
+        let screen=Rect::from_min_size(egui::Pos2::ZERO,egui::vec2(1920.0,1080.0));
+        let gateway:Arc<dyn BandoGateway>=Arc::new(GeometryGateway);
+        let mut page=crate::settings_view::SettingsView::geometry_registry_fixture(Arc::clone(&gateway),ctx.clone(),4,2,false);
+        let draw=|page:&mut crate::settings_view::SettingsView,events:Vec<egui::Event>|{
+            begin_component_geometry();
+            let output=ctx.run(egui::RawInput{screen_rect:Some(screen),time:Some(ctx.input(|i|i.time)+0.05),
+                predicted_dt:0.05,events,..Default::default()},|ctx|{
+                egui::CentralPanel::default().show(ctx,|ui|{page.show_page(ui,Arc::clone(&gateway));});
+                page.geometry_draw_scroll_form(ctx,screen.shrink(12.0),Arc::clone(&gateway));
+            });
+            (output,finish_component_geometry(screen))
+        };
+        let click=|page:&mut crate::settings_view::SettingsView,pos:egui::Pos2|{
+            let _=draw(page,vec![egui::Event::PointerMoved(pos)]);
+            for pressed in [true,false]{
+                let _=draw(page,vec![egui::Event::PointerButton{pos,button:egui::PointerButton::Primary,
+                    pressed,modifiers:egui::Modifiers::NONE}]);
+            }
+        };
+        let painted=|output:&egui::FullOutput,label:&str|{
+            painted_text_rects(output,label).into_iter().find(|(rect,clip)|clip.contains_rect(*rect))
+                .unwrap_or_else(||panic!("missing visible action {label}")).0.center()
+        };
+        let open_menu=|page:&mut crate::settings_view::SettingsView|{
+            let (_,geometry)=draw(page,vec![]);
+            let menu=geometry.iter().find(|sample|sample.role=="channel row menu").unwrap();
+            let edit=geometry.iter().find(|sample|sample.role=="registry row").unwrap();
+            assert!(edit.rect.right()<=menu.rect.left());
+            click(page,menu.rect.center());
+            assert!(!page.has_channel_modal(),"menu must not open the editor");
+            draw(page,vec![]).0
+        };
+        for _ in 0..4{let _=draw(&mut page,vec![]);}
+        let original=page.geometry_current_channel_state().0.clone();
+        let output=open_menu(&mut page);
+        click(&mut page,painted(&output,"일시 중지"));
+        assert_eq!(page.geometry_current_channel_state().0[0]["active"],false);
+        assert_eq!(page.geometry_current_channel_state().0[1],original[1]);
+        let output=open_menu(&mut page);
+        click(&mut page,painted(&output,"사용 재개"));
+        assert_eq!(page.geometry_current_channel_state().0,&original);
+        let output=open_menu(&mut page);
+        click(&mut page,painted(&output,"삭제"));
+        assert!(page.has_channel_modal());
+        assert_eq!(page.geometry_current_channel_state().0,&original);
+        for _ in 0..3{let _=draw(&mut page,vec![]);}
+        let (confirmation,_)=draw(&mut page,vec![]);
+        assert!(!painted_text_rects(&confirmation,"판매 경로 삭제").is_empty());
+        click(&mut page,painted(&confirmation,"취소"));
+        assert!(!page.has_channel_modal());
+        assert_eq!(page.geometry_current_channel_state().0,&original);
+
+        let output=open_menu(&mut page);
+        click(&mut page,painted(&output,"삭제"));
+        for _ in 0..3{let _=draw(&mut page,vec![]);}
+        let (confirmation,_)=draw(&mut page,vec![]);
+        click(&mut page,painted(&confirmation,"삭제"));
+        assert!(!page.has_channel_modal());
+        assert_eq!(page.geometry_current_channel_state().0,&serde_json::json!([original[1].clone()]));
     }
 
     #[test]
@@ -2155,8 +2230,8 @@ pub(crate) mod general_screen_geometry_tests {
                     let stacks=samples.iter().filter(|s|s.role=="editor section stack").collect::<Vec<_>>();
                     // The existing direct-order route renders transaction, intake kind,
                     // contact sources and registration as four separate question panels.
-                    // Its management actions stay in one non-question section after them.
-                    let expected:usize=match kind{0|7|2=>4,3=>5,4|5=>3,1=>2,6=>6,_=>0};
+                    // Its management actions live only in the registry row menu.
+                    let expected:usize=match kind{0|7|2|3=>4,4|5=>3,1=>2,6=>6,_=>0};
                     let statuses=samples.iter().filter(|s|s.role=="settings editor status").collect::<Vec<_>>();
                     assert_eq!(statuses.len(),if needs_status{1}else{0},"settings form {kind}: status owner");
                     assert_eq!(groups.len(),expected,"settings form {kind}: section groups");
@@ -2164,10 +2239,8 @@ pub(crate) mod general_screen_geometry_tests {
                     let titles=samples.iter().filter(|s|s.role=="section title text").collect::<Vec<_>>();
                     assert_eq!(interview_groups,if kind==3{4}else{0},"interview uses independent questions");
                     if kind==3{
-                        let (management,questions)=groups.split_last().expect("route editor groups");
-                        assert_eq!(management.role,"editor section group","route management is not a question");
-                        assert!(questions.iter().all(|question|question.role=="editor interview question"),
-                            "route management must follow the four interview questions");
+                        assert!(groups.iter().all(|question|question.role=="editor interview question"),
+                            "route management must not occupy a section in the editor");
                         assert!(groups.windows(2).all(|pair|pair[0].rect.bottom()<=pair[1].rect.top()+0.5),
                             "route editor panels must not overlap");
                     }
@@ -2699,9 +2772,11 @@ pub(crate) mod general_screen_geometry_tests {
                         if count==0{assert!(detail.is_empty());}
                         if count==2{assert_eq!(detail.len(),2);}
                         for (hit,row) in detail.iter().zip(&grid){
-                            crate::ui_test_support::assert_rect_geometry("whole registry row",hit.rect,row.rect,0.5);
+                            let mut expected=row.rect;
+                            if tab==4{expected.max.x-=theme::WORKFLOW_MENU_WIDTH+2.0*theme::SPACE_4;}
+                            crate::ui_test_support::assert_rect_geometry("registry data edit target",hit.rect,expected,0.5);
                             let native=hit.control_hit_rect().expect("native registry row response");
-                            let visible=row.rect.intersect(row.clip);
+                            let visible=expected.intersect(row.clip);
                             if visible.is_positive(){
                                 crate::ui_test_support::assert_rect_geometry("visible native registry row",native,visible,0.5);
                             }else{
@@ -2711,10 +2786,10 @@ pub(crate) mod general_screen_geometry_tests {
                         complete_rows=detail.iter().filter(|hit|hit.rect.intersect(hit.clip).is_positive()).count();
                         let cells=samples.iter().filter(|s|s.role=="registry detail cell").collect::<Vec<_>>();
                         assert_eq!(cells.len(),detail.len()*data_columns,"each native row must own only data columns");
-                        for (cells,row) in cells.chunks_exact(data_columns).zip(&grid){
-                            assert!((cells[0].rect.left()-row.rect.left()).abs()<=0.5
-                                &&(cells[data_columns-1].rect.right()-row.rect.right()).abs()<=0.5,
-                                "data columns must span the row without an empty action column");
+                        for (cells,hit) in cells.chunks_exact(data_columns).zip(&detail){
+                            assert!((cells[0].rect.left()-hit.rect.left()).abs()<=0.5
+                                &&(cells[data_columns-1].rect.right()-hit.rect.right()).abs()<=0.5,
+                                "data columns must span the data row without an empty action column");
                         }
                         if frame==12{
                             target=if column==data_columns{

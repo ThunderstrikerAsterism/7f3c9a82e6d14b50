@@ -1571,6 +1571,7 @@ fn shared_name_and_delete_confirmation_callers(){
         (include_str!("../product_manager.rs"),1),
         (include_str!("../model_group_manager.rs"),1),
         (include_str!("../category_manager.rs"),1),
+        (include_str!("../settings_view.rs"),1),
         (include_str!("../composite_reception.rs"),1),
         (include_str!("../main.rs"),2),
     ]{

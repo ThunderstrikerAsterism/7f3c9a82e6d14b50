@@ -94,17 +94,27 @@ pub(super) fn rows<const N:usize>(ui:&mut Ui,role:Role,id:impl std::hash::Hash,l
 /// Detail lists retain the shared table, with one whole-row target.
 pub(super) fn detail_rows<const N:usize>(ui:&mut Ui,role:Role,id:impl std::hash::Hash,labels:[&str;N],
     columns:table::RegistryColumns<N>,count:usize,enabled:bool,body_budget:Option<f32>,
-    mut draw:impl FnMut(&mut Ui,[Rect;N],usize,bool))->Rect{
+    mut draw:impl FnMut(&mut Ui,[Rect;N],usize,bool,Option<Rect>))->Rect{
     assert!(role!=Role::Account,"account rows retain direct editing");
     table::registry_table_reserved_rows_with_budget(ui,id,labels,columns,VISIBLE_ROWS,body_budget,count,None,
         |_|if enabled{table::RowTone::SelectedIf(false)}else{table::RowTone::Alternating},
-        |row,cells,index,rect|{
+        |row,mut cells,index,mut rect|{
+            // The overflow slot shares the last data column without adding a header.
+            // Its hit area never belongs to the edit target.
+            let trailing=(role==Role::Channel).then(||{
+                let cell=&mut cells[N-1];
+                let left=(cell.right()-theme::WORKFLOW_MENU_WIDTH-2.0*theme::SPACE_4).max(cell.left());
+                let slot=Rect::from_min_max(eframe::egui::pos2(left,cell.top()),cell.right_bottom());
+                cell.max.x=left;
+                rect.max.x=left;
+                slot
+            });
             let clicked=table::registry_row_hit(row,rect,row.id().with("detail"),enabled).clicked();
             #[cfg(test)]
             for cell in cells{
                 crate::ui_test_support::record_component_geometry("registry detail cell",cell,row.clip_rect(),None);
             }
-            draw(row,cells,index,clicked);
+            draw(row,cells,index,clicked,trailing);
         })
 }
 /// No raw Ui, width, spacing, label or painter is exposed to the callback.
