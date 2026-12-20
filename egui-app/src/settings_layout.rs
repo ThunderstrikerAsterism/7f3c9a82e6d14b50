@@ -381,12 +381,13 @@ pub(super) fn channel_editor_body_height(ctx:&Context,area:egui::Rect,width:f32,
         match tab{
             0 if editing=>[field_rows(if narrow{15}else{11}),field_rows(4),detail_rows(editing,3),(0,0.0)],
             0=>[field_rows(if narrow{14}else{6}),field_rows(1),detail_rows(editing,2),(0,0.0)],
-            1=>[field_rows(2),(7,7.0*theme::INPUT_HEIGHT+2.0*theme::SPACE_8+4.0*theme::SPACE_12),(0,0.0),(0,0.0)],
-            2=>[(1,CHANNEL_LOCATION_LIST_HEIGHT),managed,field_rows(2),(0,0.0)],
+            1=>[(1,CHANNEL_LOCATION_LIST_HEIGHT),managed,field_rows(2),(0,0.0)],
+            2=>[field_rows(2),(7,7.0*theme::INPUT_HEIGHT+2.0*theme::SPACE_8+4.0*theme::SPACE_12),(0,0.0),(0,0.0)],
+            3=>[field_rows(3),(0,0.0),(0,0.0),(0,0.0)],
             _=>[field_rows(3),field_rows(4),managed,detail_rows(editing,2)],
         }
     });
-    if current{budget(0).max(budget(1)).max(budget(2))}else{budget(3)}
+    if current{budget(0).max(budget(1)).max(budget(2)).max(budget(3))}else{budget(4)}
 }
 
 // Shared maximum layout of the seven sender fields in edit and transfer.

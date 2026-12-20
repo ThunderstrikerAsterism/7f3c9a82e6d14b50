@@ -1,4 +1,4 @@
-﻿#![cfg(test)]
+#![cfg(test)]
 //! Cross-module UI regression contracts.
 
 use eframe::egui::{self,Align,Layout,Rect,Sense,Ui,Vec2};
@@ -1697,6 +1697,12 @@ pub(crate) mod general_screen_geometry_tests {
                 assert!((gap-12.0).abs()<=0.5,"question-to-question gap: {gap}");
             }
         };
+        let click_at=|page:&mut crate::settings_view::SettingsView,pos:egui::Pos2|{
+            let _=draw(page,vec![egui::Event::PointerMoved(pos)]);
+            for pressed in [true,false]{
+                let _=draw(page,vec![egui::Event::PointerButton{pos,button:egui::PointerButton::Primary,pressed,modifiers:egui::Modifiers::NONE}]);
+            }
+        };
         let click=|page:&mut crate::settings_view::SettingsView,label:&str|{
             let (mut output,mut samples)=draw(page,vec![]);
             let locate=|output:&egui::FullOutput|painted_text_rects(output,label).into_iter()
@@ -1714,11 +1720,7 @@ pub(crate) mod general_screen_geometry_tests {
                     pos=locate(&output);
                 }
             }
-            let pos=pos.unwrap_or_else(||panic!("unreachable interview control: {label}"));
-            let _=draw(page,vec![egui::Event::PointerMoved(pos)]);
-            for pressed in [true,false]{
-                let _=draw(page,vec![egui::Event::PointerButton{pos,button:egui::PointerButton::Primary,pressed,modifiers:egui::Modifiers::NONE}]);
-            }
+            click_at(page,pos.unwrap_or_else(||panic!("unreachable interview control: {label}")));
         };
         let original=page.geometry_current_channel_state().0.clone();
         page.geometry_open_current_channel(false);
@@ -1770,7 +1772,7 @@ pub(crate) mod general_screen_geometry_tests {
         assert_eq!(page.geometry_current_channel_state().1.unwrap().0,0);
         assert!(painted_text_rects(&draw(&mut page,vec![]).0,"주문 파일을 불러옵니다.").is_empty());
         click(&mut page,"선택 완료");
-        click(&mut page,"2  가격 및 결제");
+        click(&mut page,"2  출고 및 배송");
         assert_eq!(page.geometry_current_channel_state().1.unwrap().0,0);
         let (registration,question_geometry)=draw(&mut page,vec![]);
         assert_blocks(&question_geometry,4);
@@ -1795,6 +1797,24 @@ pub(crate) mod general_screen_geometry_tests {
         assert_blocks(&answered_geometry,4);
         click(&mut page,"다음");
         assert_eq!(page.geometry_current_channel_state().1.unwrap().0,1);
+        let (shipping,_)=draw(&mut page,vec![]);
+        let heading="상품이 출고되는 장소를 선택합니다. (여러 개 선택 가능)";
+        assert!(!painted_text_rects(&shipping,heading).is_empty());
+        for moved in ["택배 운임표에 적힌 금액은","계산 예시 보기","고객에게 보낼 메시지에 어떤 이름을 넣을까요?","다음"]{
+            assert!(painted_text_rects(&shipping,moved).is_empty(),"premature shipping question: {moved}");
+        }
+        click(&mut page,"3  가격 및 결제");
+        assert_eq!(page.geometry_current_channel_state().1.unwrap().0,1,"pricing remains locked until an origin is confirmed");
+        let (shipping,_)=draw(&mut page,vec![]);
+        let checkbox_x=painted_text_rects(&shipping,"사용")[0].0.center().x;
+        let parcel_y=painted_text_rects(&shipping,"검증 공장")[0].0.center().y;
+        click_at(&mut page,egui::pos2(checkbox_x,parcel_y));
+        assert_eq!(page.geometry_current_channel_state().1.unwrap().1["dispatchLocationIds"],serde_json::json!(["location-1"]));
+        if painted_text_rects(&draw(&mut page,vec![]).0,"다음").is_empty(){
+            click(&mut page,"선택 완료");
+        }
+        click(&mut page,"다음");
+        assert_eq!(page.geometry_current_channel_state().1.unwrap().0,2);
         let (price_question,price_geometry)=draw(&mut page,vec![]);
         assert_eq!(price_geometry.iter().filter(|s|s.role=="editor interview question").count(),1);
         assert!(!price_geometry.iter().any(|s|s.role=="editor section boundary"));
@@ -1803,7 +1823,7 @@ pub(crate) mod general_screen_geometry_tests {
         assert!(painted_text_rects(&price_question,"주문마다 견적을 내서 정합니다.").is_empty());
         assert!(page.geometry_current_channel_state().1.unwrap().1["policy"]["pricing"].is_null());
         assert!(painted_text_rects(&price_question,"다음").is_empty());
-        assert_eq!(page.geometry_current_channel_state().1.unwrap().0,1);
+        assert_eq!(page.geometry_current_channel_state().1.unwrap().0,2);
         assert!(painted_text_rects(&price_question,"부가세가 포함된 가격인가요?").is_empty());
         assert!(painted_text_rects(&price_question,"계산 예시 보기").is_empty());
         click(&mut page,"어떻게 정하나요?");
@@ -1893,17 +1913,19 @@ pub(crate) mod general_screen_geometry_tests {
         assert!(painted_text_rects(&price_answer,"어떻게 정하나요?").is_empty());
         assert!(!painted_text_rects(&price_answer,"주문마다 견적을 내서 정합니다.").is_empty());
         click(&mut page,"다음");
-        assert_eq!(page.geometry_current_channel_state().1.unwrap().0,2);
-        let (shipping,_)=draw(&mut page,vec![]);
+        assert_eq!(page.geometry_current_channel_state().1.unwrap().0,3);
+        let (finish,_)=draw(&mut page,vec![]);
         for moved in ["택배비","운임표 금액 + 부가세 10%를 청구합니다.","무료배송 조건이 없습니다.","계산 예시 보기"]{
-            assert!(painted_text_rects(&shipping,moved).is_empty(),"duplicate payment question: {moved}");
+            assert!(painted_text_rects(&finish,moved).is_empty(),"duplicate payment question: {moved}");
         }
-        click(&mut page,"2  가격 및 결제");
-        assert_eq!(page.geometry_current_channel_state().1.unwrap().0,1);
+        click(&mut page,"3  가격 및 결제");
+        assert_eq!(page.geometry_current_channel_state().1.unwrap().0,2);
         click(&mut page,"1  주문 받기");
         assert_eq!(page.geometry_current_channel_state().1.unwrap().0,0);
         assert_eq!(page.geometry_current_channel_state().1.unwrap().1["registrationMethods"],serde_json::json!(["file"]));
         click(&mut page,"취소");
+        click(&mut page,"적용하지 않고 닫기");
+        assert!(page.geometry_current_channel_state().1.is_none());
         assert_eq!(page.geometry_current_channel_state().0,&original);
 
         page.geometry_open_current_channel(true);
@@ -1911,7 +1933,7 @@ pub(crate) mod general_screen_geometry_tests {
         let draft=page.geometry_current_channel_state().1.unwrap().1.clone();
         let (_,geometry)=draw(&mut page,vec![]);
         let form=geometry.iter().find(|sample|sample.role=="stable form viewport").and_then(|s|s.form).unwrap().outer;
-        for (tab,label,expected) in [(1,"다음","상품 가격은"),(2,"다음","고객에게 보낼 메시지에 어떤 이름을 넣을까요?")]{
+        for (tab,label,expected) in [(1,"다음",heading),(2,"다음","상품 가격은"),(3,"다음","고객에게 보낼 메시지에 어떤 이름을 넣을까요?")]{
             click(&mut page,label);
             let (output,geometry)=draw(&mut page,vec![]);
             assert_eq!(page.geometry_current_channel_state().1.unwrap().0,tab);
@@ -1920,6 +1942,9 @@ pub(crate) mod general_screen_geometry_tests {
             assert_rect_geometry("interview tab retains modal slot",form,after,0.5);
             assert_blocks(&geometry,geometry.iter().filter(|s|s.role=="editor interview question").count());
             assert!(!painted_text_rects(&output,expected).is_empty());
+            if tab==2 {
+                assert!(painted_text_rects(&output,"택배 운임표에 적힌 금액은").is_empty(),"a direct handover origin does not ask about parcel even if another origin supports it");
+            }
             for removed in ["연결 사업자","접수창 표시","기본 송하인"]{
                 assert!(painted_text_rects(&output,removed).is_empty(),"removed question: {removed}");
             }
@@ -1949,8 +1974,8 @@ pub(crate) mod general_screen_geometry_tests {
         let saved=rows.clone();
         page.geometry_reopen_last_current_channel();
         for _ in 0..4{let _=draw(&mut page,vec![]);}
-        click(&mut page,"3  출고 및 배송");
-        assert_eq!(page.geometry_current_channel_state().1.unwrap().0,2);
+        click(&mut page,"4  마무리");
+        assert_eq!(page.geometry_current_channel_state().1.unwrap().0,3);
         click(&mut page,"1  주문 받기");
         assert_eq!(page.geometry_current_channel_state().1.unwrap().1["registrationMethods"],serde_json::json!(["direct"]));
         click(&mut page,"취소");

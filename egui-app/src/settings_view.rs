@@ -478,13 +478,6 @@ fn channel_price_ready(modal:&ChannelModal)->bool{
     let pricing=&modal.row["policy"]["pricing"];
     pricing=="MANUAL_QUOTE"||!pricing.is_null()&&modal.product_vat.ready()
 }
-// Before the route has an origin, offer the parcel questions only if a selectable
-// location supports parcel. Once origins are selected, their capabilities decide.
-fn channel_asks_parcel_price(modal:&ChannelModal,locations:&[Value],editing:bool)->bool{
-    channel_uses_parcel_policy(&modal.row)||
-        !editing&&!modal.locations_committed&&locations.iter().any(|location|
-            location["active"]!=false&&bando_data_access::dispatch_supports_fulfillment(location,"PARCEL"))
-}
 fn channel_payment_ready(modal:&ChannelModal,parcel:bool)->bool{
     channel_price_ready(modal)&&(!parcel||(modal.freight_vat.ready()&&channel_free_parcel_ready(modal)))
 }
@@ -1283,8 +1276,11 @@ fn channel_free_parcel_ready(modal:&ChannelModal)->bool{
     freight["kind"]=="REGISTERED_TARIFF"||modal.free_parcel_answered&&
         (freight["kind"]!="DELIVERY_GROUP_WITH_FREE_PARCEL"||freight["minimum"].as_i64().is_some_and(|n|n>0))
 }
-fn channel_shipping_ready(modal:&ChannelModal)->bool{
-    channel_locations_ready(modal)&&channel_payment_ready(modal,channel_uses_parcel_policy(&modal.row))
+fn channel_ready_through(modal:&ChannelModal)->usize{
+    if !channel_order_ready(modal,false){0}
+    else if !channel_locations_ready(modal){1}
+    else if !channel_payment_ready(modal,channel_uses_parcel_policy(&modal.row)){2}
+    else{3}
 }
 fn channel_primary_location(included:&[String],previous:&str)->String{
     match included{
@@ -2516,10 +2512,10 @@ impl SettingsView{
 
                             let before=modal.row.clone();
                             let editing=original.is_some();
-                            let tabs=["1  주문 받기","2  가격 및 결제","3  출고 및 배송"];
-                            let tabs=std::array::from_fn::<_,3,_>(|index|{
+                            let tabs=["1  주문 받기","2  출고 및 배송","3  가격 및 결제","4  마무리"];
+                            let tabs=std::array::from_fn::<_,4,_>(|index|{
                                 let selected=modal.tab==index;
-                                (tabs[index],selected,editing||selected||index<=modal.unlocked_tab)
+                                (tabs[index],selected,editing||selected||index<=modal.unlocked_tab.min(channel_ready_through(modal)))
                             });
                             if let Some(tab)=sections.navigation_tabs(&tabs,None){modal.tab=tab;}
                             if modal.tab==0{
@@ -2564,8 +2560,8 @@ impl SettingsView{
                                     });
                                 }
                             }
-                            let parcel_price=channel_asks_parcel_price(modal,&locations,editing);
-                            if modal.tab==1{
+                            let parcel_price=channel_uses_parcel_policy(&modal.row);
+                            if modal.tab==2{
                                 if channel_current_policy(&modal.row){
                                     sections.interview_question(!editing&&modal.row["policy"]["pricing"].is_null(),|ui|{
                                         if show_interview_price(ui,&mut modal.row,&self.draft)&&!editing{
@@ -2632,7 +2628,7 @@ impl SettingsView{
                                     sections.interview_question(!editing&&modal.row["accountId"].as_str().unwrap_or("").is_empty(),|ui|{crate::popup::interview_title(ui,"입금 계좌");show_interview_account(ui,&mut modal.row,accounts);});
                                 }
                             }
-                            if modal.tab==2{
+                            if modal.tab==1{
                                 if channel_current_policy(&modal.row){
                                     sections.interview_question(!editing&&!modal.locations_committed,|ui|{crate::popup::interview_title(ui,"상품이 출고되는 장소를 선택합니다. (여러 개 선택 가능)");
                                         let freight=modal.row["policy"]["freight"].clone();
@@ -2656,7 +2652,9 @@ impl SettingsView{
                                         });
                                     }
                                 }
-                                if editing||channel_shipping_ready(modal){
+                            }
+                            if modal.tab==3{
+                                if editing||channel_ready_through(modal)==3{
                                     let awaiting_customer_name=!editing&&field(&modal.row,"customerDisplayName").trim().is_empty();
                                     sections.interview_question(awaiting_customer_name,|ui|{
                                         crate::popup::interview_title(ui,"고객에게 보낼 메시지에 어떤 이름을 넣을까요?");
@@ -2670,10 +2668,9 @@ impl SettingsView{
                                 }
                             }
                             if before!=modal.row{crate::floating_notice::clear_source(ctx,"settings.channel.apply");}
-                            let show_preview=modal.tab==1&&channel_current_policy(&modal.row)&&channel_payment_ready(modal,parcel_price)
+                            let show_preview=modal.tab==2&&channel_current_policy(&modal.row)&&channel_payment_ready(modal,parcel_price)
                                 &&(parcel_price||modal.product_vat.ready()&&modal.row["policy"]["pricing"]!="MANUAL_QUOTE");
-                            let ready=!editing&&modal.tab<2&&!manage_blocked&&channel_order_ready(modal,false)
-                                &&(modal.tab==0||channel_payment_ready(modal,parcel_price));
+                            let ready=!editing&&!manage_blocked&&modal.tab<channel_ready_through(modal);
                             if sections.interview_next(ready,show_preview,|ui|{
                                 settings_vat::interview_preview(ui,&modal.row["policy"],&mut modal.vat_example,parcel_price);
                             }){
@@ -2688,15 +2685,13 @@ impl SettingsView{
                     },|right|{
                         let methods_ready=modal.row["registrationMethods"].as_array().is_some_and(|items|!items.is_empty());
                         let current=channel_current_policy(&modal.row);
-                        let order_ready=channel_order_ready(&modal,editing);
-                        let price_ready=channel_price_ready(&modal);
                         let complete=!field(&modal.row,"name").trim().is_empty()&&
                             (editing||!field(&modal.row,"customerDisplayName").trim().is_empty())&&
-                            (order_ready&&price_ready&&channel_shipping_ready(&modal)||editing&&(modal.intake_committed||modal.row.get("intakeSources").is_none())&&
+                            (channel_ready_through(&modal)==3||editing&&(modal.intake_committed||modal.row.get("intakeSources").is_none())&&
                                 (methods_ready||modal.row.get("registrationMethods").is_none()))&&
                             (!current||(editing||modal.row.get("dispatchLocationIds").is_some())&&
                                 bando_data_access::validate_channel_policy_refs(&self.draft,&modal.row).is_ok());
-                        let action=crate::button::action(right,"적용",ButtonRole::Primary,!manage_blocked&&(editing||modal.tab==2)&&complete);
+                        let action=crate::button::action(right,"적용",ButtonRole::Primary,!manage_blocked&&(editing||modal.tab==3)&&complete);
                         crate::floating_notice::clicked(ctx,"settings.channel.apply",&action);
                         apply=action.clicked();
                     });
