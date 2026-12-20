@@ -1,7 +1,7 @@
 @echo off
 setlocal
 cd /d "%~dp0"
-title BANDO HUB - Windows Release Packaging
+title Asterism - Windows Release Packaging
 where cargo.exe >nul 2>nul
 if errorlevel 1 (
   echo [ERROR] Rust Cargo was not found in PATH.

@@ -118,7 +118,7 @@ mod native{
             if pid!=std::process::id()||unsafe{IsWindowVisible(hwnd)}==0{return 1;}
             let mut title=[0u16;64];
             let len=unsafe{GetWindowTextW(hwnd,title.as_mut_ptr(),title.len() as i32)};
-            if len>0&&String::from_utf16_lossy(&title[..len as usize])=="BANDO HUB"{
+            if len>0&&String::from_utf16_lossy(&title[..len as usize])==crate::APP_DISPLAY_NAME{
                 unsafe{*(param as *mut Option<Hwnd>)=Some(hwnd);}
                 return 0;
             }

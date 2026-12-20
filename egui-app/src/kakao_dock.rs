@@ -248,7 +248,7 @@ mod native {
             let target=unsafe{&mut *(param as *mut Option<Hwnd>)};
             if unsafe{IsWindowVisible(hwnd)}!=0 &&
                 pid(hwnd)==unsafe{GetCurrentProcessId()} &&
-                title(hwnd)=="BANDO HUB" {
+                title(hwnd)==crate::APP_DISPLAY_NAME {
                 *target=Some(hwnd);
                 return 0;
             }
@@ -256,7 +256,7 @@ mod native {
         }
         let mut found=None;
         unsafe{EnumWindows(Some(collect),&mut found as *mut _ as isize);}
-        found.ok_or("반도허브 창을 찾지 못했습니다.".into())
+        found.ok_or("별무리 창을 찾지 못했습니다.".into())
     }
     fn original_placement(hwnd:Hwnd)->Result<Placement,String>{
         let mut p=Placement{
@@ -709,7 +709,7 @@ mod native {
         let mut client=Rect::default();
         if unsafe{ClientToScreen(hub,&mut origin)}==0 ||
             unsafe{GetClientRect(hub,&mut client)}==0 {
-            return Err(os("반도허브 좌표 확인 실패"));
+            return Err(os("별무리 좌표 확인 실패"));
         }
         let to_px=|v:f32|->i32{(v*scale).round() as i32};
         let rect=Rect{
@@ -828,7 +828,7 @@ mod native {
         pub fn sync(&mut self,rect:egui::Rect,scale:f32)->Result<(),String>{
             if unsafe{IsWindow(self.hub)}==0 ||
                 pid(self.hub)!=unsafe{GetCurrentProcessId()} {
-                return Err("반도허브 창 연결이 끊어졌습니다.".into());
+                return Err("별무리 창 연결이 끊어졌습니다.".into());
             }
             // No EnumWindows on the rendering thread while idle. The common
             // monitor publishes window membership and native move events.

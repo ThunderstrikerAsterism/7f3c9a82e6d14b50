@@ -3,6 +3,7 @@
 # Unsupported desktop sizes, focus or occlusion checks must not become PASS.
 param(
     [Parameter(Mandatory=$true)][int]$AppProcessId,
+    [Parameter(Mandatory=$true)][ValidateNotNullOrEmpty()][string]$AppTitle,
     [Parameter(Mandatory=$true)][string]$OutputDirectory,
     [Parameter(Mandatory=$true)][ValidatePattern("^ENV14UI[0-9a-f]{32}$")][string]$ProductName,
     [Parameter(Mandatory=$true)][ValidatePattern("^ENV14GR[0-9a-f]{32}$")][string]$GroupName,
@@ -141,8 +142,8 @@ if ([BandoEvidenceWin32]::SetThreadDpiAwarenessContext([IntPtr](-4)) -eq [IntPtr
 $process = Get-Process -Id $AppProcessId -ErrorAction Stop
 $process.Refresh()
 $handle = $process.MainWindowHandle
-if ($handle -eq [IntPtr]::Zero -or $process.MainWindowTitle -ne 'BANDO HUB') {
-    throw 'Target is not the live BANDO HUB main window'
+if ($handle -eq [IntPtr]::Zero -or $process.MainWindowTitle -cne $AppTitle) {
+    throw 'Target is not the live Asterism main window'
 }
 $screen = [System.Windows.Forms.Screen]::FromHandle($handle)
 $desktop = $screen.Bounds
@@ -205,7 +206,7 @@ function Get-ClientBounds {
     return [System.Drawing.Rectangle]::new($point.X,$point.Y,($rect.Right-$rect.Left),($rect.Bottom-$rect.Top))
 }
 function Assert-Foreground([System.Drawing.Rectangle]$bounds) {
-    if ([BandoEvidenceWin32]::GetForegroundWindow() -ne $handle) { throw 'BANDO HUB not foreground' }
+    if ([BandoEvidenceWin32]::GetForegroundWindow() -ne $handle) { throw 'Asterism not foreground' }
     $currentScreen = [System.Windows.Forms.Screen]::FromHandle($handle).Bounds
     if (!$currentScreen.Contains($bounds)) { throw 'Client area is not entirely on screen' }
     # Check a distributed grid for overlapping top-level windows.
@@ -222,7 +223,7 @@ function Save-Capture([string]$label,[int]$width,[int]$height) {
     # Restoration and resizing target the isolated child only.
     [void][BandoEvidenceWin32]::ShowWindow($handle,9)
     if (![BandoEvidenceWin32]::SetWindowPos($handle,[IntPtr]::Zero,$desktop.X,$desktop.Y,$width,$height,0x40)) {
-        throw 'Cannot resize BANDO HUB'
+        throw 'Cannot resize Asterism'
     }
     # SetWindowPos uses outer dimensions; compensate using measured client size.
     Start-Sleep -Milliseconds 350

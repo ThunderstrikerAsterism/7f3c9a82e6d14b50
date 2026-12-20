@@ -1,7 +1,7 @@
 @echo off
 setlocal
 cd /d "%~dp0"
-title BANDO HUB - egui UI Preview
+title Asterism - egui UI Preview
 
 where cargo >nul 2>nul
 if errorlevel 1 (
@@ -12,7 +12,7 @@ if errorlevel 1 (
 )
 
 echo.
-echo BANDO HUB egui - isolated TEST execution
+echo Asterism egui - isolated TEST execution
 echo Production SQLite is never selected by this launcher.
 echo.
 set "BANDO_HUB_GATEWAY=local"

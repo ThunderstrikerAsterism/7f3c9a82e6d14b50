@@ -35,8 +35,9 @@ fn main() {
         let mut resource = winres::WindowsResource::new();
         resource.set_icon("assets/branding/Asterism.ico");
         resource.set("ProductName", "별무리");
+        resource.set("FileDescription", "별무리");
         resource.set("ProductVersion", env!("CARGO_PKG_VERSION"));
         resource.set("FileVersion", env!("CARGO_PKG_VERSION"));
-        resource.compile().expect("기존 반도허브 Windows 아이콘 삽입 실패");
+        resource.compile().expect("별무리 Windows 아이콘 삽입 실패");
     }
 }

@@ -147,13 +147,13 @@ fn package(repo:&Path,opts:policy::Options)->Result<()>{
     }
     fs::write(stage.join("ocr-required-id.txt"),format!("{fingerprint}\r\n"))?;
     let lines=[
-        format!("BANDO HUB v{version} - Windows x64"),
+        format!("Asterism v{version} - Windows x64"),
         if full{"FULL PACKAGE: extract the entire ZIP before use."}else{"UPDATE ONLY: close the app and extract over the existing compatible installation. Do not delete or replace its ocr folder. If OCR is missing or incompatible, use the full package."}.into(),
         "Run BANDO-HUB.exe directly (RUN_BANDO_HUB.cmd is optional).".into(),
         "Keep the ocr folder next to BANDO-HUB.exe.".into(),
         if opts.images{"MAINTENANCE: import bundled product images into the existing database and remove the verified image pack."}else{"Product images are read from the existing database. Image migration is disabled."}.into(),
         "Close the old app and back up existing business data before upgrading.".into(),
-        if full{"NEW BANDO INSTALL ONLY: run SETUP_NEW_BANDO_DATABASE.cmd once if this PC has never used BANDO HUB. Confirm the setup prompt, then open BANDO-HUB.exe. Do not use this command to recover a missing database."}
+        if full{"FIRST INSTALL ONLY: run SETUP_NEW_BANDO_DATABASE.cmd once if this PC has never used Asterism (including earlier versions named BANDO HUB). Confirm the setup prompt, then open BANDO-HUB.exe. Do not use this command to recover a missing database."}
             else{"This update does not contain, initialize or replace a business database."}.into(),
         "The app binds its existing standard production database; the developer TEST launcher is not included.".into(),
     ];

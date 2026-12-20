@@ -12820,9 +12820,40 @@ fn recognition_correction_audit_summary()->Result<serde_json::Value,String>{
 fn startup_failure(message:&str,error:&str)->!{
     eprintln!("[BANDO HUB] {message}: {error}");
     #[cfg(windows)]
-    rfd::MessageDialog::new().set_title("BANDO HUB 실행 오류")
+    rfd::MessageDialog::new().set_title(format!("{APP_DISPLAY_NAME} 실행 오류"))
         .set_level(rfd::MessageLevel::Error).set_description(message).show();
     std::process::exit(2);
+}
+
+pub(crate) const APP_DISPLAY_NAME: &str = "별무리";
+// Existing eframe identity, not a displayed name. Keep saved UI state in place.
+const EFRAME_STORAGE_ID: &str = "BANDO HUB";
+
+fn application_viewport(app_icon: egui::IconData) -> egui::ViewportBuilder {
+    egui::ViewportBuilder::default()
+        .with_icon(app_icon)
+        .with_inner_size([1600.0, 900.0])
+        .with_min_inner_size([minimum_workspace_window_width(), MIN_WINDOW_HEIGHT])
+        .with_title(APP_DISPLAY_NAME)
+        .with_decorations(false)
+        .with_resizable(true)
+}
+
+#[cfg(test)]
+mod application_name_tests {
+    use super::*;
+
+    #[test]
+    fn windows_caption_is_separate_from_the_existing_storage_identity() {
+        let viewport = application_viewport(egui::IconData {
+            rgba: vec![255; 4],
+            width: 1,
+            height: 1,
+        });
+        assert_eq!(viewport.title.as_deref(), Some("별무리"));
+        assert_eq!(EFRAME_STORAGE_ID, "BANDO HUB");
+        assert!(viewport.app_id.is_none());
+    }
 }
 
 fn main() -> eframe::Result<()> {
@@ -12884,7 +12915,7 @@ fn main() -> eframe::Result<()> {
                 if let Err(_)=business_state::migrate_bound_legacy_sales_routes(){
                     eprintln!("[BANDO HUB] 기존 판매 경로 이전 실패: 기존 데이터 유지");
                     #[cfg(windows)]
-                    rfd::MessageDialog::new().set_title("BANDO HUB 판매 경로")
+                    rfd::MessageDialog::new().set_title(format!("{APP_DISPLAY_NAME} 판매 경로"))
                         .set_level(rfd::MessageLevel::Warning)
                         .set_description("기존 판매 경로를 자동 등록하지 못했습니다. 기존 데이터는 유지됩니다. 설정에서 접수할 판매경로를 확인해 주세요.").show();
                 } else {
@@ -12897,7 +12928,7 @@ fn main() -> eframe::Result<()> {
                     if let Err(error)=product_images::migrate_bound_default_photos(){
                         eprintln!("[BANDO HUB] 상품 이미지 이전 실패: {error}");
                         #[cfg(windows)]
-                        rfd::MessageDialog::new().set_title("BANDO HUB 상품 이미지")
+                        rfd::MessageDialog::new().set_title(format!("{APP_DISPLAY_NAME} 상품 이미지"))
                             .set_level(rfd::MessageLevel::Warning)
                             .set_description(format!("상품 이미지 이전을 완료하지 못했습니다. 기존 상품 데이터는 유지됩니다.\n{error}")).show();
                     }
@@ -12933,17 +12964,11 @@ fn main() -> eframe::Result<()> {
         (name, egui::ColorImage::from_rgba_unmultiplied([image.width as usize, image.height as usize], &image.rgba))
     });
     let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default()
-            .with_icon(app_icon)
-            .with_inner_size([1600.0, 900.0])
-            .with_min_inner_size([minimum_workspace_window_width(), MIN_WINDOW_HEIGHT])
-            .with_title("BANDO HUB")
-            .with_decorations(false)
-            .with_resizable(true),
+        viewport: application_viewport(app_icon),
         ..Default::default()
     };
     let result=eframe::run_native(
-        "BANDO HUB",
+        EFRAME_STORAGE_ID,
         options,
         Box::new(move |cc| {
             theme::install(&cc.egui_ctx);

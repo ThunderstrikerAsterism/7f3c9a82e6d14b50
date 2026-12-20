@@ -350,7 +350,7 @@ fn preview_process_access(base:&std::path::Path,exclusive:bool)->Result<fs::File
         .truncate(false).open(&path).map_err(|_|"접수 및 학습 DB 접근 파일 열기 실패")?;
     crate::private_storage::protect_file(&path)?;
     let locked=if exclusive{file.try_lock()}else{file.try_lock_shared()};
-    locked.map_err(|_|"다른 반도허브 실행 또는 DB 복구 작업을 종료한 뒤 다시 시도하세요.")?;
+    locked.map_err(|_|"다른 별무리 실행 또는 DB 복구 작업을 종료한 뒤 다시 시도하세요.")?;
     Ok(file)
 }
 

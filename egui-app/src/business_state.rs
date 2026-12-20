@@ -483,8 +483,9 @@ mod production_launch_defaults_tests{
             // The exact non-test EXE must start without the DEV launcher
             // and with a different current working directory.
             let mut app=ReleaseApp(Command::new(&self.packaged).current_dir(&self.work).spawn().unwrap());
-            let script=format!(r#"$deadline=(Get-Date).AddSeconds(45); do {{ $p=Get-Process -Id {} -ErrorAction Stop; if ($p.MainWindowHandle -ne 0 -and $p.MainWindowTitle -eq 'BANDO HUB' -and $p.Responding) {{ Start-Sleep -Seconds 2; $p.Refresh(); if (!$p.HasExited -and $p.Responding) {{ exit 0 }} }}; Start-Sleep -Milliseconds 250 }} while ((Get-Date) -lt $deadline); exit 1"#,app.0.id());
-            let status=Command::new("powershell.exe").args(["-NoProfile","-NonInteractive","-Command",&script]).status().unwrap();
+            let script=format!(r#"$deadline=(Get-Date).AddSeconds(45); do {{ $p=Get-Process -Id {} -ErrorAction Stop; if ($p.MainWindowHandle -ne 0 -and $p.MainWindowTitle -eq $env:BANDO_CI_FIXTURE_WINDOW_TITLE -and $p.Responding) {{ Start-Sleep -Seconds 2; $p.Refresh(); if (!$p.HasExited -and $p.Responding) {{ exit 0 }} }}; Start-Sleep -Milliseconds 250 }} while ((Get-Date) -lt $deadline); exit 1"#,app.0.id());
+            let status=Command::new("powershell.exe").args(["-NoProfile","-NonInteractive","-Command",&script])
+                .env("BANDO_CI_FIXTURE_WINDOW_TITLE", crate::APP_DISPLAY_NAME).status().unwrap();
             assert!(status.success(),"Actual Release window did not become responsive");
             assert!(app.0.try_wait().unwrap().is_none(),"Release EXE exited unexpectedly");
             assert!(self.local.join("BANDO-HUB-egui-preview").join("egui-preview.sqlite3").is_file());
@@ -516,6 +517,7 @@ mod production_launch_defaults_tests{
         let status=Command::new("powershell.exe")
             .args(["-NoProfile","-NonInteractive","-ExecutionPolicy","Bypass","-File"])
             .arg(&script).arg("-AppProcessId").arg(app.0.id().to_string())
+            .arg("-AppTitle").arg(crate::APP_DISPLAY_NAME)
             .arg("-OutputDirectory").arg(&output)
             .arg("-ProductName").arg(&product_name)
             .arg("-GroupName").arg(&group_name).status().unwrap();
@@ -604,7 +606,7 @@ try {
     $deadline=(Get-Date).AddSeconds(45)
     do {
         $apps=@(MatchingApp)
-        if ($apps.Count -eq 1 -and $apps[0].MainWindowHandle -ne 0 -and $apps[0].MainWindowTitle -eq 'BANDO HUB' -and $apps[0].Responding) {
+        if ($apps.Count -eq 1 -and $apps[0].MainWindowHandle -ne 0 -and $apps[0].MainWindowTitle -eq $env:BANDO_CI_FIXTURE_WINDOW_TITLE -and $apps[0].Responding) {
             Start-Sleep -Seconds 2
             $apps[0].Refresh()
             if (!$apps[0].HasExited -and $apps[0].Responding) { exit 0 }
@@ -618,7 +620,8 @@ try {
 "#;
         let status=Command::new("powershell.exe").args(["-NoProfile","-NonInteractive","-Command",script])
             .current_dir(&fixture.work).env("BANDO_CI_FIXTURE_CMD",&launcher)
-            .env("BANDO_CI_FIXTURE_EXE",&fixture.packaged).status().unwrap();
+            .env("BANDO_CI_FIXTURE_EXE",&fixture.packaged)
+            .env("BANDO_CI_FIXTURE_WINDOW_TITLE", crate::APP_DISPLAY_NAME).status().unwrap();
         assert!(status.success(),"actual packaged CMD launch failed");
         assert!(fixture.local.join("BANDO-HUB-egui-preview").join("egui-preview.sqlite3").is_file());
         assert_eq!(super::bind_existing_tauri_database().unwrap(),Some(fixture.db.canonicalize().unwrap()));

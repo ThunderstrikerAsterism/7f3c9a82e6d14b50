@@ -98,13 +98,13 @@ pub(crate) fn initialize_bando_first_install()->Result<(),String>{
     let roaming=std::env::var_os("APPDATA").map(std::path::PathBuf::from)
         .ok_or("신규 데이터 폴더를 확인할 수 없습니다.")?;
     unopened_namespace(&roaming)?;
-    let answer=rfd::MessageDialog::new().set_title("BANDO HUB 신규 데이터 설치")
+    let answer=rfd::MessageDialog::new().set_title(format!("{} 신규 데이터 설치", crate::APP_DISPLAY_NAME))
         .set_description("이 PC에 반도 업무 데이터를 새로 설치할까요? 기존 데이터 복구나 업데이트에는 사용하지 마세요.")
         .set_buttons(rfd::MessageButtons::YesNo).show();
     if answer!=rfd::MessageDialogResult::Yes{return Ok(());}
     install_at(&roaming,&package)?;
-    rfd::MessageDialog::new().set_title("BANDO HUB 신규 데이터 설치")
-        .set_description("기본 판매 경로 3개를 준비했습니다. BANDO HUB를 실행한 뒤 설정에서 사업자와 필요한 정보를 연결하고 사용을 시작하세요.")
+    rfd::MessageDialog::new().set_title(format!("{} 신규 데이터 설치", crate::APP_DISPLAY_NAME))
+        .set_description("기본 판매 경로 3개를 준비했습니다. 별무리를 실행한 뒤 설정에서 사업자와 필요한 정보를 연결하고 사용을 시작하세요.")
         .show();
     Ok(())
 }

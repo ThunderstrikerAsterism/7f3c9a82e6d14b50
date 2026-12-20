@@ -3,7 +3,7 @@ name = "bando-hub-egui"
 version = "0.8.2"
 edition = "2021"
 publish = false
-description = "BANDO HUB native Windows application"
+description = "Asterism native Windows application"
 default-run = "bando-hub-egui"
 
 
