@@ -1543,8 +1543,8 @@ const NAV_BRAND_ART: [Vec2; 2] = [
     egui::vec2(70.0, 48.0),
     egui::vec2(113.0 * NAV_WORDMARK_SCALE, 42.0 * NAV_WORDMARK_SCALE),
 ];
-// Overlap only the transparent right edge of the mark texture.
-const NAV_BRAND_ART_GAP: f32 = -8.0;
+// The texture extends 12.5pt past the visible mark. Keep the visible gap at 8pt.
+const NAV_BRAND_ART_GAP: f32 = theme::SPACE_8 - 12.5;
 // The 2x mark's first 25 columns are transparent. Trim them at paint time
 // so the horizontal inset starts at the visible artwork.
 const NAV_MARK_LEFT_TRIM: f32 = 12.5;
@@ -1588,7 +1588,6 @@ mod navigation_brand_tests {
         assert_eq!(mark.center().y, slot.center().y);
         assert_eq!(wordmark.center().y, slot.center().y);
         assert_eq!(mark.left() - block.left(), 16.0);
-        assert!((wordmark.left() - mark.right() + 8.0).abs() < 0.001);
         let images = NAV_BRAND_TEXTURES.map(|(_, bytes)| {
             eframe::icon_data::from_png_bytes(bytes).expect("checked-in PNG")
         });
@@ -1617,7 +1616,7 @@ mod navigation_brand_tests {
         assert!((slot.right() - visible_wordmark_right - 16.0).abs() < 0.001);
         let visible_gap = wordmark.left() + wordmark.width() * wordmark_alpha.0
             - (mark.left() + NAV_BRAND_ART[0].x * mark_alpha.1 - NAV_MARK_LEFT_TRIM);
-        assert!((3.0..=6.0).contains(&visible_gap), "visible brand gap: {visible_gap}");
+        assert!((visible_gap - 8.0).abs() < 0.001, "visible brand gap: {visible_gap}");
     }
 
     #[test]
@@ -1647,11 +1646,12 @@ mod navigation_brand_tests {
         let nav_fill = theme::navigation_strip_frame().fill;
         let strips: Vec<_> = output.shapes.iter().filter_map(|clipped| match &clipped.shape {
             egui::Shape::Rect(shape) if shape.fill == nav_fill
-                && shape.rect.left() > brand.right()
                 && shape.rect.width() > brand.width() => Some(shape.rect),
             _ => None,
         }).collect();
         assert_eq!(strips.len(), 1);
+        assert!((strips[0].left() - brand.right()).abs() <= 0.51,
+            "the tabs must start immediately after the logo slot");
         assert_eq!(brand.top(), strips[0].top());
         assert_eq!(brand.bottom(), strips[0].bottom());
         let image_rects = textures.map(|id| {
@@ -1666,10 +1666,11 @@ mod navigation_brand_tests {
         assert!(mark.min.distance(egui::pos2(16.0, 7.0)) < 0.51);
         assert!((mark.size() - egui::vec2(57.5, 48.0)).length() < 0.51);
         let wordmark = image_rects[1];
-        assert!((wordmark.left() - 65.5).abs() < 0.51);
+        assert!((wordmark.left() - 69.0).abs() < 0.51);
         assert!((wordmark.center().y - 31.0).abs() < 0.51);
         assert!((wordmark.width() - 107.35).abs() < 0.51);
         assert!((wordmark.height() - 39.90).abs() < 0.51);
+        assert!((strips[0].left() - wordmark.right() - 16.0).abs() <= 0.51);
         assert!(painted_text_rects(&output, Page::Reception.label()).iter()
             .any(|(rect, clip)| rect.left() > brand.right() && clip.contains_rect(*rect)));
     }
@@ -7097,17 +7098,19 @@ fn vat_recipient_list_height(count:usize,work_area_height:f32)->f32{
                             // Shared strip width reserves both caption weights.
                             let margin=theme::navigation_header_frame().inner_margin;
                             let header_width=f32::from(margin.left)+f32::from(margin.right)
-                                +NAV_BRAND_WIDTH+theme::SPACE_12
-                                +menu_width
-                                +bar.spacing().item_spacing.x*3.0
+                                +NAV_BRAND_WIDTH+menu_width
+                                +bar.spacing().item_spacing.x*2.0
                                 +crate::button::header_actions_min_width(bar);
                             let minimum=minimum_workspace_window_width().max(header_width.ceil());
                             Vec2::new(minimum,MIN_WINDOW_HEIGHT)
                         });
+                        // The logo already includes its right inset. Keep toolbar spacing for the other controls.
+                        crate::ui_layout::apply_spacing_role(bar,crate::ui_layout::SpacingRole::ExplicitHorizontal);
                         let (_, brand_slot) = bar.shared_allocate_space(Vec2::new(
                             NAV_BRAND_WIDTH,
                             theme::HEADER_HEIGHT,
                         ));
+                        crate::ui_layout::apply_spacing_role(bar,crate::ui_layout::SpacingRole::Toolbar);
                         let (_, art) = navigation_brand_rects(brand_slot);
                         if let Some(textures) = &self.brand_textures {
                             let uv = [NAV_MARK_LEFT_TRIM / NAV_BRAND_ART[0].x, 0.0];
@@ -7124,7 +7127,6 @@ fn vat_recipient_list_height(count:usize,work_area_height:f32)->f32{
                         #[cfg(test)]
                         crate::ui_test_support::record_control_response("brand drag",&brand_drag,bar.clip_rect(),None);
                         Self::handle_header_drag(ctx,&brand_drag,maximized);
-                        bar.add_space(theme::SPACE_12);
                         let navigation_enabled=self.confirmed_cell.is_none() && self.confirmed_modal_target.is_none() && self.reception_rate_editor.is_none()
                             &&self.reception_address_popup.is_none()
                             &&!self.manual_workspace.as_ref().is_some_and(|w|w.address_search_open())
