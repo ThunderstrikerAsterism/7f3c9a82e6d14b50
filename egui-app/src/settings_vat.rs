@@ -267,7 +267,7 @@ impl VatExample {
         let columns = table::RegistryColumns::balanced_text([40.0, 100.0, mode_width, 109.0, 100.0, 116.0], 1)
             .left_text_headings();
         let mut gross_column = egui::Rect::NOTHING;
-        let tax_heading=format!("세액({}%)",self.rate as f64/100.0);
+        let tax_heading=format!("부가세({}%)",self.rate as f64/100.0);
         table::registry_table_reserved_rows(ui, "channel-vat-example-rows",
             ["구분", "입력 금액", "거래 방식", "공급가액", tax_heading.as_str(), "합계"],
             columns, indices.len(), indices.len(), None, |_| table::RowTone::SelectedIf(false),
@@ -659,7 +659,7 @@ mod tests {
             assert!(!painted_text_rects(&open,"상품").is_empty());
             assert_eq!(!painted_text_rects(&open,"운임").is_empty(),freight);
             assert!(painted_text_rects(&open,"입력 금액 (원)").is_empty());
-            for caption in ["입력 금액","공급가액","세액(10%)","2,727원","273원"]{
+            for caption in ["입력 금액","공급가액","부가세(10%)","2,727원","273원"]{
                 assert!(!painted_text_rects(&open,caption).is_empty(),"missing example label: {caption}");
             }
             let units=painted_text_rects(&open,"원");
