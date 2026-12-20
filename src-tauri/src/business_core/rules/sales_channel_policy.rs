@@ -337,6 +337,16 @@ pub fn uses_interview_intake(channel:&Value)->bool{
         INTERVIEW_INTAKE_SOURCES.contains(&key)&&seen.insert(key)))
 }
 
+pub const INTERVIEW_REGISTRATION_METHODS:[&str;3]=["clipboard","file","direct"];
+
+/// Older routes retain the existing reception behavior until configured.
+pub fn channel_allows_registration_method(channel:&Value,method:&str)->bool{
+    INTERVIEW_REGISTRATION_METHODS.contains(&method)&&match channel.get("registrationMethods"){
+        None=>true,
+        Some(value)=>value.as_array().is_some_and(|methods|methods.iter().any(|v|v.as_str()==Some(method))),
+    }
+}
+
 pub fn channel_location_methods(channel:&Value,locations:&[Value])->Result<Option<Vec<String>>,String>{
     let Some(value)=channel.get("dispatchLocationIds")else{return Ok(None);};
     let ids=value.as_array().filter(|ids|!ids.is_empty()).ok_or("사용할 출고지를 하나 이상 선택하세요.")?;
@@ -656,6 +666,13 @@ pub fn read_channel_policy(channel:&Value)->Result<Option<ChannelPolicy>,String>
     let interview=uses_interview_intake(channel);
     if channel.get("intakeSources").is_some()&&(!interview||channel["policy"]["version"].as_u64()!=Some(CURRENT_VERSION)){
         return Err("주문을 받는 곳과 주문 유형을 확인하세요.".into());
+    }
+    if let Some(methods)=channel.get("registrationMethods"){
+        let mut seen=std::collections::HashSet::new();
+        if !interview||!methods.as_array().is_some_and(|items|!items.is_empty()&&items.iter().all(|item|
+            item.as_str().is_some_and(|key|INTERVIEW_REGISTRATION_METHODS.contains(&key)&&seen.insert(key)))) {
+            return Err("받은 주문을 등록하는 방법을 확인하세요.".into());
+        }
     }
     let Some(value)=channel.get("policy")else{return Ok(None);};
     let policy=match value["version"].as_u64(){

@@ -1,5 +1,7 @@
 //! Sales-channel VAT sentences and non-persistent calculation preview.
-use crate::{button, dropdown, input, popup, table, theme, typography};
+use crate::{button, input, popup, table, theme, typography};
+#[cfg(test)]
+use crate::dropdown;
 #[cfg(test)]
 use crate::ui_layout::geometry::{CardWidthPolicy, UiWidthPolicyExt};
 use eframe::egui::{self, Align, Layout, Ui};
@@ -35,6 +37,7 @@ impl VatChoices {
     }
 }
 
+#[cfg(test)]
 fn edit_choice(ui: &mut Ui, value: &mut bool, labels: [&str; 2], width: f32) -> bool {
     let mut selected = false;
     let caption = labels[usize::from(*value)];
@@ -46,6 +49,7 @@ fn edit_choice(ui: &mut Ui, value: &mut bool, labels: [&str; 2], width: f32) -> 
     selected
 }
 
+#[cfg(test)]
 fn sentence(ui: &mut Ui, id: &str, prefix: &str, value: &mut bool, options: [&str; 2], suffix: &str) -> bool {
     let choice_width = options.iter()
         .map(|label| typography::management_control_text_galley(
@@ -96,44 +100,65 @@ fn controls(ui: &mut Ui, policy: &mut Value, preview: &mut VatExampleDisclosure)
         preview.example = None;
     }
     ui.add_space(theme::SPACE_8);
-    preview.show(ui, choices, policy["vat"]["rateBps"].as_i64().unwrap_or(1000),false);
+    preview.show(ui, choices, policy["vat"]["rateBps"].as_i64().unwrap_or(1000),false,ExampleScope::Both);
 }
 
 
-fn interview_controls(ui:&mut Ui, policy:&mut Value, preview:&mut VatExampleDisclosure, freight:bool) {
-    let mut choices = VatChoices::from_policy(policy);
+#[derive(Clone,Copy)]
+pub(super) struct InterviewAnswers{input:bool,charge:bool}
+impl InterviewAnswers{
+    pub(super) fn new(answered:bool)->Self{Self{input:answered,charge:answered}}
+    pub(super) fn ready(self)->bool{self.input&&self.charge}
+}
+
+fn interview_boolean(ui:&mut Ui,id:&str,prefix:&str,question:&str,current:Option<bool>,labels:[String;2])->Option<bool>{
+    let mut value=match current{Some(false)=>"no",Some(true)=>"yes",None=>""}.to_owned();
+    super::interview_dropdown(ui,id,prefix,question,&mut value,&[("no".into(),labels[0].clone()),("yes".into(),labels[1].clone())]);
+    match value.as_str(){"no"=>Some(false),"yes"=>Some(true),_=>None}
+}
+fn interview_controls(ui:&mut Ui,policy:&mut Value,preview:&mut VatExampleDisclosure,answers:&mut InterviewAnswers,freight:bool,editing:bool){
+    let mut choices=VatChoices::from_policy(policy);
     popup::modal_form_row_spacing(ui);
-    let (input_key,charge_key,input_prefix,charge_prefix,input,charge) = if freight {
-        ("vat-freight-input","vat-freight-charge","운임표에 적힌 금액은",
-          "운임을 청구할 때는", &mut choices.freight_input_included, &mut choices.freight_default_included)
+    let (input_key,charge_key,table,subject,input,charge)=if freight{
+        ("vat-freight-input","vat-freight-charge","운임표","운임은",&mut choices.freight_input_included,&mut choices.freight_default_included)
     }else{
-        ("vat-product-input","vat-product-charge","가격표에 적힌 금액은",
-          "따로 합의한 가격이 없다면", &mut choices.item_input_included, &mut choices.item_default_included)
+        ("vat-product-input","vat-product-charge","가격표","상품값은",&mut choices.item_input_included,&mut choices.item_default_included)
     };
-    let input_changed=sentence(ui,input_key,input_prefix,input,
-        ["부가세 별도입니다.","부가세 포함입니다."],"");
-    let charge_labels=if *input{
-        ["포함된 부가세를 빼고 청구합니다.","적힌 금액 그대로 청구합니다."]
-    }else{
-        ["적힌 금액 그대로 청구합니다.","부가세를 더해 청구합니다."]
-    };
-    let charge_changed=sentence(ui,charge_key,charge_prefix,charge,charge_labels,"");
-    if input_changed||charge_changed{
+    let input_current=answers.input.then_some(*input);
+    let picked=interview_boolean(ui,input_key,&format!("{table}에 적힌 금액은"),if freight{"부가세가 포함된 금액인가요?"}else{"부가세가 포함된 가격인가요?"},input_current,
+        ["부가세 별도 가격입니다.".into(),"부가세가 포함된 가격입니다.".into()]);
+    let mut changed=picked!=input_current;
+    if let Some(picked)=picked{
+        if changed&&!editing{answers.charge=false;}
+        *input=picked;
+        answers.input=true;
+        let rate=policy["vat"]["rateBps"].as_i64().unwrap_or(1000) as f64/100.0;
+        let charge_labels=if picked{
+            [format!("{table}에서 부가세를 뺀 금액으로 청구합니다."),format!("{table} 금액 그대로 청구합니다.")]
+        }else{
+            [format!("{table} 금액 그대로 청구합니다."),format!("{table} 금액에 부가세 {rate}%를 더해 청구합니다.")]
+        };
+        let current=answers.charge.then_some(*charge);
+        let picked_charge=interview_boolean(ui,charge_key,&format!("거래처와 따로 정한 조건이 없으면 {subject}"),"어떻게 청구하나요?",current,charge_labels);
+        if let Some(picked_charge)=picked_charge{*charge=picked_charge;answers.charge=true;}
+        changed|=picked_charge!=current;
+    }
+    if changed{
         choices.write(policy);
         policy["vat"]["lineRules"]["chargeByTradeMode"]=json!(true);
         preview.example=None;
     }
 }
-pub(super) fn interview_product(ui:&mut Ui, policy:&mut Value, preview:&mut VatExampleDisclosure) {
-    interview_controls(ui,policy,preview,false);
+pub(super) fn interview_product(ui:&mut Ui,policy:&mut Value,preview:&mut VatExampleDisclosure,answers:&mut InterviewAnswers,editing:bool){
+    interview_controls(ui,policy,preview,answers,false,editing);
 }
-pub(super) fn interview_freight(ui:&mut Ui, policy:&mut Value, preview:&mut VatExampleDisclosure) {
-    interview_controls(ui,policy,preview,true);
+pub(super) fn interview_freight(ui:&mut Ui,policy:&mut Value,preview:&mut VatExampleDisclosure,answers:&mut InterviewAnswers,editing:bool){
+    interview_controls(ui,policy,preview,answers,true,editing);
 }
-pub(super) fn interview_preview(ui:&mut Ui,policy:&Value,preview:&mut VatExampleDisclosure) {
+pub(super) fn interview_preview(ui:&mut Ui,policy:&Value,preview:&mut VatExampleDisclosure,freight:bool) {
     ui.add_space(theme::SPACE_8);
     preview.show(ui,VatChoices::from_policy(policy),policy["vat"]["rateBps"].as_i64().unwrap_or(1000),
-        policy["vat"]["lineRules"]["chargeByTradeMode"]==true);
+        policy["vat"]["lineRules"]["chargeByTradeMode"]==true,if freight{ExampleScope::Freight}else{ExampleScope::Product});
 }
 struct ExampleRow {
     input: String,
@@ -166,9 +191,16 @@ pub(super) struct VatExampleDisclosure {
     example: Option<VatExample>,
 }
 
+#[derive(Clone,Copy,Hash)]
+enum ExampleScope{Product,Freight,#[cfg(test)] Both}
+impl ExampleScope{
+    fn indices(self)->&'static [usize]{
+        match self{Self::Product=>&[0],Self::Freight=>&[1],#[cfg(test)] Self::Both=>&[0,1]}
+    }
+}
 impl VatExampleDisclosure {
-    fn show(&mut self, ui: &mut Ui, choices: VatChoices, rate: i64,charge_by_trade_mode:bool) {
-        let salt = "channel-vat-example-disclosure";
+    fn show(&mut self, ui: &mut Ui, choices: VatChoices, rate: i64,charge_by_trade_mode:bool,scope:ExampleScope) {
+        let salt = ("channel-vat-example-disclosure",scope);
         if !self.initialized {
             let id = ui.make_persistent_id(salt);
             let mut state = egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, false);
@@ -180,7 +212,7 @@ impl VatExampleDisclosure {
             .id_salt(salt)
             .default_open(false)
             .show_unindented(ui, |ui| {
-                self.example.get_or_insert_with(|| VatExample::configured(choices, rate,charge_by_trade_mode)).show_table(ui);
+                self.example.get_or_insert_with(|| VatExample::configured(choices, rate,charge_by_trade_mode)).show_table_scope(ui,scope);
             });
     }
 }
@@ -206,7 +238,10 @@ impl VatExample {
         }
     }
 
-    fn show_table(&mut self, ui: &mut Ui) {
+    #[cfg(test)]
+    fn show_table(&mut self,ui:&mut Ui){self.show_table_scope(ui,ExampleScope::Both);}
+    fn show_table_scope(&mut self, ui: &mut Ui,scope:ExampleScope) {
+        let indices=scope.indices();
         use typography::ManagementTableCellRole::Text;
         let trade_labels = ["별도", "포함"];
         let mode_width = table::joined_choice_cell_min_width(ui, trade_labels).max(108.0);
@@ -214,8 +249,9 @@ impl VatExample {
             .left_text_headings();
         table::registry_table_reserved_rows(ui, "channel-vat-example-rows",
             ["구분", "입력 금액 (원)", "거래 방식", "거래 금액", "부가세", "합계"],
-            columns, 2, 2, None, |_| table::RowTone::SelectedIf(false),
-            |row, [name, amount, mode, transaction, tax, gross], index, rect| {
+            columns, indices.len(), indices.len(), None, |_| table::RowTone::SelectedIf(false),
+            |row, [name, amount, mode, transaction, tax, gross], row_index, rect| {
+                let index=indices[row_index];
                 let entry = &mut self.rows[index];
                 table::registry_cell(row, name, ["상품", "운임"][index], Text, false, ("vat-example-name", index));
                 table::worksheet_money_cell(row, ("vat-example-input", index), amount, rect, true, |editor| {
@@ -237,8 +273,9 @@ impl VatExample {
                     table::worksheet_money_text(row, cell, &amount, theme::TextState::Normal);
                 }
             });
-        let amount = self.rows[0].quote_by_mode(self.rate,self.charge_by_trade_mode).zip(self.rows[1].quote_by_mode(self.rate,self.charge_by_trade_mode))
-            .and_then(|(a, b)| a.2.checked_add(b.2)).map(won).unwrap_or_else(|| "—".into());
+        let amount = indices.iter().try_fold(0_i64,|total,&index|
+            total.checked_add(self.rows[index].quote_by_mode(self.rate,self.charge_by_trade_mode)?.2))
+            .map(won).unwrap_or_else(|| "—".into());
         ui.add_space(theme::SPACE_12);
         let height = theme::MANAGEMENT_COMPACT_ROW_HEIGHT;
         let width = ui.available_width();
@@ -350,15 +387,16 @@ mod tests {
             ctx.set_pixels_per_point(scale);
             let screen=egui::Rect::from_min_size(egui::Pos2::ZERO,egui::vec2(664.0,800.0));
             let mut row=json!({"policy":{"freight":"DELIVERY_GROUP"}});
+            let mut answered=false;
             let output=ctx.run(egui::RawInput{screen_rect:Some(screen),..Default::default()},|ctx|{
                 egui::CentralPanel::default().show(ctx,|ui|{
                     popup::modal_form_row_spacing(ui);
-                    super::super::show_channel_free_parcel_controls(ui,&mut row);
+                    super::super::show_channel_free_parcel_controls(ui,&mut row,&mut answered);
                 });
             });
             let labels=painted_labels(&output,screen);
             for (prefix, fragments) in [
-                ("택배 무료배송 정책", &["없음"][..]),
+                ("택배로 보낼 때", &["일정 금액 이상이면 무료인가요?"][..]),
             ] {
                 let before=labels.iter().find(|l|l.text==prefix).expect(prefix);
                 for fragment in fragments {
@@ -523,6 +561,24 @@ mod tests {
         assert!(reopened_editor.example.is_none());
         drop(draw);
         assert_eq!(policy, original);
+    }
+
+    #[test]
+    fn interview_calculation_examples_show_only_the_current_steps_line() {
+        use crate::ui_test_support::{painted_text_rects,test_context};
+        for (scope,visible,hidden) in [(ExampleScope::Product,"상품","운임"),(ExampleScope::Freight,"운임","상품")]{
+            let ctx=test_context();
+            let mut example=VatExample::configured(VatChoices::from_policy(&json!({})),1000,true);
+            example.rows[0].input="10000".into();
+            example.rows[1].input="3000".into();
+            let output=ctx.run(egui::RawInput{screen_rect:Some(egui::Rect::from_min_size(egui::Pos2::ZERO,
+                egui::vec2(1920.0,1080.0))),..Default::default()},|ctx|{
+                egui::CentralPanel::default().show(ctx,|ui|example.show_table_scope(ui,scope));
+            });
+            assert!(!painted_text_rects(&output,visible).is_empty(),"missing {visible}");
+            assert!(painted_text_rects(&output,hidden).is_empty(),"unexpected {hidden}");
+            assert!(painted_text_rects(&output,"13,000원").is_empty(),"total must not include the other step");
+        }
     }
 
     #[test]

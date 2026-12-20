@@ -159,7 +159,7 @@ pub(crate) fn directory_metadata(settings:&Value)->Value{
             // Intake reads the actual policy and provenance. Absence is
             // significant: a null legacy marker/sender is not a valid ID.
             let keys:&[&str]=if key=="salesChannels"{
-                &["policy","showInReception","legacyIntakeRoute","senderId","dispatchLocationIds","intakeSources"]
+                &["policy","showInReception","legacyIntakeRoute","senderId","dispatchLocationIds","intakeSources","registrationMethods"]
             }else{&["legacyCatalogKey"]};
             for &field in keys{if let Some(value)=row.get(field){result[field]=value.clone();}}
             result

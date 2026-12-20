@@ -208,24 +208,6 @@ pub(super) fn managed_directory_controls<'a>(ui:&mut Ui,label:impl Into<crate::u
         })
     }).1.clicked()
 }
-/// The short policy selector reads as one unit with its caption, not
-/// a wide directory field separated from the sentence by a grid rule.
-pub(super) fn inline_policy_choice(ui:&mut Ui,label:&str,selected:&mut String,
-    choices:[(&str,&str);2])->bool{
-    let caption=choices.iter().find(|(key,_)|*key==selected.as_str()).map(|(_,label)|*label)
-        .unwrap_or(choices[0].1);
-    let width=72.0_f32.min(ui.available_width());
-    selection_sentence(ui,label,"",|line|{
-        let mut changed=false;
-        crate::dropdown::management_dropdown(line,caption,width,true,|menu|{
-            for (key,label) in choices{
-                changed|=crate::dropdown::management_dropdown_option(menu,selected,key.to_owned(),label).clicked();
-            }
-        });
-        changed
-    })
-}
-
 /// One sentence layout owns the common height, text baseline and spacing.
 pub(super) fn selection_sentence<R>(ui:&mut Ui,prefix:&str,suffix:&str,picker:impl FnOnce(&mut Ui)->R)->R{
     ui.horizontal_wrapped(|line|{

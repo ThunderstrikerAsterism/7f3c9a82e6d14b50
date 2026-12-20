@@ -1486,6 +1486,8 @@ fn receipt_lifecycle_sqlite(transaction:Option<&str>,method:&str,dealer_delivery
         .expect("synthetic client and price fixture must persist");
     if let Some(transaction)=transaction{
         let mut channel=channel_base;
+        // Intake uses the sales path account, not the tax invoice business profile.
+        if !external_payment{channel["accountId"]=json!("account:lifecycle");}
         channel["active"]=json!(false);
         channel["showInReception"]=json!(true);
         channel["policy"]=json!({"version":2,"transactionType":transaction,"fulfillmentMethod":method,

@@ -69,7 +69,7 @@ mod integrated_contracts {
                 "settings":{"accounts":[{"id":"a","bank":"가상 은행","number":"123","holder":"가상 사업자"}],
                     "businessProfiles":[{"id":"b","name":"가상 사업자","active":true,"accountId":"a"}],
                     "salesChannels":[{"id":"c","name":"가상 판매","platform":"오프라인","active":true,
-                        "businessId":"b","senderId":if consumer{"s"}else{""},
+                        "businessId":"b","accountId":"a","senderId":if consumer{"s"}else{""},
                         "defaultDispatchLocationId":"STORE",
                         "policy":{"version":2,"transactionType":transaction,"fulfillmentMethod":method,
                             "pricing":if consumer{json!({"kind":"REGISTERED_TIER","tierId":"retail"})}else{json!("CLIENT_TIER")},

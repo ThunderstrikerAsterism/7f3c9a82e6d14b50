@@ -1703,7 +1703,7 @@ pub(crate) mod general_screen_geometry_tests {
         let form=geometry.iter().find(|sample|sample.role=="stable form viewport").and_then(|s|s.form).unwrap().outer;
         let original_heading=painted_text_rects(&initial,"거래 형태")[0].0;
         assert!(painted_text_rects(&initial,"판매 경로 이름").is_empty());
-        click(&mut page,"적용");
+        assert!(painted_text_rects(&initial,"적용").is_empty());
         assert!(page.geometry_current_channel_state().1.is_some());
         assert_eq!(page.geometry_current_channel_state().0,&original);
         page.geometry_select_channel_transaction("B2C");
@@ -1715,9 +1715,52 @@ pub(crate) mod general_screen_geometry_tests {
         click(&mut page,"문자");
         assert_eq!(page.geometry_current_channel_state().1.unwrap().1["intakeSources"],serde_json::json!(["kakao","sms"]));
         assert_eq!(page.geometry_current_channel_state().1.unwrap().0,0);
+        assert!(painted_text_rects(&draw(&mut page,vec![]).0,"주문 파일을 불러옵니다.").is_empty());
         click(&mut page,"선택 완료");
         click(&mut page,"가격 및 결제");
+        click(&mut page,"다음");
+        assert_eq!(page.geometry_current_channel_state().1.unwrap().0,0);
+        click(&mut page,"주문 파일을 불러옵니다.");
+        assert_eq!(page.geometry_current_channel_state().1.unwrap().1["registrationMethods"],serde_json::json!(["file"]));
+        click(&mut page,"다음");
         assert_eq!(page.geometry_current_channel_state().1.unwrap().0,1);
+        let (price_question,_)=draw(&mut page,vec![]);
+        assert!(!painted_text_rects(&price_question,"어떻게 정하나요?").is_empty());
+        assert!(painted_text_rects(&price_question,"주문마다 견적을 내서 정합니다.").is_empty());
+        assert!(page.geometry_current_channel_state().1.unwrap().1["policy"]["pricing"].is_null());
+        click(&mut page,"다음");
+        assert_eq!(page.geometry_current_channel_state().1.unwrap().0,1);
+        assert!(painted_text_rects(&price_question,"부가세가 포함된 가격인가요?").is_empty());
+        assert!(painted_text_rects(&price_question,"계산 예시 보기").is_empty());
+        click(&mut page,"어떻게 정하나요?");
+        click(&mut page,"소매 가격표를 따릅니다.");
+        let (price_basis,_)=draw(&mut page,vec![]);
+        assert!(!painted_text_rects(&price_basis,"부가세가 포함된 가격인가요?").is_empty());
+        assert!(painted_text_rects(&price_basis,"어떻게 청구하나요?").is_empty());
+        click(&mut page,"부가세가 포함된 가격인가요?");
+        click(&mut page,"부가세가 포함된 가격입니다.");
+        let (vat_basis,_)=draw(&mut page,vec![]);
+        assert!(!painted_text_rects(&vat_basis,"어떻게 청구하나요?").is_empty());
+        assert!(painted_text_rects(&vat_basis,"계산 예시 보기").is_empty());
+        click(&mut page,"어떻게 청구하나요?");
+        click(&mut page,"가격표 금액 그대로 청구합니다.");
+        click(&mut page,"계산 예시 보기");
+        let (product_example,_)=draw(&mut page,vec![]);
+        assert!(painted_text_rects(&product_example,"운임").is_empty());
+        click(&mut page,"계산 예시 보기");
+        click(&mut page,"소매 가격표를 따릅니다.");
+        click(&mut page,"주문마다 견적을 내서 정합니다.");
+        assert_eq!(page.geometry_current_channel_state().1.unwrap().1["policy"]["pricing"],serde_json::json!("MANUAL_QUOTE"));
+        let (price_answer,_)=draw(&mut page,vec![]);
+        assert!(painted_text_rects(&price_answer,"어떻게 정하나요?").is_empty());
+        assert!(!painted_text_rects(&price_answer,"주문마다 견적을 내서 정합니다.").is_empty());
+        click(&mut page,"다음");
+        assert_eq!(page.geometry_current_channel_state().1.unwrap().0,2);
+        click(&mut page,"이전");
+        assert_eq!(page.geometry_current_channel_state().1.unwrap().0,1);
+        click(&mut page,"이전");
+        assert_eq!(page.geometry_current_channel_state().1.unwrap().0,0);
+        assert_eq!(page.geometry_current_channel_state().1.unwrap().1["registrationMethods"],serde_json::json!(["file"]));
         click(&mut page,"취소");
         assert_eq!(page.geometry_current_channel_state().0,&original);
 
@@ -1726,7 +1769,7 @@ pub(crate) mod general_screen_geometry_tests {
         let draft=page.geometry_current_channel_state().1.unwrap().1.clone();
         let (_,geometry)=draw(&mut page,vec![]);
         let form=geometry.iter().find(|sample|sample.role=="stable form viewport").and_then(|s|s.form).unwrap().outer;
-        for (tab,label,expected) in [(1,"가격 및 결제","상품 가격"),(2,"출고 및 배송","판매 경로 이름"),(0,"주문 받기","거래 형태")]{
+        for (tab,label,expected) in [(1,"다음","상품 가격"),(2,"다음","판매 경로 이름")]{
             click(&mut page,label);
             let (output,geometry)=draw(&mut page,vec![]);
             assert_eq!(page.geometry_current_channel_state().1.unwrap().0,tab);
@@ -1744,12 +1787,17 @@ pub(crate) mod general_screen_geometry_tests {
         let row=rows.as_array().unwrap().last().unwrap();
         assert_eq!(row["active"],true);
         assert_eq!(row["showInReception"],true);
+        assert_eq!(row["registrationMethods"],serde_json::json!(["direct"]));
         assert!(row.get("businessId").is_none());
         assert_eq!(row["policy"]["vat"]["lineRules"]["chargeByTradeMode"],true);
         assert!(row["id"].as_str().is_some_and(|id|!id.is_empty()));
         let saved=rows.clone();
         page.geometry_reopen_last_current_channel();
         for _ in 0..4{let _=draw(&mut page,vec![]);}
+        click(&mut page,"출고 및 배송");
+        assert_eq!(page.geometry_current_channel_state().1.unwrap().0,2);
+        click(&mut page,"주문 받기");
+        assert_eq!(page.geometry_current_channel_state().1.unwrap().1["registrationMethods"],serde_json::json!(["direct"]));
         click(&mut page,"취소");
         assert_eq!(page.geometry_current_channel_state().0,&saved);
     }

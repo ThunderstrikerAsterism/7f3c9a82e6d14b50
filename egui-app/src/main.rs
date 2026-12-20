@@ -204,6 +204,13 @@ impl IntakeMethod{
         "",
     ];
     fn index(self)->usize{Self::ALL.iter().position(|method|*method==self).unwrap_or(0)}
+    fn registration_key(self)->&'static str{
+        match self{
+            Self::Clipboard|Self::Capture=>"clipboard",
+            Self::Folder=>"file",
+            Self::Direct=>"direct",
+        }
+    }
     // Warn before an image can be submitted. The clipboard monitor reports a
     // snapshot, not the set of inputs this tab accepts.
     fn needs_ocr_caution(self)->bool{
@@ -218,12 +225,20 @@ struct IntakeRoute{
 }
 
 /// Only visible, active current channels can start a new receipt.
+#[cfg(test)]
 fn intake_routes(directory:&serde_json::Value)->Vec<IntakeRoute>{
-    use gateway::rules::sales_channel_policy::{ChannelPolicy,read_channel_policy};
+    intake_routes_matching(directory,None)
+}
+fn intake_routes_for(directory:&serde_json::Value,method:IntakeMethod)->Vec<IntakeRoute>{
+    intake_routes_matching(directory,Some(method))
+}
+fn intake_routes_matching(directory:&serde_json::Value,method:Option<IntakeMethod>)->Vec<IntakeRoute>{
+    use gateway::rules::sales_channel_policy::{ChannelPolicy,channel_allows_registration_method,read_channel_policy};
     let rows=directory["settings"]["salesChannels"].as_array().map(Vec::as_slice).unwrap_or(&[]);
     let mut seen=std::collections::HashSet::new();
     rows.iter().filter_map(|c|{
-        if c["active"]!=true||c["showInReception"]!=true{return None;}
+        if c["active"]!=true||c["showInReception"]!=true||
+            method.is_some_and(|m|!channel_allows_registration_method(c,m.registration_key())){return None;}
         let Some(ChannelPolicy::Current(policy))=read_channel_policy(c).ok().flatten()else{return None;};
         let id=c["id"].as_str().filter(|id|!id.trim().is_empty())?;
         let business=c["businessId"].as_str().filter(|id|!id.trim().is_empty()).unwrap_or("");
@@ -5297,7 +5312,7 @@ fn vat_recipient_list_height(count:usize,work_area_height:f32)->f32{
         // Revalidate against the latest visible registry before taking
         // ownership of an empty working receipt. Activation belongs to
         // the settings writer, not the intake button.
-        if !intake_routes(&self.business_directory).contains(&route){return;}
+        if !intake_routes_for(&self.business_directory,self.intake_method).contains(&route){return;}
         if !self.reception_metadata_ready{return;}
         let method=self.intake_method;
         let available=match method{
@@ -5889,7 +5904,7 @@ fn vat_recipient_list_height(count:usize,work_area_height:f32)->f32{
 
     fn folder_route_label(&self)->Option<String>{
         let row=self.active_id.as_deref().and_then(|id|self.drafts.iter().find(|row|row.id==id))?;
-        intake_routes(&self.business_directory).into_iter().find(|route|
+        intake_routes_for(&self.business_directory,IntakeMethod::Folder).into_iter().find(|route|
             route.kind==self.order_type&&row.business_id.as_deref().unwrap_or("")==route.directory.0.as_str()
                 &&row.sales_channel_id.as_deref()==Some(route.directory.1.as_str()))
             .map(|route|route.label)
@@ -6278,7 +6293,7 @@ fn vat_recipient_list_height(count:usize,work_area_height:f32)->f32{
                             return;
                         }
                         if let Some(route)=capture_route {
-                            if !self.reception_metadata_ready || !intake_routes(&self.business_directory).contains(&route) {
+                            if !self.reception_metadata_ready || !intake_routes_for(&self.business_directory,IntakeMethod::Capture).contains(&route) {
                                 self.clipboard_error=Some("판매경로가 변경되었습니다. 다시 선택해 주세요.".into());
                                 return;
                             }
@@ -8438,14 +8453,13 @@ fn vat_recipient_list_height(count:usize,work_area_height:f32)->f32{
                             intake,&IntakeMethod::DESCRIPTIONS,self.intake_method.index()
                         );
                         intake.add_space(theme::SPACE_8);
-                        let routes=intake_routes(&self.business_directory);
+                        let routes=intake_routes_for(&self.business_directory,self.intake_method);
                         let enabled=!self.clipboard_busy&&!self.folder_scan_pending()&&match self.intake_method{
                             IntakeMethod::Clipboard=>can_receive_clipboard,
                             IntakeMethod::Folder=>inbox_path.is_some()&&self.inbox_folder_error.is_none(),
                             IntakeMethod::Capture|IntakeMethod::Direct=>true,
                         };
-                        // One shared row for every tab. Wrapping is owned by
-                        // the existing native buttons, not the chosen method.
+                        // Layout is shared; the saved registration choices filter the buttons.
                         if routes.is_empty()&&self.reception_metadata_ready{
                             missing_route_region=Some(intake.clip_rect());
                         }
@@ -15089,6 +15103,32 @@ mod sc08_intake_routes_tests{
         assert!(routes.iter().all(|route|route.kind==OrderType::Agency&&route.directory.0.is_empty()));
         assert_eq!(routes[0].directory.1,"bando-qa-route");
         assert_eq!(routes[1].directory.1,"another-id");
+    }
+    #[test]
+    fn interview_registration_choices_filter_each_reception_tab_and_preserve_old_routes(){
+        let route=|id:&str|serde_json::json!({
+            "id":id,"name":id,"active":true,"showInReception":true,"intakeSources":["kakao","sms"],
+            "policy":{"version":2,"transactionType":"B2B","orderType":"AGENCY",
+                "fulfillmentMethods":["PARCEL","QUICK"],"pricing":"MANUAL_QUOTE",
+                "sender":"RECOGNIZED_CLIENT","freight":"DELIVERY_GROUP","vat":{"enabled":false,"rateBps":1000}}
+        });
+        let mut directory=serde_json::json!({"settings":{"salesChannels":[
+            route("old"),route("copy"),route("file"),route("direct"),route("two"),route("invalid")
+        ]}});
+        for (i,methods) in ["clipboard","file","direct"].into_iter().enumerate(){
+            directory["settings"]["salesChannels"][i+1]["registrationMethods"]=serde_json::json!([methods]);
+        }
+        directory["settings"]["salesChannels"][4]["registrationMethods"]=serde_json::json!(["file","direct"]);
+        directory["settings"]["salesChannels"][5]["registrationMethods"]=serde_json::json!(["direct","direct"]);
+        for (method,expected) in [
+            (IntakeMethod::Clipboard,vec!["old","copy"]),
+            (IntakeMethod::Capture,vec!["old","copy"]),
+            (IntakeMethod::Folder,vec!["old","file","two"]),
+            (IntakeMethod::Direct,vec!["old","direct","two"]),
+        ]{
+            let ids=intake_routes_for(&directory,method).into_iter().map(|route|route.directory.1).collect::<Vec<_>>();
+            assert_eq!(ids,expected,"{method:?}");
+        }
     }
     #[test]
     fn retired_intake_setting_cannot_override_the_sender_or_block_existing_order_types(){
