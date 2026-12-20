@@ -12,24 +12,24 @@ use eframe::egui::{
 
 // Base neutral values shared by independent semantic roles. Equal values stay
 // centralized without making one component's role depend on another's.
-const CHARCOAL_SOFT_SURFACE: Color32 = Color32::from_rgb(0x16, 0x14, 0x19);
+const CHARCOAL_SOFT_SURFACE: Color32 = Color32::from_rgb(0x15, 0x15, 0x17);
 const NEUTRAL_33: Color32 = Color32::from_gray(0x33);
 const NEUTRAL_60: Color32 = Color32::from_gray(0x60);
 
-// Keep a hint of ink purple in the darkest workspace surface, softened with charcoal.
-const CANVAS: Color32 = Color32::from_rgb(0x0E, 0x09, 0x14);
-const HEADER_BG: Color32 = Color32::from_rgb(0x10, 0x0D, 0x16);
+// Near-neutral charcoal with a slight cool cast for the darkest workspace surface.
+const CANVAS: Color32 = Color32::from_rgb(0x0C, 0x0C, 0x0E);
+const HEADER_BG: Color32 = Color32::from_rgb(0x0F, 0x0F, 0x11);
 // Level-2 / primary section surface. Darker than the controls so
 // repeated order cards remain distinguishable inside the workflow pane.
 // This shared token intentionally updates every egui panel using PANEL.
-const PANEL: Color32 = Color32::from_rgb(0x11, 0x0F, 0x14);
+const PANEL: Color32 = Color32::from_rgb(0x10, 0x10, 0x12);
 // Match the modal header, body and footer across the entire base surface.
-const MODAL_BG: Color32 = Color32::from_rgb(0x11, 0x0F, 0x14);
+const MODAL_BG: Color32 = Color32::from_rgb(0x10, 0x10, 0x12);
 // Table fills sit slightly above the surrounding surfaces. Keep them independent
 // of the modal, disabled-control and general raised-surface roles.
-const MANAGEMENT_TABLE_BASE_FILL: Color32 = Color32::from_rgb(20, 18, 23);
-const MANAGEMENT_TABLE_ALTERNATE_FILL: Color32 = Color32::from_rgb(25, 23, 28);
-const MANAGEMENT_TABLE_HEADER_FILL: Color32 = Color32::from_rgb(32, 30, 35);
+const MANAGEMENT_TABLE_BASE_FILL: Color32 = Color32::from_rgb(19, 19, 21);
+const MANAGEMENT_TABLE_ALTERNATE_FILL: Color32 = Color32::from_rgb(24, 24, 26);
+const MANAGEMENT_TABLE_HEADER_FILL: Color32 = Color32::from_rgb(31, 31, 33);
 // Low-emphasis boundaries share one shade without dictating their geometry.
 const SUBTLE_BOUNDARY: Color32 = Color32::from_rgb(59, 57, 65);
 const MANAGEMENT_TABLE_ROW_RULE: Color32 = SUBTLE_BOUNDARY;
@@ -37,15 +37,15 @@ const MANAGEMENT_TABLE_COLUMN_RULE: Color32 = SUBTLE_BOUNDARY;
 pub(crate) const fn management_table_row_fill(index:usize)->Color32{
     if index%2==0{MANAGEMENT_TABLE_BASE_FILL}else{MANAGEMENT_TABLE_ALTERNATE_FILL}
 }
-const CONTROL_SURFACE: Color32 = Color32::from_rgb(0x2E, 0x2B, 0x35);
-const INPUT_SURFACE: Color32 = Color32::from_rgb(0x2B, 0x29, 0x32);
-const INPUT_INSET: Color32 = Color32::from_rgb(0x1A, 0x18, 0x1E);
+const CONTROL_SURFACE: Color32 = Color32::from_rgb(0x2C, 0x2C, 0x2E);
+const INPUT_SURFACE: Color32 = Color32::from_rgb(0x2A, 0x2A, 0x2C);
+const INPUT_INSET: Color32 = Color32::from_rgb(0x19, 0x19, 0x1B);
 // Strong disabled styling shared by management select and action controls.
 // Disabled styling and enabled controls stay separate palette roles.
 const DISABLED_ACTION_BG: Color32 = CHARCOAL_SOFT_SURFACE;
 const DISABLED_ACTION_TEXT: Color32 = Color32::from_rgb(124, 124, 124);
 const DISABLED_ACTION_BORDER: Color32 = SUBTLE_BOUNDARY;
-const RAISED: Color32 = Color32::from_rgb(0x1D, 0x1C, 0x21);
+const RAISED: Color32 = Color32::from_rgb(0x1D, 0x1D, 0x1F);
 const SELECTED_BUTTON_BG: Color32 = NEUTRAL_33;
 // One component-wide floating feedback style; management screens never define
 // independent toast backgrounds, dimensions, type sizes or offsets.
@@ -506,7 +506,7 @@ pub const MANUAL_ITEMS_CARD_MIN_HEIGHT: f32 = 340.0 + (RECEPTION_ITEMS_TO_FREIGH
 // inherit these values instead of locally painted one-off geometry.
 // Popup chrome uses the same neutral surface hierarchy as the Freight
 // Shipping-Group Assignment master. No independent popup color palette.
-const MODAL_SECTION_BG: Color32 = Color32::from_rgb(0x14, 0x12, 0x17);
+const MODAL_SECTION_BG: Color32 = Color32::from_rgb(0x13, 0x13, 0x15);
 // Approved OCR review chrome is now the common popup structural master.
 // These are visual-role tokens; pane counts and OCR document gutters remain
 // content-specific. Changing one master token updates all adopted dialogs.
@@ -930,8 +930,8 @@ pub(crate) const fn interview_question_fill(current:bool)->Color32{
 #[cfg(test)]
 #[test]
 fn interview_question_surfaces_are_neutral_and_gently_layered(){
-    assert_eq!(interview_question_fill(false),Color32::from_rgb(20,18,23));
-    assert_eq!(interview_question_fill(true),Color32::from_rgb(29,28,33));
+    assert_eq!(interview_question_fill(false),Color32::from_rgb(19,19,21));
+    assert_eq!(interview_question_fill(true),Color32::from_rgb(29,29,31));
 }
 
 pub(crate) const fn workflow_card_palette(selected:bool,preview:bool)->SurfacePalette{
@@ -1148,19 +1148,19 @@ mod shared_visual_role_contract_tests{
 
     #[test]
     fn base_surfaces_preserve_approved_colors_and_borders(){
-        assert_eq!(management_table_row_fill(0),Color32::from_rgb(20,18,23));
-        assert_eq!(management_table_row_fill(1),Color32::from_rgb(25,23,28));
-        assert_eq!(management_table_row_fill(2),Color32::from_rgb(20,18,23));
+        assert_eq!(management_table_row_fill(0),Color32::from_rgb(19,19,21));
+        assert_eq!(management_table_row_fill(1),Color32::from_rgb(24,24,26));
+        assert_eq!(management_table_row_fill(2),Color32::from_rgb(19,19,21));
         for (role,fill,border) in [
-            (SurfaceRole::Workspace,Color32::from_rgb(14,9,20),Color32::TRANSPARENT),
-            (SurfaceRole::Header,Color32::from_rgb(16,13,22),Color32::TRANSPARENT),
-            (SurfaceRole::Section,Color32::from_rgb(17,15,20),CARD_BORDER),
+            (SurfaceRole::Workspace,Color32::from_rgb(12,12,14),Color32::TRANSPARENT),
+            (SurfaceRole::Header,Color32::from_rgb(15,15,17),Color32::TRANSPARENT),
+            (SurfaceRole::Section,Color32::from_rgb(16,16,18),CARD_BORDER),
             (SurfaceRole::Summary,PANEL,BORDER),
-            (SurfaceRole::Input,Color32::from_rgb(43,41,50),BORDER),
+            (SurfaceRole::Input,Color32::from_rgb(42,42,44),BORDER),
             (SurfaceRole::Inset,INPUT_INSET,DIVIDER),
-            (SurfaceRole::Modal,Color32::from_rgb(17,15,20),BORDER),
+            (SurfaceRole::Modal,Color32::from_rgb(16,16,18),BORDER),
             (SurfaceRole::ModalSection,MODAL_SECTION_BG,DIVIDER),
-            (SurfaceRole::TableHeader,Color32::from_rgb(32,30,35),BORDER),
+            (SurfaceRole::TableHeader,Color32::from_rgb(31,31,33),BORDER),
             (SurfaceRole::RaisedInset,RAISED,DIVIDER),
             (SurfaceRole::Notice,FLOATING_NOTICE_BG,BORDER),
         ]{
@@ -1204,7 +1204,7 @@ mod shared_visual_role_contract_tests{
             (ManagementTab,38.0,false),(ActiveManagementTab,38.0,true),(ActivePageTab,38.0,true),
         ];
         for (role,height,active) in cases{
-            let fill=if active{Color32::from_rgb(0x32,0x49,0x62)}else{Color32::from_rgb(29,28,33)};
+            let fill=if active{Color32::from_rgb(0x32,0x49,0x62)}else{Color32::from_rgb(29,29,31)};
             let ink=Color32::from_gray(if active{0xED}else{0xCC});
             assert_eq!(button_visual(role,VisualState::Normal,false),(height,fill,ink,Stroke::NONE));
             assert_eq!(button_visual(role,VisualState::Disabled,false),
@@ -1696,19 +1696,19 @@ mod workflow_role_color_tests {
         let normal=VisualState::Normal;
         let selected=VisualState::Selected;
         let card=surface_palette(SurfaceRole::WorkflowCard,normal);
-        assert_eq!((card.fill,card.border),(Color32::from_rgb(26,24,30),Color32::from_rgb(65,64,71)));
+        assert_eq!((card.fill,card.border),(Color32::from_rgb(25,25,27),Color32::from_rgb(65,64,71)));
         assert_eq!(workflow_card_palette(true,false).border,AMBER_EDGE_QUIET);
         assert_eq!(workflow_card_palette(false,true).border,BLUE_EDGE_QUIET);
         assert_ne!(workflow_card_palette(true,false).fill,card.fill);
         assert_ne!(workflow_card_palette(false,true).fill,card.fill);
         assert_eq!(surface_palette(SurfaceRole::WorkflowSignalBlock,normal),card);
         let detail=surface_palette(SurfaceRole::WorkflowDetailRow,normal);
-        assert_eq!((detail.fill,detail.border),(Color32::from_rgb(17,15,20),Color32::from_rgb(65,64,71)));
+        assert_eq!((detail.fill,detail.border),(Color32::from_rgb(16,16,18),Color32::from_rgb(65,64,71)));
         assert_eq!(surface_palette(SurfaceRole::WorkflowDetailRow,selected).border,Color32::TRANSPARENT);
         let summary=surface_palette(SurfaceRole::ReceptionClientSummary,normal);
-        assert_eq!((summary.fill,summary.border),(Color32::from_rgb(22,20,25),Color32::from_rgb(65,64,71)));
+        assert_eq!((summary.fill,summary.border),(Color32::from_rgb(21,21,23),Color32::from_rgb(65,64,71)));
         assert_eq!(surface_palette(SurfaceRole::NavigationSegment,VisualState::Disabled).fill,
-            Color32::from_rgb(17,15,20));
+            Color32::from_rgb(16,16,18));
         assert_eq!(workflow_text_ink(WorkflowTextRole::SelectedRow),Color32::from_rgb(244,214,162));
         assert_eq!(workflow_text_ink(WorkflowTextRole::Vat),Color32::from_rgb(185,215,246));
     }
