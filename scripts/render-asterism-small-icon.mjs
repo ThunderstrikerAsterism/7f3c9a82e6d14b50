@@ -1,67 +1,43 @@
 import fs from 'node:fs';
-import { deflateSync } from 'node:zlib';
+import { deflateSync, inflateSync } from 'node:zlib';
 
-// Optical-size variant for Windows: join the yellow silhouette, keep one
-// violet headstock and let the slightly brighter strap read at 16 pixels.
-// The large icon frames and the main navigation artwork are not redrawn.
-const art = [
-  ['#FFCC00', [
-    ['M', 11.2, 2.15], ['C', 11.6, 1.25, 12.6, 1.25, 13.0, 2.15],
-    ['L', 14.9, 6.45], ['C', 15.1, 6.9, 14.5, 7.45, 13.9, 7.37],
-    ['C', 13.6, 7.29, 13.3, 7.05, 13.18, 6.75],
-    ['C', 13.0, 7.95, 14.65, 9.53, 15.6, 9.07],
-    ['C', 16.05, 8.86, 16.25, 8.05, 16.85, 8.14],
-    ['L', 22.0, 8.86], ['C', 22.9, 9.0, 23.05, 10.0, 22.4, 10.6],
-    ['L', 17.8, 14.7], ['L', 18.9, 21.2], ['C', 19.05, 22.1, 18.3, 22.55, 17.55, 22.15],
-    ['L', 12.0, 19.13], ['L', 6.15, 22.22], ['C', 5.45, 22.6, 4.74, 22.08, 4.9, 21.22],
-    ['L', 6.16, 14.7], ['L', 1.05, 10.15], ['C', 0.5, 9.65, 0.82, 8.75, 1.56, 8.66],
-    ['L', 8.31, 7.91], ['L', 11.2, 2.15]
-  ]],
-  ['#7844EB', [
-    ['M', 2.1, 4.06], ['L', 4.34, 3.58], ['L', 5.19, 1.02],
-    ['Q', 5.38, 0.46, 5.86, 0.84], ['L', 8.02, 3.50],
-    ['Q', 8.22, 3.74, 8.1, 4.05], ['L', 7.35, 5.80],
-    ['Q', 7.22, 6.13, 6.80, 6.04], ['Q', 4.92, 5.55, 3.7, 6.6],
-    ['Q', 3.43, 6.83, 3.19, 6.57], ['L', 1.84, 4.79],
-    ['Q', 1.46, 4.24, 2.1, 4.06]
-  ]],
-  ['#46A982', [
-    ['M', 6.58, 7.32], ['C', 4.94, 7.02, 4.1, 8.55, 4.53, 10.67],
-    ['C', 5.19, 13.97, 11.94, 18.44, 16.85, 19.42],
-    ['C', 19.69, 19.98, 21.62, 18.9, 21.22, 16.52],
-    ['C', 21.01, 15.33, 20.4, 14.86, 20.22, 15.95],
-    ['C', 20.06, 16.79, 19.48, 17.07, 17.7, 16.72],
-    ['C', 13.14, 15.78, 7.52, 11.84, 6.26, 9.36],
-    ['C', 5.78, 8.4, 6.29, 8.13, 6.9, 8.0],
-    ['C', 7.31, 7.9, 7.17, 7.43, 6.58, 7.32]
-  ]],
-];
-const flatten = (commands) => {
-  const polygon = [];
-  for (const [op, ...v] of commands) {
-    if (op === 'M' || op === 'L') { polygon.push(v); continue; }
-    const [x0, y0] = polygon.at(-1);
-    for (let i = 1; i <= 12; i++) {
-      const t = i / 12, u = 1 - t;
-      polygon.push(op === 'Q'
-        ? [u*u*x0+2*u*t*v[0]+t*t*v[2], u*u*y0+2*u*t*v[1]+t*t*v[3]]
-        : [u*u*u*x0+3*u*u*t*v[0]+3*u*t*t*v[2]+t*t*t*v[4],
-           u*u*u*y0+3*u*u*t*v[1]+3*u*t*t*v[3]+t*t*t*v[5]]);
+const target = new URL('../egui-app/assets/branding/', import.meta.url);
+const signature = Buffer.from('89504e470d0a1a0a','hex');
+
+// Use the approved drawing rather than redrawing the silhouette at small sizes.
+function decodeRgba(png) {
+  if (!png.subarray(0, 8).equals(signature)) throw Error('Expected PNG');
+  const width = png.readUInt32BE(16), height = png.readUInt32BE(20);
+  if (!png.subarray(24, 29).equals(Buffer.from([8, 6, 0, 0, 0])) ||
+      !width || width !== height) throw Error('Expected square 8-bit RGBA');
+  const chunks = [];
+  for (let i=8; i+12<=png.length;) {
+    const length=png.readUInt32BE(i);
+    if (i+12+length>png.length) throw Error('Truncated PNG chunk');
+    if (png.toString('ascii',i+4,i+8)==='IDAT') chunks.push(png.subarray(i+8,i+8+length));
+    i+=12+length;
+  }
+  const raw=inflateSync(Buffer.concat(chunks)), stride=width*4;
+  if (raw.length!==height*(stride+1)) throw Error('Unexpected PNG row size');
+  const pixels=Buffer.alloc(width*height*4);
+  const paeth=(a,b,c)=>{
+    const p=a+b-c, da=Math.abs(p-a), db=Math.abs(p-b), dc=Math.abs(p-c);
+    return da<=db&&da<=dc?a:db<=dc?b:c;
+  };
+  for (let y=0; y<height; y++) {
+    const filter=raw[y*(stride+1)];
+    if (filter>4) throw Error('Unexpected PNG filter');
+    for (let x=0; x<stride; x++) {
+      const i=y*stride+x, a=x>=4?pixels[i-4]:0,
+        b=y?pixels[i-stride]:0, c=y&&x>=4?pixels[i-stride-4]:0;
+      const predictor=[0,a,b,(a+b)>>1,paeth(a,b,c)][filter];
+      pixels[i]=(raw[y*(stride+1)+1+x]+predictor)&255;
     }
   }
-  return polygon;
-};
-const shapes = art.map(([fill, commands]) => [
-  Buffer.from(fill.slice(1), 'hex'), flatten(commands)
-]).reverse();
-function contains(path, x, y) {
-  let inside = false;
-  for (let i=0, j=path.length-1; i<path.length; j=i++) {
-    const [ax,ay]=path[i], [bx,by]=path[j];
-    if ((ay>y)!==(by>y) && x<(bx-ax)*(y-ay)/(by-ay)+ax) inside=!inside;
-  }
-  return inside;
+  return { width, pixels };
 }
+const master = decodeRgba(fs.readFileSync(new URL('Asterism-Icon.png', target)));
+
 const crcTable = Array.from({length: 256}, (_, v) => {
   for (let i=0;i<8;i++) v=(v&1?0xedb88320:0)^(v>>>1);
   return v>>>0;
@@ -75,24 +51,35 @@ function chunk(type, body) {
   return b;
 }
 function png(size) {
-  const header=Buffer.alloc(13), rows=Buffer.alloc(size*(4*size+1)), shift=24/size;
+  const { width, pixels } = master;
+  const header=Buffer.alloc(13), rows=Buffer.alloc(size*(4*size+1));
   header.writeUInt32BE(size,0); header.writeUInt32BE(size,4); header[8]=8; header[9]=6;
-  const samples=10;
-  for(let y=0;y<size;y++) for(let x=0;x<size;x++) {
-    const sums=[0,0,0]; let solid=0;
-    for(let sy=0;sy<samples;sy++) for(let sx=0;sx<samples;sx++) {
-      const px=(x+(sx+.5)/samples)*shift, py=(y+(sy+.5)/samples)*shift;
-      const layer=shapes.find(([,path])=>contains(path,px,py));
-      if(layer){ solid++; for(let k=0;k<3;k++) sums[k]+=layer[0][k]; }
+  const scale=width/size;
+  let transparent=0, opaque=0;
+  for (let y=0; y<size; y++) for (let x=0; x<size; x++) {
+    const x0=x*scale, y0=y*scale, x1=(x+1)*scale, y1=(y+1)*scale;
+    const sums=[0,0,0]; let alpha=0;
+    for (let py=Math.floor(y0); py<Math.min(width,Math.ceil(y1)); py++) {
+      const h=Math.min(py+1,y1)-Math.max(py,y0);
+      for (let px=Math.floor(x0); px<Math.min(width,Math.ceil(x1)); px++) {
+        const i=(py*width+px)*4;
+        const w=h*(Math.min(px+1,x1)-Math.max(px,x0))*pixels[i+3];
+        alpha+=w;
+        for (let c=0; c<3; c++) sums[c]+=w*pixels[i+c];
+      }
     }
-    const at=y*(size*4+1)+1+x*4;
-    if(solid) for(let k=0;k<3;k++) rows[at+k]=Math.round(sums[k]/solid);
-    rows[at+3]=Math.round(255*solid/samples**2);
+    const at=y*(size*4+1)+1+x*4, coverage=alpha/(255*scale*scale);
+    // Suppress fringe pixels, but never paint any pixel outside the source art.
+    const a=Math.round(255*Math.max(0,Math.min(1,(coverage-.19)/.70)));
+    if (a) for (let c=0; c<3; c++) rows[at+c]=Math.round(sums[c]/alpha);
+    rows[at+3]=a;
+    if (!a) transparent++;
+    if (a===255) opaque++;
   }
-  return Buffer.concat([Buffer.from('89504e470d0a1a0a','hex'), chunk('IHDR',header),
+  if (transparent<size*size*.30 || opaque<size*size*.14) throw Error('Unexpected icon coverage');
+  return Buffer.concat([signature, chunk('IHDR',header),
     chunk('IDAT',deflateSync(rows,{level:9})), chunk('IEND',Buffer.alloc(0))]);
 }
-const target=new URL('../egui-app/assets/branding/', import.meta.url);
 const icoUrl=new URL('Asterism.ico',target), windowUrl=new URL('Asterism-Window-Icon.png',target);
 const input=fs.readFileSync(icoUrl), small=new Set([16,20,24,32,40,48]);
 const n=input.readUInt16LE(4), index=Buffer.from(input.subarray(0,6+n*16)), frames=[];

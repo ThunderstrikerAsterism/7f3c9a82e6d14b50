@@ -920,7 +920,7 @@ mod shared_selection_interaction_tests {
                 fn collect(shape:&egui::Shape,clip:Rect,union:Rect,selected:Rect,expected_fill:egui::Color32,strip:&mut usize,active:&mut usize){
                     match shape{
                         egui::Shape::Rect(r)=>{
-                            if r.fill==egui::Color32::from_rgb(34,32,40)&&r.stroke.width==0.0
+                            if r.fill==egui::Color32::from_rgb(29,27,35)&&r.stroke.width==0.0
                                 &&r.rect.expand(0.5).contains_rect(union)&&clip.expand(0.5).contains_rect(union){
                                 let inset=f32::from(theme::NAVIGATION_STRIP_INSET);
                                 for gap in [union.left()-r.rect.left(),r.rect.right()-union.right(),
@@ -1738,7 +1738,14 @@ pub(crate) mod general_screen_geometry_tests {
         assert!(page.geometry_current_channel_state().1.is_some());
         assert_eq!(page.geometry_current_channel_state().0,&original);
         page.geometry_select_channel_transaction("B2C");
+        let (sender,_)=draw(&mut page,vec![]);
+        assert!(!painted_text_rects(&sender,"택배 송장의 보내는 사람은").is_empty());
+        assert!(painted_text_rects(&sender,"이 경로의 주문은").is_empty(),"intake waits for the sender answer");
+        assert!(painted_text_rects(&sender,"매 주문마다 직접 선택합니다.").is_empty(),"fresh draft has no preselected answer");
+        click(&mut page,"누구로 미리 선택할까요?");
+        click(&mut page,"매 주문마다 직접 선택합니다.");
         let (sources,geometry)=draw(&mut page,vec![]);
+        assert!(!painted_text_rects(&sources,"이 경로의 주문은").is_empty(),"per-order answer unlocks intake");
         let after=geometry.iter().find(|sample|sample.role=="stable form viewport").and_then(|s|s.form).unwrap().outer;
         assert_rect_geometry("source reveal retains modal slot",form,after,0.5);
         assert_rect_geometry("source reveal retains first question",original_heading,painted_text_rects(&sources,"이 판매 경로에서는")[0].0,0.5);
@@ -1760,7 +1767,7 @@ pub(crate) mod general_screen_geometry_tests {
         assert!(!painted_text_rects(&unavailable,"거래처나 고객에게 직접 받습니다.").is_empty(),"disabled row neither selects nor closes the menu");
         click(&mut page,"거래처나 고객에게 직접 받습니다.");
         let (direct,direct_geometry)=draw(&mut page,vec![]);
-        assert_blocks(&direct_geometry,3);
+        assert_blocks(&direct_geometry,4);
         assert_persistent(&direct);
         let text_rect=|label:&str|painted_text_rects(&direct,label)[0].0;
         let first=text_rect("카카오톡으로 받습니다.");
@@ -1793,7 +1800,7 @@ pub(crate) mod general_screen_geometry_tests {
         click(&mut page,"2  출고지");
         assert_eq!(page.geometry_current_channel_state().1.unwrap().0,0);
         let (registration,question_geometry)=draw(&mut page,vec![]);
-        assert_blocks(&question_geometry,4);
+        assert_blocks(&question_geometry,5);
         assert!(painted_text_rects(&registration,"다음").is_empty());
         let (apply_button,_)=painted_text_rects(&registration,"적용")[0];
         assert!(painted_text_rects(&registration,"이전").is_empty());
@@ -1812,7 +1819,7 @@ pub(crate) mod general_screen_geometry_tests {
         let (next_button,_)=painted_text_rects(&answered,"다음")[0];
         let next_gap=next_button.top()-answered_groups[3].rect.bottom();
         assert!((0.0..=24.0).contains(&next_gap)&&next_button.bottom()<apply_button.top(),"next must sit directly underneath the last question: {next_gap}");
-        assert_blocks(&answered_geometry,4);
+        assert_blocks(&answered_geometry,5);
         click(&mut page,"다음");
         assert_eq!(page.geometry_current_channel_state().1.unwrap().0,1);
         let (shipping,_)=draw(&mut page,vec![]);
