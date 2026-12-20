@@ -1218,10 +1218,8 @@ impl FreightManager {
                     if SHOW_PREVIOUS_GROUP_FREIGHT_HISTORY {
                         // Only a deliberately restored multi-card report may
                         // scroll the full page. This feature is currently off.
-                        crate::scrollbar::scroll_area(crate::scrollbar::ScrollAxes::Vertical)
-                            .id_salt(("freight-management",self.tab as u8))
-                            .auto_shrink([false,false])
-                            .show(ui,|scroll|Self::show_history(
+                        crate::ui_layout::management_scroll_page(
+                            ui,("freight-management",self.tab as u8),|scroll|Self::show_history(
                                 scroll,shipping,projection,
                                 &mut self.exception_target,&mut self.history_sort,
                                 origin,enabled,&mut open_basis
@@ -2430,20 +2428,23 @@ impl FreightManager {
         let mut select=chooser.selected;
         let window_id="freight-basis-chooser";
         crate::popup::modal_backdrop(ctx,"freight-basis-backdrop",false);
-        let body_budget=crate::popup::modal_editor_body_max_height(area.height());
+        let body_budget=crate::popup::modal_editor_body_max_height(area.height()).min(350.0);
         let window=crate::popup::bounded_modal_window(ctx,&title,window_id,area,668.0)
             .resizable(false).show(ctx,|dialog|{
                 crate::popup::modal_flow_workspace(dialog,|workspace|{
                     if workspace.header(&title,"닫기",!writing){close=true;}
-                    workspace.scroll_region("freight-basis-content",body_budget,|body|{
+                    workspace.body_region(|host|crate::ui_layout::fixed_row(
+                        host,egui::vec2(host.available_width(),body_budget),
+                        egui::Layout::top_down(egui::Align::Min),|body|{
                         if let Some(history)=history{
                             let label=format!("기준 {} 사용 이력",history["id"]);
                             let periods=rows(&history["periods"]);
                             let periods=periods.iter().rev().collect::<Vec<_>>();
                             crate::popup::modal_master_body_section(body,&label,|section|{
+                            let table_budget=section.available_height().min(215.0);
                             crate::table::registry_table_reserved_rows_with_budget(
                                 section,"freight-basis-periods",["사용 시작","사용 종료"],
-                                [108.0,108.0],5,Some(body_budget.min(215.0)),periods.len(),None,
+                                [108.0,108.0],5,Some(table_budget),periods.len(),None,
                                 |_|crate::table::RowTone::SelectedIf(false),
                                 |row,cells,index,_|{
                                     let period=periods[index];
@@ -2471,10 +2472,11 @@ impl FreightManager {
                             "새 기준을 적용하면 기존 기록은 보관 처리하고, 더 이상 추천에 사용하지 않습니다.",
                             theme::TextState::ActionRequired)).wrap());
                         body.add_space(theme::SPACE_12);
+                        let table_budget=body.available_height().min(230.0);
                         crate::table::registry_table_reserved_rows_with_budget(
                             body,"freight-dispatch-basis-table",["선택","운임 기준","최초 등록일","사용 이력","상태"],
                             crate::table::RegistryColumns::balanced_text([42.0,64.0,90.0,192.0,64.0],3),
-                            5,Some((body_budget-145.0).clamp(105.0,230.0)),records.len(),None,
+                            5,Some(table_budget),records.len(),None,
                             |i|crate::table::RowTone::SelectedIf(records[i]["id"].as_i64()==Some(chooser.selected)),
                             |row,cells,index,rect|{
                                 let record=&records[index];
@@ -2497,7 +2499,7 @@ impl FreightManager {
                                     next_history=Some(id);
                                 }
                             });
-                    });
+                    }));
                     let mut leave_history=false;
                     let mut create=false;
                     let mut apply=false;
