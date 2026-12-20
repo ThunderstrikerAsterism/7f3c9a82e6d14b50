@@ -408,7 +408,7 @@ pub(crate) fn reception_carrier_controls(
     let mut fallback=false;
     crate::popup::worksheet_labeled_grid_row(ui,RECEPTION_CARRIER_LABEL,width,|line|{
         let review=crate::one_touch::stage(line).freight();
-        changed=reception_cod_dropdown(line,collect,(editable,review,true)).0;
+        changed=reception_cod_dropdown(line,collect,(editable,review)).0;
         let options_width=options.minimum_width(line);
         if options_width>0.0{
             fallback=line.available_size_before_wrap().x<options_width+theme::SPACE_16;

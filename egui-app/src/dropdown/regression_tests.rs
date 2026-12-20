@@ -56,6 +56,45 @@ mod reception_cod_selector_tests {
     }
 
     #[test]
+    fn freight_cod_chrome_matches_its_attachment_to_the_amount() {
+        fn shape_at(shape:&egui::Shape,rect:Rect,corners:egui::CornerRadius,outlined:bool)->bool {
+            match shape {
+                egui::Shape::Rect(s)=>s.rect==rect && s.corner_radius==corners
+                    && (s.stroke.width>0.0 && s.stroke.color!=egui::Color32::TRANSPARENT)==outlined,
+                egui::Shape::Vec(shapes)=>shapes.iter().any(|s|shape_at(s,rect,corners,outlined)),
+                _=>false,
+            }
+        }
+
+        for editable in [true,false] {
+            let ctx=test_context();
+            let screen=Rect::from_min_size(egui::Pos2::ZERO,egui::vec2(1920.0,1080.0));
+            crate::ui_test_support::begin_component_geometry();
+            let output=ctx.run(egui::RawInput{screen_rect:Some(screen),..Default::default()},|ctx|{
+                egui::CentralPanel::default().show(ctx,|ui|{
+                    crate::composite_reception::reception_carrier_grid(ui,|ui|{
+                        crate::composite_reception::reception_carrier_controls(
+                            ui,Some(false),true,editable,Default::default());
+                    });
+                    reception_freight_row_controls(ui,"Freight amount",Some(3000),Some(false),
+                        true,true,editable,false,Default::default());
+                });
+            });
+            let geometry=crate::ui_test_support::finish_component_geometry(screen);
+            let dropdowns=geometry.iter().filter(|s|s.role=="dropdown").collect::<Vec<_>>();
+            assert_eq!(dropdowns.len(),2);
+            let corners=crate::highlight::Geometry::Control.corners();
+            let mut joined_corners=corners;
+            joined_corners.nw=0;
+            joined_corners.sw=0;
+            assert!(output.shapes.iter().any(|s|shape_at(&s.shape,dropdowns[0].rect,corners,true)),
+                "standalone COD needs a visible four-corner border (editable: {editable})");
+            assert!(output.shapes.iter().any(|s|shape_at(&s.shape,dropdowns[1].rect,joined_corners,false)),
+                "joined COD must keep flat inside corners and no second border (editable: {editable})");
+        }
+    }
+
+    #[test]
     fn selector_geometry_remains_identical_while_native_edit_is_pending(){
         let ctx=egui::Context::default();
         let mut rects=Vec::new();
