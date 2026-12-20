@@ -36,7 +36,8 @@ const MANAGEMENT_TABLE_COLUMN_RULE: Color32 = SUBTLE_BOUNDARY;
 pub(crate) const fn management_table_row_fill(index:usize)->Color32{
     if index%2==0{PANEL}else{MANAGEMENT_TABLE_ALTERNATE_FILL}
 }
-const CONTROL_SURFACE: Color32 = Color32::from_rgb(0x31, 0x2F, 0x37);
+const CONTROL_SURFACE: Color32 = Color32::from_rgb(0x34, 0x32, 0x3A);
+const INPUT_SURFACE: Color32 = Color32::from_rgb(0x2F, 0x2D, 0x35);
 const INPUT_INSET: Color32 = Color32::from_rgb(0x28, 0x26, 0x2E);
 // Strong disabled styling shared by management select and action controls.
 // Disabled styling and enabled controls stay separate palette roles.
@@ -897,7 +898,8 @@ pub(crate) const fn surface_palette(role:SurfaceRole,state:VisualState)->Surface
         Section=>(PANEL,CARD_BORDER),
         Summary=>(PANEL,BORDER),
         Modal=>(MODAL_BG,BORDER),
-        Input|FieldAction|Button=>(CONTROL_SURFACE,BORDER),
+        Input=>(INPUT_SURFACE,BORDER),
+        FieldAction|Button=>(CONTROL_SURFACE,BORDER),
         Inset=>(INPUT_INSET,DIVIDER),
         ModalSection=>(MODAL_SECTION_BG,DIVIDER),
         TableHeader=>(RAISED,BORDER),
@@ -907,7 +909,7 @@ pub(crate) const fn surface_palette(role:SurfaceRole,state:VisualState)->Surface
         WorkflowSignalBlock=>(WORKFLOW_SIGNAL_BLOCK_BG,WORKFLOW_SIGNAL_BLOCK_BORDER),
         WorkflowDetailRow=>(WORKFLOW_DETAIL_ROW_BG,WORKFLOW_DETAIL_ROW_BORDER),
         ReceptionClientSummary=>(RECEPTION_CLIENT_SUMMARY_BG,RECEPTION_CLIENT_SUMMARY_BORDER),
-        NavigationSegment=>(INPUT_INSET,Color32::TRANSPARENT),
+        NavigationSegment=>(INPUT_SURFACE,Color32::TRANSPARENT),
     };
     let (fill,border)=match (role,state){
         (Button,VisualState::Selected)=>(SELECTED_BUTTON_BG,BORDER),
@@ -1068,9 +1070,11 @@ mod shared_visual_role_contract_tests{
         let dropdown=field_visual(VisualState::Normal,TEXT);
         let button=button_visual(ButtonRole::Standard,VisualState::Normal,false);
         assert_eq!((dropdown.0,dropdown.2),(button.1,button.3));
-        assert_eq!(fill(SurfaceRole::Input),button.1);
+        assert_eq!(fill(SurfaceRole::Input),fill(SurfaceRole::NavigationSegment));
+        assert!(fill(SurfaceRole::Input).g()<button.1.g());
         for backdrop in [SurfaceRole::Modal,SurfaceRole::ModalSection,SurfaceRole::Panel]{
             assert!(i16::from(button.1.g())-i16::from(fill(backdrop).g())>=16);
+            assert!(i16::from(fill(SurfaceRole::Input).g())-i16::from(fill(backdrop).g())>=14);
         }
     }
 
@@ -1151,7 +1155,7 @@ mod shared_visual_role_contract_tests{
             (SurfaceRole::Header,Color32::from_rgb(27,25,33),Color32::TRANSPARENT),
             (SurfaceRole::Section,Color32::from_rgb(29,27,35),CARD_BORDER),
             (SurfaceRole::Summary,PANEL,BORDER),
-            (SurfaceRole::Input,Color32::from_rgb(49,47,55),BORDER),
+            (SurfaceRole::Input,Color32::from_rgb(47,45,53),BORDER),
             (SurfaceRole::Inset,INPUT_INSET,DIVIDER),
             (SurfaceRole::Modal,Color32::from_rgb(29,27,35),BORDER),
             (SurfaceRole::ModalSection,MODAL_SECTION_BG,DIVIDER),

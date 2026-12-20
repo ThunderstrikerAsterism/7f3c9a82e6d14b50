@@ -741,7 +741,7 @@ mod shared_action_style_tests{
     #[test]
     fn fixed_and_native_actions_use_the_same_standard_and_emphasized_palette(){
         let (_,fill,ink,stroke)=action_style(ButtonRole::Standard,true,false);
-        assert_eq!((fill,ink,stroke),(Color32::from_rgb(49,47,55),Color32::from_gray(237),Stroke::new(FRAME_STROKE_WIDTH,Color32::from_rgb(85,83,91))));
+        assert_eq!((fill,ink,stroke),(Color32::from_rgb(52,50,58),Color32::from_gray(237),Stroke::new(FRAME_STROKE_WIDTH,Color32::from_rgb(85,83,91))));
         let (_,fill,ink,stroke)=action_style(ButtonRole::Emphasized,true,false);
         assert_eq!((fill,ink,stroke),(Color32::WHITE,Color32::from_gray(23),Stroke::NONE));
         for role in [ButtonRole::Standard,ButtonRole::Emphasized,ButtonRole::TableSecondary]{
@@ -760,7 +760,7 @@ mod shared_action_style_tests{
         let (_,fill,ink,stroke)=action_style(ButtonRole::Ghost,false,false);
         assert_eq!((fill,ink,stroke),(Color32::TRANSPARENT,Color32::from_gray(124),Stroke::NONE));
         for ink in [Color32::from_gray(237),Color32::from_gray(185)]{
-            assert_eq!(field_action_palette(true,ink),(Color32::from_rgb(49,47,55),ink,Stroke::new(SOFT_DIVIDER_WIDTH,Color32::from_rgb(85,83,91))));
+            assert_eq!(field_action_palette(true,ink),(Color32::from_rgb(52,50,58),ink,Stroke::new(SOFT_DIVIDER_WIDTH,Color32::from_rgb(85,83,91))));
             assert_eq!(field_action_palette(false,ink),(Color32::from_rgb(35,33,41),Color32::from_gray(124),
                 Stroke::new(FRAME_STROKE_WIDTH,Color32::from_rgb(59,57,65))));
         }
