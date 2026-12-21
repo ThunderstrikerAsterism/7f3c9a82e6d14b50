@@ -573,12 +573,16 @@ impl DeliveryOptions<'_>{
         self.methods.map_or(self.quick.is_some(),|(methods,current,_)|parcel_quick_toggle(methods,current).is_some())
     }
 
+    fn reserves_remote_slot(self)->bool{
+        self.remote.is_some() || self.quick_checkbox() || self.methods.is_some_and(|(methods,_,_)|methods.len()>1)
+    }
+
     fn minimum_width(self,ui:&Ui)->f32{
         let checkbox=self.quick_checkbox();
         let primary=if checkbox{
             crate::checkbox::checkbox_inline_width(ui,"퀵 배송")
         }else if self.methods.is_some(){120.0}else{0.0};
-        let remote_slot=self.remote.is_some()||checkbox;
+        let remote_slot=self.reserves_remote_slot();
         primary+if remote_slot{crate::checkbox::checkbox_inline_width(ui,"도서/산간")}else{0.0}
             +if primary>0.0&&remote_slot{theme::SPACE_12}else{0.0}
     }
@@ -741,15 +745,16 @@ fn delivery_option_controls(bar:&mut Ui,options:DeliveryOptions<'_>)->DeliveryCh
     let DeliveryOptions{quick,methods,remote}=options;
     let mut quick_change=None;
     let mut method_change=None;
-    let quick_checkbox=options.quick_checkbox();
-    let mut remote_clicked=if quick_checkbox{
-        if remote.is_none(){
-            // Keep the rightmost quick toggle in exactly the same slot when parcel-only controls disappear.
+    let remote_clicked=if remote.is_some(){
+        remote_delivery_checkbox(bar,remote)
+    }else{
+        if options.reserves_remote_slot(){
+            // Parcel-only controls may disappear without shifting the delivery selector.
             let width=crate::checkbox::checkbox_inline_width(bar,"도서/산간");
             bar.shared_allocate_exact_size(egui::vec2(width,1.0),egui::Sense::hover());
         }
-        remote_delivery_checkbox(bar,remote)
-    }else{false};
+        false
+    };
     if let Some((methods,current,enabled))=methods{
         let mut selected=current.to_owned();
         let caption=bando_data_access::native_rules::sales_channel_policy::fulfillment_label(current).unwrap_or("인계 방식 선택");
@@ -762,13 +767,15 @@ fn delivery_option_controls(bar:&mut Ui,options:DeliveryOptions<'_>)->DeliveryCh
             bar.label(typography::caption(caption));
         }else{
             let width=bar.available_width().min(115.0).max(1.0);
-            crate::dropdown::management_dropdown(bar,caption,width,enabled,|menu|{
+            let _trigger=crate::dropdown::management_dropdown(bar,caption,width,enabled,|menu|{
                 for code in methods.iter().filter_map(|m|m.as_str()){
                     if let Some(label)=bando_data_access::native_rules::sales_channel_policy::fulfillment_label(code){
                         crate::dropdown::management_dropdown_option(menu,&mut selected,code.to_owned(),label);
                     }
                 }
             });
+            #[cfg(test)]
+            crate::ui_test_support::record("delivery method",_trigger.rect);
             if selected!=current{method_change=Some(selected);}
         }
     }else if let Some((mut checked,enabled))=quick{
@@ -777,7 +784,6 @@ fn delivery_option_controls(bar:&mut Ui,options:DeliveryOptions<'_>)->DeliveryCh
         #[cfg(test)]
         crate::ui_test_support::record("quick option",response.rect);
     }
-    if !quick_checkbox{remote_clicked=remote_delivery_checkbox(bar,remote);}
     DeliveryChange{quick:quick_change,method:method_change,remote_clicked}
 }
 
@@ -1246,6 +1252,40 @@ mod delivery_layout_tests{
             let (out,_)=paint(vec![button(false)]);
             assert_eq!(out.method.as_deref(),target);
             assert_eq!(out.quick,None);
+        }
+    }
+
+    #[test]
+    fn multi_method_dropdown_stays_right_when_remote_area_hides(){
+        for width in [310.0,450.0,620.0]{
+            let ctx=crate::ui_test_support::test_context();
+            let methods=[serde_json::json!("PARCEL"),serde_json::json!("CARGO"),serde_json::json!("QUICK")];
+            let paint=|current,remote|{
+                crate::ui_test_support::TRACE.with(|t|*t.borrow_mut()=Some(Vec::new()));
+                let _=ctx.run(egui::RawInput{screen_rect:Some(Rect::from_min_size(
+                    egui::Pos2::ZERO,egui::vec2(width,380.0))),..Default::default()},|ctx|{
+                    egui::CentralPanel::default().show(ctx,|ui|{
+                        reception_carrier_grid(ui,|ui|{
+                            reception_carrier_controls(ui,Some(false),true,true,DeliveryOptions{
+                                quick:None,methods:Some((&methods,current,true)),remote,
+                            });
+                        });
+                    });
+                });
+                crate::ui_test_support::TRACE.with(|t|t.borrow_mut().take().unwrap())
+            };
+            let parcel=paint("PARCEL",Some((Some(false),true)));
+            let dropdown=|rows:&[crate::ui_test_support::Sample]|rows.iter().find(|row|row.0=="delivery method").unwrap().1;
+            let remote=parcel.iter().find(|row|row.0=="remote option").unwrap().1;
+            let original=dropdown(&parcel);
+            assert!(remote.right()<original.left());
+            assert!((remote.center().y-original.center().y).abs()<1.0);
+            for method in ["CARGO","QUICK","PARCEL"]{
+                let remote=if method=="PARCEL"{Some((Some(false),true))}else{None};
+                let samples=paint(method,remote);
+                assert_eq!(samples.iter().any(|row|row.0=="remote option"),remote.is_some());
+                assert_eq!(dropdown(&samples),original,"method {method}, line width {width}");
+            }
         }
     }
 

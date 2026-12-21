@@ -2450,20 +2450,20 @@ impl FreightManager {
                             });
                             return;
                         }
-                        body.add(egui::Label::new(typography::body(
+                        body.add(egui::Label::new(typography::dialog_body(
                             "택배비가 오르거나 내려 지금 쓰는 운임표가 택배사 요금과 달라졌을 때 사용합니다."
                         )).wrap());
                         body.add_space(theme::SPACE_8);
                         let mut explanation=egui::text::LayoutJob::default();
                         for (line,bold) in [("별무리는 그동안 쌓인 ",false),("발생운임",true),
                             ("을 바탕으로 같은 상품 조합의 운임을 자동으로 불러옵니다.",false)]{
-                            (if bold{typography::body(line).strong()}else{typography::body(line)}).append_to(
+                            (if bold{typography::dialog_body(line).strong()}else{typography::dialog_body(line)}).append_to(
                                 &mut explanation,body.style(),egui::FontSelection::Default,egui::Align::Center);
                         }
                         body.add(egui::Label::new(explanation).wrap());
                         body.add(egui::Label::new(typography::body_with_state(
                             "새 기준을 적용하면 기존 기록은 보관 처리하고, 더 이상 추천에 사용하지 않습니다.",
-                            theme::TextState::ActionRequired)).wrap());
+                            theme::TextState::ActionRequired).size(typography::FONT_CONTROL)).wrap());
                         body.add_space(theme::SPACE_12);
                         let table_budget=body.available_height().min(230.0);
                         crate::table::registry_table_reserved_rows_with_budget(

@@ -2208,13 +2208,15 @@ pub(crate) fn export_history_action_cell<R>(ui:&mut Ui,id:impl std::hash::Hash,c
 pub(crate) fn history_order_action_cell<R>(ui:&mut Ui,id:impl std::hash::Hash,cell:Rect,area:Rect,
     draw:impl FnOnce(&mut Ui)->R)->R{
     let rect=cell.shrink2(Vec2::new(theme::SPACE_8,theme::SPACE_4));
-    control_cell(ui,id,rect,area.intersect(rect),egui::Layout::left_to_right(Align::Center),true,true,draw)
+    control_cell(ui,id,rect,area.intersect(cell),egui::Layout::left_to_right(Align::Center),true,true,draw)
 }
 /// Shipment actions use the existing detail geometry and separate hit targets.
 pub(crate) fn history_shipment_action_cell<R>(ui:&mut Ui,id:impl std::hash::Hash,geometry:&HistoryDetailGeometry,area:Rect,
     draw:impl FnOnce(&mut Ui)->R)->R{
     let rect=crate::ui_layout::geometry::aligned_rect(geometry.actions);
-    control_cell(ui,id,rect,rect.intersect(area),egui::Layout::left_to_right(Align::Center),true,false,draw)
+    // Preserve button edges within the row gutter, without expanding the hit area.
+    let clip=rect.expand2(Vec2::new(theme::SPACE_4,theme::SPACE_2)).intersect(area);
+    control_cell(ui,id,rect,clip,egui::Layout::left_to_right(Align::Center),true,false,draw)
 }
 
 /// Freight assignment master: 34pt dropdown centered in the 42pt row;
