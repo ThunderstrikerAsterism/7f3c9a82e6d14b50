@@ -37,6 +37,7 @@ function decodeRgba(png) {
   return { width, pixels };
 }
 const master = decodeRgba(fs.readFileSync(new URL('Asterism-Icon.png', target)));
+const masterHasBackground = master.pixels.every((value, i) => i % 4 !== 3 || value === 255);
 
 const crcTable = Array.from({length: 256}, (_, v) => {
   for (let i=0;i<8;i++) v=(v&1?0xedb88320:0)^(v>>>1);
@@ -50,12 +51,12 @@ function chunk(type, body) {
   b.writeUInt32BE((c^0xffffffff)>>>0,b.length-4);
   return b;
 }
-function png(size) {
+function png(size, frame={ width:size, height:size, left:0, top:0 }) {
   const { width, pixels } = master;
-  const header=Buffer.alloc(13), rows=Buffer.alloc(size*(4*size+1));
-  header.writeUInt32BE(size,0); header.writeUInt32BE(size,4); header[8]=8; header[9]=6;
+  const header=Buffer.alloc(13), rows=Buffer.alloc(frame.height*(4*frame.width+1));
+  header.writeUInt32BE(frame.width,0); header.writeUInt32BE(frame.height,4); header[8]=8; header[9]=6;
   const scale=width/size;
-  let transparent=0, opaque=0;
+  let transparent=0, opaque=0, artwork=0;
   for (let y=0; y<size; y++) for (let x=0; x<size; x++) {
     const x0=x*scale, y0=y*scale, x1=(x+1)*scale, y1=(y+1)*scale;
     const sums=[0,0,0]; let alpha=0;
@@ -68,20 +69,26 @@ function png(size) {
         for (let c=0; c<3; c++) sums[c]+=w*pixels[i+c];
       }
     }
-    const at=y*(size*4+1)+1+x*4, coverage=alpha/(255*scale*scale);
+    const at=(y+frame.top)*(frame.width*4+1)+1+(x+frame.left)*4, coverage=alpha/(255*scale*scale);
     // Suppress fringe pixels, but never paint any pixel outside the source art.
     const a=Math.round(255*Math.max(0,Math.min(1,(coverage-.19)/.70)));
     if (a) for (let c=0; c<3; c++) rows[at+c]=Math.round(sums[c]/alpha);
     rows[at+3]=a;
+    if (a && Math.max(...rows.subarray(at,at+3)) - Math.min(...rows.subarray(at,at+3)) >= 35) artwork++;
     if (!a) transparent++;
     if (a===255) opaque++;
   }
-  if (transparent<size*size*.30 || opaque<size*size*.14) throw Error('Unexpected icon coverage');
+  // Both the original clear-backed artwork and the newly approved dark-backed
+  // square must contain conspicuous artwork at every generated size.
+  if (artwork<size*size*.14 || (masterHasBackground ? opaque!==size*size :
+      transparent<size*size*.30 || opaque<size*size*.14)) throw Error('Unexpected icon coverage');
   return Buffer.concat([signature, chunk('IHDR',header),
     chunk('IDAT',deflateSync(rows,{level:9})), chunk('IEND',Buffer.alloc(0))]);
 }
 const icoUrl=new URL('Asterism.ico',target), windowUrl=new URL('Asterism-Window-Icon.png',target);
-const input=fs.readFileSync(icoUrl), small=new Set([16,20,24,32,40,48]);
+const navUrl=new URL('Asterism-Nav-Mark-2x.png',target);
+const navImage=png(90,{width:140,height:96,left:25,top:2});
+const input=fs.readFileSync(icoUrl), sizes=new Set([16,20,24,32,40,48,64,96,128,256]);
 const n=input.readUInt16LE(4), index=Buffer.from(input.subarray(0,6+n*16)), frames=[];
 const seen=new Set();
 let offset=index.length, windowImage;
@@ -90,19 +97,20 @@ for(let i=0;i<n;i++){
   const originalOffset=input.readUInt32LE(j+12);
   const end=originalOffset+input.readUInt32LE(j+8);
   if(end>input.length || size!==height) throw Error('Unexpected Asterism.ico frame');
-  const frame=small.has(size)?png(size):input.subarray(originalOffset,end);
-  if(small.has(size)) seen.add(size);
+  if(!sizes.has(size)||seen.has(size)) throw Error('Unexpected Windows icon size');
+  const frame=png(size);
+  seen.add(size);
   if(size===48) windowImage=frame;
   index.writeUInt32LE(frame.length,j+8);index.writeUInt32LE(offset,j+12);
   frames.push(frame);offset+=frame.length;
 }
-if(seen.size!==small.size || !windowImage) throw Error('Missing small Windows icon frames');
+if(seen.size!==sizes.size || !windowImage) throw Error('Missing Windows icon frames');
 const output=Buffer.concat([index,...frames]);
 if(process.argv.includes('--check')){
-  if(!input.equals(output)||!fs.readFileSync(windowUrl).equals(windowImage))
-    throw Error('Small Asterism icon assets are not current');
+  if(!input.equals(output)||!fs.readFileSync(windowUrl).equals(windowImage)||!fs.readFileSync(navUrl).equals(navImage))
+    throw Error('Asterism icon or navigation assets are not current');
 }else{
-  fs.writeFileSync(icoUrl,output);fs.writeFileSync(windowUrl,windowImage);
+  fs.writeFileSync(icoUrl,output);fs.writeFileSync(windowUrl,windowImage);fs.writeFileSync(navUrl,navImage);
 }
-console.log('Asterism Windows icons: 16, 20, 24, 32, 40, 48px ready');
+console.log('Asterism navigation mark and Windows icon frames (16–256px) are current');
 

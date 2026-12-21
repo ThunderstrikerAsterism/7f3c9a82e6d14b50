@@ -1841,7 +1841,7 @@ mod navigation_brand_tests {
         let top_inset = mark.top() + mark.height() * mark_alpha.2 - slot.top();
         let bottom_inset = slot.bottom() - (mark.top() + mark.height() * mark_alpha.3);
         assert_eq!(top_inset, 8.0);
-        assert_eq!(bottom_inset, 9.5);
+        assert_eq!(bottom_inset, 9.0);
         let visible_wordmark_right = wordmark.left() + wordmark.width() * wordmark_alpha.1;
         assert!((slot.right() - visible_wordmark_right - 16.0).abs() < 0.001);
         let visible_gap = wordmark.left() + wordmark.width() * wordmark_alpha.0
