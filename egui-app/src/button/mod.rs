@@ -852,7 +852,7 @@ fn navigation_strip(ui:&mut Ui,labels:&[(&str,bool,bool)],kind:NavigationStripKi
                 let response=if matches!(kind,NavigationStripKind::Compact){
                     let padding=theme::SPACE_6;
                     action_with_palette(bar,title,role,*enabled,width-2.0*(action_padding_x(role)-padding),
-                        false,None,None,None,Some(padding,None))
+                        false,None,None,None,Some(padding),None)
                 }else{action_with_min_width(bar,title,role,*enabled,width)};
                 if response.clicked(){
                     pressed=Some(index);
