@@ -500,6 +500,10 @@ fn inline_navigation_entries(recipient:&serde_json::Value,editable:bool,freight_
     entries
 }
 // Confirmed rows reuse the worksheet grid; each dispatch origin has its own freight cell.
+fn reception_goods_scroll_key<'a>(order:Option<&'a str>,recipient:Option<&'a str>)->(&'static str,Option<&'a str>,Option<&'a str>){
+    ("reception-goods",order,recipient)
+}
+
 fn confirmed_freight_origins(ship:&workflow_board::ShipmentRow)->Vec<String>{
     let mut origins=Vec::<String>::new();
     if let Some(items)=ship.recipient["items"].as_array(){
@@ -717,11 +721,15 @@ struct VatDialog {
 }
 struct VatMenuMoney<'a>{
     total:[Option<i64>;3],
+    item_total:[Option<i64>;3],
+    priced_items:usize,
+    pending_items:bool,
+    pending_freight:bool,
     tax:std::collections::HashMap<(&'a str,Option<&'a str>),Option<i64>>,
     recipient_tax:std::collections::HashMap<&'a str,Option<i64>>,
 }
 impl Default for VatMenuMoney<'_>{
-    fn default()->Self{Self{total:[Some(0);3],tax:Default::default(),recipient_tax:Default::default()}}
+    fn default()->Self{Self{total:[Some(0);3],item_total:[Some(0);3],priced_items:0,pending_items:false,pending_freight:false,tax:Default::default(),recipient_tax:Default::default()}}
 }
 impl<'a> VatMenuMoney<'a>{
     fn current(line:&serde_json::Value)->Option<(i64,i64,i64)>{
@@ -730,11 +738,34 @@ impl<'a> VatMenuMoney<'a>{
     fn add(a:Option<i64>,b:Option<i64>)->Option<i64>{a?.checked_add(b?)}
     fn add_line(&mut self,rid:&'a str,id:Option<&'a str>,money:Option<(i64,i64,i64)>,tax:Option<i64>){
         self.tax.insert((rid,id),tax);
-        for (total,amount) in self.total.iter_mut().zip([money.map(|m|m.0),tax,money.map(|m|m.2)]){
+        let amounts=[money.map(|m|m.0),tax,money.map(|m|m.2)];
+        for (total,amount) in self.total.iter_mut().zip(amounts){
             *total=Self::add(*total,amount);
         }
+        if id.is_some(){
+            if money.is_some(){
+                self.priced_items+=1;
+                for (total,amount) in self.item_total.iter_mut().zip(amounts){
+                    *total=Self::add(*total,amount);
+                }
+            }else{self.pending_items=true;}
+        }else if money.is_none(){self.pending_freight=true;}
     }
-    fn show(amount:Option<i64>)->String{amount.map(display_format::display_won).unwrap_or_else(||"—".into())}
+    fn summary(&self)->([Option<i64>;3],Option<&'static str>){
+        if self.priced_items>0 && (self.pending_items||self.pending_freight){
+            let note=match (self.pending_items,self.pending_freight){
+                (false,true)=>"운임 미확정: 품목 소계",
+                (true,true)=>"품목과 운임 미확정: 금액이 확인된 품목 소계",
+                (true,false)=>"일부 품목 미확정: 금액이 확인된 품목 소계",
+                _=>unreachable!(),
+            };
+            (self.item_total,Some(note))
+        }else{
+            let note=if self.pending_items{Some("품목 금액 미확정")}
+                else if self.pending_freight{Some("운임 미확정")}else{None};
+            (self.total,note)
+        }
+    }
 }
 fn vat_rate_text(bps:i64)->String{
     if bps%100==0{format!("{}",bps/100)}
@@ -2626,6 +2657,7 @@ impl BandoEgui {
         if let Some(selection)=selection.filter(|_|keep_selected){
             let group_id=selection.group_id.clone();
             self.workflow_ui.select(selection);
+            ui_effects::reset_recipient_slide(ctx);
             if was_folded{self.workflow_ui.folded=Some(group_id);}
         }
         let active_error=(!was_active).then(||self.source_save_error.clone()).flatten();
@@ -5364,11 +5396,13 @@ fn vat_recipient_list_height(count:usize,work_area_height:f32)->f32{
                     ui.add_space(theme::SPACE_12);
                     let before_table=dialog.money_preview(&recipients,quote.as_deref(),confirmed.is_some());
                     let detail=egui::vec2(ui.available_width(),row_budget);
-                    crate::ui_layout::geometry::fixed_detached_row(
+                    let (_,detail_table)=crate::ui_layout::geometry::fixed_detached_row(
                         ui,detail,egui::Layout::top_down(egui::Align::Min),|ui|{
-                            if dialog.menu_scope!=VatScope::Partial{return;}
-                            crate::table::registry_table_reserved_rows_with_budget(
-                                ui,"reception-vat-partial-table",["청구","수취인 및 품목","부가세"],[56.0,140.0,116.0],
+                            if dialog.menu_scope!=VatScope::Partial{return None;}
+                            Some(crate::table::registry_table_reserved_rows_with_budget(
+                                ui,"reception-vat-partial-table",["청구","수취인 및 품목","부가세"],
+                                crate::table::RegistryColumns::from([56.0,140.0,116.0])
+                                    .redistribute_to([0.25,1.0,1.0],1),
                                 table_rows.len().clamp(theme::RECEPTION_VAT_LIST_MIN_VISIBLE_ROWS,theme::RECEPTION_VAT_LIST_VISIBLE_ROWS),Some(row_budget),
                                 table_rows.len(),None,|_|crate::table::RowTone::Alternating,
                                 |row_ui,[check,name_cell,tax_cell],index,area|{
@@ -5400,16 +5434,19 @@ fn vat_recipient_list_height(count:usize,work_area_height:f32)->f32{
                                                 if checked{choice.items.insert(id.to_owned());}
                                                 else{choice.items.remove(id);}
                                             }
-                                            (changed,format!("↳ {}",reception_service::item_title_ref(item)))
+                                            (changed,reception_service::item_title_ref(item).to_owned())
                                         }
                                         VatRow::Freight(rid)=>{
                                             let Some(choice)=dialog.choices.get_mut(*rid)else{return};
                                             let changed=crate::checkbox::management_table_checkbox(row_ui,check,area,
                                                 &mut choice.freight,!busy,("vat-freight",rid)).changed();
-                                            (changed,"↳ 운임".to_owned())
+                                            (changed,"운임".to_owned())
                                         }
                                     };
                                     if does_change{dialog.error=None;}
+                                    let name_cell=if matches!(&table_rows[index],VatRow::Recipient(_)){name_cell}else{
+                                        Rect::from_min_max(egui::pos2(name_cell.left()+theme::SPACE_8,name_cell.top()),name_cell.max)
+                                    };
                                     crate::table::registry_cell(row_ui,name_cell,&label,
                                         typography::ManagementTableCellRole::Text,false,("vat-caption",index));
                                     let tax=match &table_rows[index]{
@@ -5417,23 +5454,29 @@ fn vat_recipient_list_height(count:usize,work_area_height:f32)->f32{
                                         VatRow::Item(rid,item)=>before_table.tax.get(&(*rid,Some(reception_service::text(item,"id")))),
                                         VatRow::Freight(rid)=>before_table.tax.get(&(*rid,None)),
                                     }.copied().flatten();
-                                    crate::table::worksheet_money_text(
-                                        row_ui,tax_cell,&VatMenuMoney::show(tax),theme::TextState::Normal);
+                                    crate::table::worksheet_money_amount(
+                                        row_ui,tax_cell,tax,theme::TextState::Normal);
                                     if does_change{row_ui.ctx().request_repaint();}
-                                });
+                                }))
                         });
-                    let total=dialog.money_preview(&recipients,quote.as_deref(),confirmed.is_some()).total;
-                    ui.columns(3,|cells|{
-                        for ((cell,label),value) in cells.iter_mut().zip(["공급가액","부가세","청구금액"]).zip(total){
-                            cell.label(typography::field_label(label));
-                            cell.label(VatMenuMoney::show(value));
-                        }
+                    let (total,note)=dialog.money_preview(&recipients,quote.as_deref(),confirmed.is_some()).summary();
+                    crate::table::registry_summary_footer(ui,detail_table,|summary|{
+                        summary.columns(3,|cells|{
+                            for ((cell,label),value) in cells.iter_mut().zip(["공급가액","부가세","청구금액"]).zip(total){
+                                cell.label(typography::field_label(label));
+                                let width=cell.available_width();
+                                let (rect,_)=cell.shared_allocate_exact_size(egui::vec2(width,typography::METADATA_LINE_HEIGHT),egui::Sense::hover());
+                                crate::table::worksheet_money_amount(cell,rect,value,theme::TextState::Normal);
+                            }
+                        });
                     });
                     let error=dialog.error.as_deref();
+                    let status=error.or(note);
                     let status_width=ui.available_width();
+                    let ink=if error.is_some(){theme::message_ink(theme::MessageInkRole::Danger)}
+                        else{theme::text_ink(theme::TextRole::Label,theme::TextState::Normal)};
                     crate::ui_layout::fixed_status_slot(
-                        ui,status_width,typography::METADATA_LINE_HEIGHT,
-                        error,error,theme::message_ink(theme::MessageInkRole::Danger)
+                        ui,status_width,typography::METADATA_LINE_HEIGHT,status,status,ink
                     );
             });
             workspace.footer(
@@ -9604,7 +9647,7 @@ fn vat_recipient_list_height(count:usize,work_area_height:f32)->f32{
                 }
             );
             ui.scope_builder(
-                UiBuilder::new().id_salt("native-workflow-items")
+                UiBuilder::new().id_salt("details-items")
                     .aligned_max_rect(bottom_rect).layout(Layout::top_down(Align::Min)),
                 |pane|{
                     pane.restrict_shared_clip(bottom_rect);
@@ -9621,8 +9664,11 @@ fn vat_recipient_list_height(count:usize,work_area_height:f32)->f32{
                                 crate::highlight::freight_role(false,review)).clicked();
                         },|ui|{
                         crate::ui_layout::reception_docked_goods_scroll(
-                            ui,bottom_rect.height(),("native-workflow-products",ship.id.as_str()),
+                            ui,bottom_rect.height(),reception_goods_scroll_key(Some(&ship.order_id),Some(&ship.recipient_id)),
                             crate::ui_layout::ReceptionGoodsColumns{editable:true,vat:true},|contents,rail|{
+                                        let origins=confirmed_freight_origins(ship);
+                                        let single_origin=origins.len()==1;
+                                        let mut table_freight_hit=None;
                                         crate::table::inline(contents,crate::table::InlineHeader::ReceptionMoney{editable:true,rail},|contents|{
                                         if let Some(items)=ship.recipient.get("items")
                                             .and_then(serde_json::Value::as_array)
@@ -9695,16 +9741,27 @@ fn vat_recipient_list_height(count:usize,work_area_height:f32)->f32{
                                                 }
                                             }
                                         }
-                                        crate::composite_reception::reception_item_money_row(
-                                            contents,"운임","",crate::composite_reception::ReceptionLineMoney::from_native(
-                                                &ship.recipient["_freightMoney"]),[false;3],false,true);
+                                        let mut money=crate::composite_reception::ReceptionLineMoney::from_native(
+                                            &ship.recipient["_freightMoney"]);
+                                        if let Some(origin)=origins.first().filter(|_|single_origin){
+                                            if money.supply.is_none(){
+                                                money.supply=ship.display_charges.get(origin).copied().flatten();
+                                            }
+                                            let editing=self.workflow_freight_editor.as_ref().is_some_and(|editor|
+                                                editor.group_id==group.id&&editor.shipment_id==ship.id&&editor.origin==*origin);
+                                            let editable=confirmed_editable&&!ship.freight_editing_blocked
+                                                &&(!ship.collect||ship.recipient["quickDelivery"]==true)&&!editing;
+                                            let required=workflow_board::missing_freight_origin(group,ship,origin);
+                                            table_freight_hit=Some(crate::composite_reception::reception_freight_money_row_with_requirement(
+                                                contents,&ship.recipient_id,money,editable,editing,true,required));
+                                        }else{
+                                            crate::composite_reception::reception_freight_money_row(
+                                                contents,&ship.recipient_id,money,false,false,true);
+                                        }
                                         });
                                         crate::ui_layout::reception_items_to_freight_gap(contents);
-                                        // Match React WorkflowFreightRows: one editable
-                                        // amount per actual dispatch origin. The displayed
-                                        // amount is the Rust-applied value (including the
-                                        // locality multiplier), never the saved base charge.
-                                        let origins=confirmed_freight_origins(ship);
+                                        // Single-origin shipments share the draft's freight slot.
+                                        // Split shipments still expose each actual origin charge.
                                         let current_method=ship.recipient["_fulfillmentMethod"].as_str();
                                         let collect_visible=current_method!=Some("DIRECT_HANDOVER");
                                         let remote_origin=if current_method.is_some_and(|method|method!="PARCEL"){None}
@@ -9719,12 +9776,10 @@ fn vat_recipient_list_height(count:usize,work_area_height:f32)->f32{
                                             && ship.edit_allowed("recipient")
                                             && self.workflow_freight_editor.is_none()
                                             && self.confirmed_cell.is_none();
-                                        let freight_labels:Vec<_>=origins.iter().map(|origin|{
-                                            if origins.len()==1{"운임".to_owned()}
-                                            else{format!("{} 운임",crate::display_format::dispatch_location_label(&self.business_directory["settings"],origin))}
-                                        }).collect();
-                                        crate::composite_reception::reception_delivery_grid_with_freight_labels(
-                                            contents,freight_labels.iter().map(String::as_str),|contents|{
+                                        let freight_labels:Vec<_>=origins.iter().map(|origin|
+                                            format!("{} 운임",crate::display_format::dispatch_location_label(&self.business_directory["settings"],origin))
+                                        ).collect();
+                                        let render_carrier=|contents:&mut Ui|{
                                             let methods=ship.recipient["_fulfillmentMethods"].as_array().map(Vec::as_slice)
                                                 .or_else(||current_method.filter(|_|ship.recipient["_quickDeliveryEditable"]!=true).map(|_|&[][..]))
                                                 .zip(current_method).map(|(methods,current)|(methods,current,controls_editable));
@@ -9733,8 +9788,11 @@ fn vat_recipient_list_height(count:usize,work_area_height:f32)->f32{
                                                 methods,remote:remote_origin.as_ref().map(|_|(Some(remote_checked),controls_editable&&ship.recipient["quickDelivery"]!=true)),
                                             };
                                             let mut delivery=crate::composite_reception::DeliveryChange::default();
-                                            if origins.is_empty(){
-                                                delivery=crate::composite_reception::reception_delivery_options_only(contents,options);
+                                            let mut collect_changed=false;
+                                            if origins.len()<=1{
+                                                (collect_changed,delivery)=crate::composite_reception::reception_carrier_controls(
+                                                    contents,origins.first().map(|_|ship.collect),collect_visible,
+                                                    controls_editable&&!origins.is_empty(),options);
                                             }
                                             for (index,(origin,label)) in origins.iter().zip(&freight_labels).enumerate(){
                                                 let amount=self.submitted_workflow_freight.as_ref()
@@ -9750,12 +9808,20 @@ fn vat_recipient_list_height(count:usize,work_area_height:f32)->f32{
                                                     self.workflow_freight_editor.as_ref().is_some_and(|e|
                                                         e.group_id.as_str()==group.id.as_str() && e.shipment_id.as_str()==ship.id.as_str() &&
                                                         e.origin.as_str()==origin.as_str());
-                                                let freight_actions=crate::composite_reception::reception_freight_row_controls(
-                                                    contents,label,amount,collect_visible.then_some(ship.collect),
-                                                    amount_editable,collect_visible,controls_editable,(ship.freight_exempt,required_freight,editing_freight,group.is_direct_shipment(),ship.recipient["quickDelivery"]==true),
-                                                    if index==0{options}else{Default::default()}
-                                                );
-                                                if index==0{delivery=freight_actions.delivery;}
+                                                let freight_actions=if let Some(hit)=table_freight_hit.as_ref(){
+                                                    crate::composite_reception::ReceptionFreightEdit{
+                                                        amount_rect:Some(hit.rect),amount_clicked:hit.clicked(),
+                                                        amount_click_pos:hit.interact_pointer_pos(),collect_clicked:collect_changed,
+                                                        delivery:Default::default(),
+                                                    }
+                                                }else{
+                                                    crate::composite_reception::reception_freight_row_controls(
+                                                        contents,label,amount,collect_visible.then_some(ship.collect),
+                                                        amount_editable,collect_visible,controls_editable,(ship.freight_exempt,required_freight,editing_freight,group.is_direct_shipment(),ship.recipient["quickDelivery"]==true),
+                                                        if index==0{options}else{Default::default()}
+                                                    )
+                                                };
+                                                if index==0&&!single_origin{delivery=freight_actions.delivery;}
                                                 if freight_actions.amount_clicked{
                                                     workflow_freight_open=Some((
                                                         ship.id.clone(),origin.clone(),
@@ -9822,7 +9888,13 @@ fn vat_recipient_list_height(count:usize,work_area_height:f32)->f32{
                                             if let (Some(checked),Some(origin))=(quick,origins.first()){
                                                 workflow_freight_option=Some((origin.clone(),serde_json::json!({"quickDelivery":checked})));
                                             }
-                                        });
+                                        };
+                                        if origins.len()<=1{
+                                            crate::composite_reception::reception_carrier_grid(contents,render_carrier);
+                                        }else{
+                                            crate::composite_reception::reception_delivery_grid_with_freight_labels(
+                                                contents,freight_labels.iter().map(String::as_str),render_carrier);
+                                        }
                             }
                         );
                         // Whole-order billing is rendered in its own section.
@@ -10566,8 +10638,8 @@ fn vat_recipient_list_height(count:usize,work_area_height:f32)->f32{
                             ==Some(self.raw_source.as_str()));
                     let quote_index=preview.map(indexed_quote);
                     crate::ui_layout::reception_docked_goods_scroll(
-                        ui,remaining,("recognized-items",self.active_id.clone(),
-                            selected.map(|r|reception_service::text(r,"id").to_owned())),crate::ui_layout::ReceptionGoodsColumns{editable:true,vat:true},|items_ui,rail|{
+                        ui,remaining,reception_goods_scroll_key(self.active_id.as_deref(),
+                            selected.map(|r|reception_service::text(r,"id"))),crate::ui_layout::ReceptionGoodsColumns{editable:true,vat:true},|items_ui,rail|{
                                     let quote=quote_index.as_deref();
                                     let freight_vat=selected.and_then(|row|indexed_freight_vat(quote,row));
                                     crate::table::inline(items_ui,crate::table::InlineHeader::ReceptionMoney{
@@ -12917,7 +12989,7 @@ mod vat_settings_ui_tests {
             let geometry=|out:&egui::FullOutput|{
                 let panel=ctx.memory(|mem|mem.area_rect(egui::Id::new("egui-order-vat-settings"))).unwrap();
                 let rect=|label|painted_text_rects(out,label).first().expect(label).0;
-                [panel,rect("닫기"),rect("취소"),rect("적용")]
+                [panel,rect("닫기"),rect("취소"),rect("적용"),rect("공급가액"),rect("청구금액")]
             };
             let expected=geometry(&initial);
             assert!(area.contains_rect(expected[0]),"{expected:?} in {area:?}");
@@ -12927,11 +12999,53 @@ mod vat_settings_ui_tests {
                 let click=|pressed|egui::Event::PointerButton{pos:at,button:egui::PointerButton::Primary,
                     pressed,modifiers:egui::Modifiers::NONE};
                 let _=frame(vec![egui::Event::PointerMoved(at),click(true)]);
+                crate::ui_test_support::begin_component_geometry();
                 previous=frame(vec![click(false)]);
-                assert_eq!(geometry(&previous),expected,"{label} moved the popup or its actions");
+                let components=crate::ui_test_support::finish_component_geometry(screen);
+                assert_eq!(geometry(&previous),expected,"{label} moved the popup or the money summary");
                 assert_eq!(!painted_text_rects(&previous,"수취인 및 품목").is_empty(),table);
+                if table{
+                    let viewport=components.iter().find(|entry|entry.role=="reserved registry viewport").expect("VAT detail table");
+                    let footer=components.iter().find(|entry|entry.role=="registry summary footer").expect("integrated VAT summary footer");
+                    assert_eq!(viewport.rect.bottom(),footer.rect.top(),"footer must begin at the table bottom");
+                    assert_eq!((viewport.rect.left(),viewport.rect.right()),(footer.rect.left(),footer.rect.right()));
+                    assert!(expected[4].top()-footer.rect.top()>=theme::SPACE_12-1.0,
+                        "the merged footer retains internal padding");
+                }
             }
         }
+    }
+    #[test]
+    fn vat_management_shows_known_item_totals_without_claiming_pending_freight(){
+        let mut totals=VatMenuMoney::default();
+        totals.add_line("r",Some("a"),Some((2_220_000,222_000,2_442_000)),Some(222_000));
+        totals.add_line("r",Some("b"),Some((365_000,36_500,401_500)),Some(36_500));
+        totals.add_line("r",Some("c"),Some((1_180_000,118_000,1_298_000)),Some(118_000));
+        totals.add_line("r",None,None,None);
+        assert_eq!(totals.total,[None;3]);
+        assert_eq!(totals.summary(),([Some(3_765_000),Some(376_500),Some(4_141_500)],Some("운임 미확정: 품목 소계")));
+        totals.add_line("r",Some("d"),None,Some(0));
+        assert_eq!(totals.summary().0,[Some(3_765_000),Some(376_500),Some(4_141_500)]);
+        assert_eq!(totals.summary().1,Some("품목과 운임 미확정: 금액이 확인된 품목 소계"));
+    }
+    #[test]
+    fn vat_money_unit_keeps_its_anchor_for_long_zero_and_pending_amounts(){
+        use crate::ui_test_support::{test_context,painted_text_rects};
+        let ctx=test_context();
+        let out=ctx.run(egui::RawInput::default(),|ctx|{
+            egui::CentralPanel::default().show(ctx,|ui|{
+                for value in [Some(999_999_999),Some(0),None]{
+                    let (rect,_)=ui.allocate_exact_size(egui::vec2(160.0,32.0),egui::Sense::hover());
+                    crate::table::worksheet_money_amount(ui,rect,value,theme::TextState::Normal);
+                }
+            });
+        });
+        let units=painted_text_rects(&out,"원");
+        assert_eq!(units.len(),2,"pending does not display a currency unit");
+        assert_eq!(units[0].0.right(),units[1].0.right());
+        let trailing=|label|painted_text_rects(&out,label)[0].0.right();
+        assert!((trailing("999,999,999")-trailing("0")).abs()<=1.0);
+        assert!((trailing("0")-trailing(crate::input::RECEPTION_MONEY_PENDING)).abs()<=1.0);
     }
     #[test]
     fn vat_management_prefills_existing_tax_and_sends_only_the_selected_scope(){
@@ -15221,6 +15335,50 @@ mod reception_workflow_admission_integration_tests {
         assert!(app.new_reception(&ctx));
         assert!(app.workflow_ui.selection.is_none());
         assert_eq!(app.drafts.len(),3);
+    }
+
+    #[test]
+    fn order_confirmation_keeps_goods_and_carrier_in_place(){
+        use crate::ui_test_support::{painted_text_rects,test_context};
+        for width in [1440.0,1920.0]{
+            let ctx=test_context();
+            let screen=Rect::from_min_size(egui::Pos2::ZERO,Vec2::new(width,1080.0));
+            let mut app=app();
+            app.layout=layout::LayoutState::default();
+            app.page=Page::Reception;
+            let recipient=serde_json::json!({
+                "id":"r1","name":"수취인","dispatchOrigin":"FACTORY","freightCode":"010",
+                "items":[{"id":"i1","name":"test product","origin":"FACTORY","quantity":3}]
+            });
+            app.analysis=Some(reception_service::ReceptionAnalysis{
+                recognition:serde_json::json!({"recipients":[recipient.clone()]}),source_recognition:None,reference:Vec::new(),
+                client_match:serde_json::Value::Null,client_candidates:Vec::new(),
+                matched_client_name:None,chosen_client_name:None,directory_count:0,linked_spans:Vec::new(),
+            });
+            let mut board=stage_test_board();
+            board.groups[0].shipments[0].recipient=recipient;
+            let run=|app:&mut BandoEgui|ctx.run(egui::RawInput{screen_rect:Some(screen),..Default::default()},
+                |ctx|app.reception(ctx));
+            let geo=|out:&egui::FullOutput|{
+                ["품목 및 운임","공급가액","청구금액","운임","운임 결제","출고지"].map(|label|{
+                    let painted=painted_text_rects(out,label);
+                    if width<1920.0&&label=="청구금액"&&painted.is_empty(){return None;}
+                    assert_eq!(painted.len(),1,"{width}: exactly one visible {label}");
+                    Some(painted[0].0)
+                })
+            };
+            let _=run(&mut app);
+            let before=geo(&run(&mut app));
+            app.committed_draft_handoff=Some("group:draft-1".into());
+            assert!(app.finish_confirmed_draft_handoff(&board,&ctx));
+            app.workflow_snapshot=Some(Arc::new(board.clone()));
+            let _=run(&mut app);
+            assert_eq!(geo(&run(&mut app)),before,"{width}: order confirmation moved goods or freight");
+            board.groups[0].step=2;
+            board.groups[0].shipments[0].completed_step=Some(2);
+            app.workflow_snapshot=Some(Arc::new(board));
+            assert_eq!(geo(&run(&mut app)),before,"{width}: freight confirmation moved goods or freight");
+        }
     }
 
     #[test]

@@ -1466,6 +1466,7 @@ const compositeContracts = {
   "ui_layout/geometry.rs:fixed_detached_row":{".shared_allocate_exact_size":1,".new_child":1,".restrict_shared_clip":1},
   "table/mod.rs:worksheet_money_text":{".with_shared_clip":1,".text":1,"typography::management_table_money_font":1},
   "table/mod.rs:worksheet_money_field":{"input::money_field_with_unit":1},
+  "table/mod.rs:worksheet_money_amount":{"input::money_unit_left":1,".with_shared_clip":1},
   "table/mod.rs:product_variant_cell":{"control_cell":1},
   "table/mod.rs:worksheet_money_cell":{"money_editor_rects":1,"control_cell":1},
   "table/mod.rs:product_link_cell":{"control_cell":1},
@@ -1503,7 +1504,9 @@ const compositeContracts = {
   "table/mod.rs:history_amount_cell":{"history_data_text_with_state":2,"history_caption_text":1,"overflow_region_tooltip":1},
   "table/mod.rs:reception_item_layout":{"management_table_data_width":1,".shared_allocate_exact_size":1,"reception_item_columns":1},
   "table/mod.rs:reception_item_row_layout":{"reception_item_layout":1,"reception_item_text_clip":1,"highlight::item_cell_rect":1},
-  "table/mod.rs:reception_item_value":{"text_fit::cached_reception_product":1,"text_fit::reception_compact_quantity":1,"text_fit::reception_pending_money_marker":1,"paint_editable_cell_text":1},
+  "table/mod.rs:reception_item_value":{"text_fit::cached_reception_product":1,"text_fit::reception_compact_quantity":1,"paint_reception_money_value":1,"paint_editable_cell_text":1},
+  "table/mod.rs:paint_reception_money_value":{"text_fit::reception_pending_money_marker":1,"paint_reception_numeric_text":1,"paint_editable_cell_text":1},
+  "table/mod.rs:reception_charge_value":{"paint_reception_money_value":1},
   "table/mod.rs:reception_items_header_impl":{"reception_item_layout":1,"reception_item_text_clip":1,"header_finish":1},
   "freight_manager.rs:show_groups":{"table::management_data_cell":2,"table::management_category_cell":1,"table::freight_selector_cell":1,"table::freight_settings_cell":1,"status_notice::management_body_state_overlay":1,"ui_layout::freight_assignment_toolbar_slot":2},
   "freight_manager.rs:show_rates":{"table::management_data_cell":2,"table::management_membership_cell":1,"status_notice::management_body_state_overlay":1},
@@ -2042,8 +2045,9 @@ export function auditComposite(source,file,requireCalls=false,review=null,contex
     ],
     "main.rs:details_and_freight":[
       ["let cells=crate::composite_reception::reception_item_money_row(",3],
-      ["let freight_actions=crate::composite_reception::reception_freight_row_controls(",1],
-      ["crate::composite_reception::reception_freight_money_row(",2],
+      ["crate::composite_reception::reception_freight_row_controls(",1],
+      ["crate::composite_reception::reception_freight_money_row(",3],
+      ["crate::composite_reception::reception_freight_money_row_with_requirement(",1],
       ["freight_actions.amount_rect",1],["freight_actions.amount_clicked",1]
     ],
     "manual_workspace.rs:show":[
@@ -3746,13 +3750,18 @@ function auditMaximumFormHeight(source,file){
     exact("paint_form_grid_divider","{painter.rect_filled(rect,0.0,SUBTLE_BOUNDARY);}");
   }
   if(file==="popup/mod.rs"){
-    exact("section","{ modal_master_body_section ( self . ui , title , contents ) } { let content_width = self . content_width ; if self . flow . advance ( ) { let _rule = self . form . ui . scope ( | divider | { divider . apply_shared_width ( crate :: ui_layout :: geometry :: CardWidthPolicy :: Fixed , content_width ) ; ModalSectionFlow :: rule ( divider ) } ) . inner ; # [ cfg ( test ) ] crate :: ui_test_support :: record_component_geometry ( \"editor section boundary\" , _rule , self . form . ui . clip_rect ( ) , None ) ; } self . form . compact_group ( | group | { group . apply_shared_width ( crate :: ui_layout :: geometry :: CardWidthPolicy :: Fixed , content_width ) ; crate :: ui_primitives :: section_title ( group , title ) ; let grid = modal_label_grid ( group ) . expect ( \"section requires grid\" ) ; let previous = std :: mem :: take ( & mut * grid . runs . lock ( ) . expect ( \"form runs\" ) ) ; let result = contents ( group ) ; let runs = std :: mem :: replace ( & mut * grid . runs . lock ( ) . expect ( \"form runs\" ) , previous ) ; paint_modal_grid_dividers ( group , & runs ) ; # [ cfg ( test ) ] crate :: ui_test_support :: record_component_geometry ( \"editor section group\" , group . min_rect ( ) , group . clip_rect ( ) , None ) ; result } ) }");
+    exact("section","{ modal_master_body_section ( self . ui , title , contents ) } { let content_width = self . content_width ; if self . flow . advance ( ) { let _rule = self . form . ui . scope ( | divider | { divider . apply_shared_width ( crate :: ui_layout :: geometry :: CardWidthPolicy :: Fixed , content_width ) ; ModalSectionFlow :: rule ( divider ) } ) . inner ; # [ cfg ( test ) ] crate :: ui_test_support :: record_component_geometry ( \"editor section boundary\" , _rule , self . form . ui . clip_rect ( ) , None ) ; } self . form . compact_group ( | group | { group . apply_shared_width ( crate :: ui_layout :: geometry :: CardWidthPolicy :: Fixed , content_width ) ; crate :: ui_primitives :: section_title ( group , title ) ; let grid = modal_label_grid ( group ) . expect ( \"section requires grid\" ) ; let previous = std :: mem :: take ( & mut * grid . runs . lock ( ) . expect ( \"form runs\" ) ) ; let result = contents ( group ) ; let runs = std :: mem :: replace ( & mut * grid . runs . lock ( ) . expect ( \"form runs\" ) , previous ) ; paint_modal_grid_dividers ( group , & runs , theme :: MODAL_FORM_GRID_GAP ) ; # [ cfg ( test ) ] crate :: ui_test_support :: record_component_geometry ( \"editor section group\" , group . min_rect ( ) , group . clip_rect ( ) , None ) ; result } ) }");
     exact("modal_label_grid","{ ui . stack ( ) . iter ( ) . find_map ( | node | node . tags ( ) . get_downcast :: < ModalGrid > ( MODAL_LABEL_GRID_TAG ) . cloned ( ) ) }");
     exact("modal_body_pair_with_gap","{ if crate :: ui_layout :: geometry :: pair_fits ( ui . available_width ( ) , minimum_pane_width , gap ) { ui . scope ( | pair | { pair . spacing_mut ( ) . item_spacing . x = gap ; pair . columns ( 2 , | cols | { left ( & mut cols [ 0 ] , state ) ; right ( & mut cols [ 1 ] , state ) ; } ) ; } ) ; } else { left ( ui , state ) ; right ( ui , state ) ; } }");
     expect(scope("measured_form_grid"),"let right=viewport.right().min(ui.clip_rect().right());");
     exact("measured_form_grid_geometry", '{let label_width=preferred.min((body_width-theme::MODAL_FORM_GRID_GAP-minimum_control_width).max(1.0));let value_width=(body_width-label_width-theme::MODAL_FORM_GRID_GAP).max(0.0);(label_width,value_width)}');
     exact("record_modal_grid_run","{ let mut runs = grid . runs . lock ( ) . expect ( \"form runs\" ) ; if let Some ( last ) = runs . last_mut ( ) { if ( last . bounds . left ( ) - bounds . left ( ) ) . abs ( ) <= 0.5 && ( last . next_y - start_y ) . abs ( ) <= 0.5 && last . clip == clip && bounds . top ( ) >= last . bounds . top ( ) { last . bounds . max . y = last . bounds . bottom ( ) . max ( bounds . bottom ( ) ) ; last . next_y = next_y ; return ; } } runs . push ( ModalGridRun { bounds , clip , next_y } ) ; }");
-    exact("paint_modal_grid_dividers","{ for run in runs { let x = run . bounds . left ( ) + theme :: MODAL_FORM_GRID_GAP * 0.5 - theme :: SOFT_DIVIDER_WIDTH ; let rect = crate :: ui_layout :: geometry :: aligned_rect ( Rect :: from_min_size ( egui :: pos2 ( x , run . bounds . top ( ) ) , Vec2 :: new ( theme :: SOFT_DIVIDER_WIDTH , run . bounds . height ( ) ) ) ) ; let clip = run . clip . intersect ( ui . clip_rect ( ) ) ; if rect . intersect ( clip ) . is_positive ( ) { theme :: paint_form_grid_divider ( & ui . painter ( ) . with_shared_clip ( clip ) , rect ) ; # [ cfg ( test ) ] crate :: ui_test_support :: record_component_geometry ( \"editor grid divider\" , rect , clip , None ) ; } } }");
+    expect(scope("worksheet_inline_labeled_width"),"label_width+theme::RECIPIENT_LABEL_GAP+control_width");
+    expect(scope("worksheet_inline_labeled_control"),"line.spacing_mut().item_spacing.x=theme::RECIPIENT_LABEL_GAP;");
+    expect(scope("worksheet_inline_labeled_control"),"paint_modal_grid_dividers(line,&[ModalGridRun{bounds,clip:line.clip_rect(),next_y:rect.bottom()}],theme::RECIPIENT_LABEL_GAP);");
+    expect(scope("measured_form_grid"),'paint_modal_grid_dividers(form,&grid.runs.lock().expect("measured form runs"),theme::MODAL_FORM_GRID_GAP);');
+    expect(scope("worksheet_labeled_grid"),'paint_modal_grid_dividers(form,&grid.runs.lock().expect("worksheet form runs"),theme::MODAL_FORM_GRID_GAP);');
+    exact("paint_modal_grid_dividers","{ for run in runs { let x = run . bounds . left ( ) + gap * 0.5 - theme :: SOFT_DIVIDER_WIDTH ; let rect = crate :: ui_layout :: geometry :: aligned_rect ( Rect :: from_min_size ( egui :: pos2 ( x , run . bounds . top ( ) ) , Vec2 :: new ( theme :: SOFT_DIVIDER_WIDTH , run . bounds . height ( ) ) ) ) ; let clip = run . clip . intersect ( ui . clip_rect ( ) ) ; if rect . intersect ( clip ) . is_positive ( ) { theme :: paint_form_grid_divider ( & ui . painter ( ) . with_shared_clip ( clip ) , rect ) ; # [ cfg ( test ) ] crate :: ui_test_support :: record_component_geometry ( \"editor grid divider\" , rect , clip , None ) ; } } }");
     exact("modal_section_stack",  '{let grid=modal_label_grid(ui).expect("modal section stack requires a measured form");ui.scope(|form|{modal_master_controlled_spacing(form);let bounds=form.available_rect_before_wrap();let right=grid.right;let content_width=(bounds.right().min(right)-bounds.left()).max(1.0);let result=contents(&mut ModalSectionStack{form:ModalFormStack{ui:form},flow:ModalSectionFlow::default(),content_width,animate_new_question:false});#[cfg(test)] crate::ui_test_support::record_component_geometry("editor section stack",Rect::from_min_max(bounds.min,egui::pos2(bounds.right(),form.min_rect().bottom())),form.clip_rect(),None);result}).inner}' );
     exact("modal_grid_row","{ let grid = modal_label_grid ( ui ) . expect ( \"modal grid row requires section stack\" ) ; let width = grid . label_width ; render_modal_labeled_row ( ui , label , width , Some ( grid ) , control ) }");
     exact("measured_labeled_row",'{let label=label.into();let grid=modal_label_grid(ui);let label_width=if grid.is_none(){measured_form_label_width(ui.ctx(),[label.caption()],label.has_required_gutter()).min((ui.available_width()-theme::SPACE_12-minimum_control_width).max(1.0))}else{0.0};render_modal_labeled_row(ui,label,label_width,grid,control)}');
@@ -3797,8 +3806,9 @@ function maximumFormHeightSelfTest(root){
     ["settings_layout.rs","theme::ACTION_STANDARD_HEIGHT.max(theme::INPUT_HEIGHT)+theme::SPACING","theme::ACTION_STANDARD_HEIGHT+theme::SPACING"],
     ["theme.rs","pub const MODAL_FORM_GRID_GAP:f32=SPACE_24;","pub const MODAL_FORM_GRID_GAP:f32=SPACE_12;"],
     ["theme.rs","painter.rect_filled(rect,0.0,SUBTLE_BOUNDARY);","painter.rect_filled(rect,0.0,Color32::from_gray(80));"],
-    ["popup/mod.rs","paint_modal_grid_dividers(group,&runs);",""],
-    ["popup/mod.rs","let x=run.bounds.left()+theme::MODAL_FORM_GRID_GAP*0.5-theme::SOFT_DIVIDER_WIDTH;","let x=run.bounds.left()+theme::MODAL_FORM_GRID_GAP;"],
+    ["popup/mod.rs","paint_modal_grid_dividers(group,&runs,theme::MODAL_FORM_GRID_GAP);",""],
+    ["popup/mod.rs","let x=run.bounds.left()+gap*0.5-theme::SOFT_DIVIDER_WIDTH;","let x=run.bounds.left()+gap;"],
+    ["popup/mod.rs","next_y:rect.bottom()}],theme::RECIPIENT_LABEL_GAP);","next_y:rect.bottom()}],theme::MODAL_FORM_GRID_GAP);"],
     ["popup/mod.rs","record_modal_grid_run(&grid,bounds,clip,start_y,ui.cursor().top());",""],
     ["popup/mod.rs","let right=viewport.right().min(ui.clip_rect().right());","let right=viewport.right();"],
     ["popup/mod.rs","grid.right.min(ui.available_rect_before_wrap().right()).min(ui.clip_rect().right())","ui.available_rect_before_wrap().right()"],
@@ -4849,7 +4859,7 @@ function auditRegistryInputContracts(sources,onlyFile=null){
     ['contact_label("휴대폰")',1],['contact_label("전화")',1]
   ]);
   check("composite_reception.rs","reception_recipient_fields_with_search",[
-    ["recipient_read_field(",3],["crate::input::compact_text_field(line,&mut base,width,false)",1],["delivery_contact_row(",1],["worksheet_labeled_grid(",1],
+    ["recipient_read_field(",3],["crate::input::reception_party_text_field(line,&mut base,width,false,false)",1],["delivery_contact_row(",1],["worksheet_labeled_grid(",1],
     ["active.role(",0],["active.editor_owns(",0]
   ]);
   check("main.rs","details_and_freight",[

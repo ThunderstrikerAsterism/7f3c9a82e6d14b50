@@ -429,7 +429,12 @@ pub(crate) fn reception_freight_table_row(
 pub(crate) fn reception_freight_money_row(
     ui:&mut Ui,id:&str,values:ReceptionLineMoney,editable:bool,editing:bool,remove_slot:bool,
 )->Response{
-    let active=crate::highlight::FieldHighlights::new([false;3],[false;3],[false,false,editing]);
+    reception_freight_money_row_with_requirement(ui,id,values,editable,editing,remove_slot,false)
+}
+pub(crate) fn reception_freight_money_row_with_requirement(
+    ui:&mut Ui,id:&str,values:ReceptionLineMoney,editable:bool,editing:bool,remove_slot:bool,required:bool,
+)->Response{
+    let active=crate::highlight::FieldHighlights::new([false;3],[false,false,required],[false,false,editing]);
     let cells=reception_item_money_row(ui,"운임","",values,active,false,remove_slot);
     let text=values.supply.map(crate::display_format::display_won)
         .unwrap_or_else(||RECEPTION_MONEY_PENDING.to_owned());
@@ -839,6 +844,30 @@ mod delivery_layout_tests{
         }
     }
     #[test]
+    fn reception_item_and_freight_money_use_identical_pending_glyphs(){
+        use crate::ui_test_support::{painted_text_rects,test_context};
+        let ctx=test_context();
+        let draw=ctx.run(egui::RawInput::default(),|ctx|{
+            egui::CentralPanel::default().show(ctx,|ui|{
+                ui.set_width(600.0);
+                reception_item_money_row(ui,"test-item","3개",ReceptionLineMoney::default(),[false;3],false,true);
+                reception_freight_money_row(ui,"freight",ReceptionLineMoney::default(),false,false,true);
+            });
+        });
+        let marks=painted_text_rects(&draw,RECEPTION_MONEY_PENDING);
+        assert_eq!(marks.len(),6);
+        let first=marks[0].0;
+        for group in marks.chunks_exact(3){
+            for (rect,_) in group{
+                assert_eq!(rect.size(),first.size());
+                assert_eq!(rect.center().y,group[0].0.center().y,"{group:?}");
+            }
+        }
+        for (a,b) in marks[..3].iter().zip(&marks[3..]){
+            assert_eq!(a.0.right(),b.0.right());
+        }
+    }
+    #[test]
     fn delivery_contacts_show_complete_numbers_with_shared_rules(){
         for width in [609.0,615.0,760.0]{
             let ctx=test_context();
@@ -877,6 +906,16 @@ mod delivery_layout_tests{
                 let main=rules.iter().max_by(|a,b|a.height().total_cmp(&b.height())).unwrap();
                 assert!(main.height()>theme::INPUT_HEIGHT*3.0);
                 assert_eq!(rules.iter().filter(|r|(r.height()-theme::INPUT_HEIGHT).abs()<1.0).count(),2);
+                for text in ["010-1111-2222","010-3333-4444"]{
+                    let number=painted_text_rects(&drawn,text)[0].0.center();
+                    let input=traced.iter().filter(|entry|entry.role=="input"&&entry.rect.contains(number))
+                        .min_by(|a,b|a.rect.area().total_cmp(&b.rect.area())).expect("contact input").rect;
+                    let rule=rules.iter().filter(|rule|(rule.height()-theme::INPUT_HEIGHT).abs()<1.0
+                        &&rule.center().x<input.center().x)
+                        .max_by(|a,b|a.center().x.total_cmp(&b.center().x)).expect("contact divider");
+                    assert!(input.left()-rule.right()>=theme::SOFT_DIVIDER_WIDTH,
+                        "{width} sender={sender}, {text}: divider {rule:?}, input {input:?}");
+                }
                 for text in ["팔렬고등학교","010-1111-2222","010-3333-4444","휴대폰","전화","기본주소","상세주소",if sender{"적용 기준"}else{"메시지"}]{
                     let rects=painted_text_rects(&drawn,text);
                     assert!(rects.iter().any(|(r,clip)|r.left()>=clip.left()-0.5&&r.right()<=clip.right()+0.5),

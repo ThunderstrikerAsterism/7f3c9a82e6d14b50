@@ -1202,7 +1202,7 @@ impl ModalSectionStack<'_>{
             let previous=std::mem::take(&mut *grid.runs.lock().expect("form runs"));
             let result=contents(group);
             let runs=std::mem::replace(&mut *grid.runs.lock().expect("form runs"),previous);
-            paint_modal_grid_dividers(group,&runs);
+            paint_modal_grid_dividers(group,&runs,theme::MODAL_FORM_GRID_GAP);
             #[cfg(test)]
             crate::ui_test_support::record_component_geometry(
                 "editor section group",group.min_rect(),group.clip_rect(),None);
@@ -1261,7 +1261,7 @@ pub(crate) fn measured_form_grid<R>(
     );
     ui.scope_builder(builder,|form|{
         let result=contents(form);
-        paint_modal_grid_dividers(form,&grid.runs.lock().expect("measured form runs"));
+        paint_modal_grid_dividers(form,&grid.runs.lock().expect("measured form runs"),theme::MODAL_FORM_GRID_GAP);
         result
     }).inner
 }
@@ -1286,9 +1286,9 @@ fn record_modal_grid_run(grid:&ModalGrid,bounds:Rect,clip:Rect,start_y:f32,next_
     runs.push(ModalGridRun{bounds,clip,next_y});
 }
 
-fn paint_modal_grid_dividers(ui:&Ui,runs:&[ModalGridRun]){
+fn paint_modal_grid_dividers(ui:&Ui,runs:&[ModalGridRun],gap:f32){
     for run in runs{
-        let x=run.bounds.left()+theme::MODAL_FORM_GRID_GAP*0.5-theme::SOFT_DIVIDER_WIDTH;
+        let x=run.bounds.left()+gap*0.5-theme::SOFT_DIVIDER_WIDTH;
         let rect=crate::ui_layout::geometry::aligned_rect(Rect::from_min_size(
             egui::pos2(x,run.bounds.top()),Vec2::new(theme::SOFT_DIVIDER_WIDTH,run.bounds.height())));
         let clip=run.clip.intersect(ui.clip_rect());
@@ -1862,7 +1862,7 @@ pub(crate) fn worksheet_labeled_grid<R>(
     ui.scope_builder(builder,|form|{
         modal_form_row_spacing(form);
         let result=contents(form);
-        paint_modal_grid_dividers(form,&grid.runs.lock().expect("worksheet form runs"));
+        paint_modal_grid_dividers(form,&grid.runs.lock().expect("worksheet form runs"),theme::MODAL_FORM_GRID_GAP);
         result
     }).inner
 }
@@ -1903,7 +1903,7 @@ pub(crate) fn worksheet_inline_labeled_control<'a,R>(
     line.spacing_mut().item_spacing.x=spacing;
     let result=control(line);
     let bounds=Rect::from_min_max(rect.right_top(),rect.right_bottom());
-    paint_modal_grid_dividers(line,&[ModalGridRun{bounds,clip:line.clip_rect(),next_y:rect.bottom()}]);
+    paint_modal_grid_dividers(line,&[ModalGridRun{bounds,clip:line.clip_rect(),next_y:rect.bottom()}],theme::RECIPIENT_LABEL_GAP);
     result
 }
 

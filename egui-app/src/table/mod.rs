@@ -655,6 +655,35 @@ pub(crate) fn received_file_table<'a>(
     chosen
 }
 
+/// An optional detail table and its totals form one frame. Only the body
+/// scrolls; the reserved summary remains in the same place without detail.
+pub(crate) fn registry_summary_footer(ui:&mut Ui,table:Option<Rect>,draw:impl FnOnce(&mut Ui)){
+    let width=ui.available_width().floor();
+    let height=typography::METADATA_LINE_HEIGHT*2.0+theme::SPACE_12*2.0;
+    crate::ui_layout::geometry::fixed_detached_row(
+        ui,egui::vec2(width,height),egui::Layout::top_down(Align::Min),|summary|{
+            let slot=summary.max_rect();
+            if let Some(table)=table{
+                let rect=Rect::from_min_max(egui::pos2(table.left(),table.bottom()),
+                    egui::pos2(table.right(),slot.bottom()));
+                let painter=summary.painter();
+                painter.rect_filled(rect,0.0,theme::management_table_row_fill(1));
+                let edge=theme::SOFT_DIVIDER_WIDTH;
+                for x in [rect.left(),rect.right()-edge]{
+                    theme::paint_management_table_rule(painter,Rect::from_min_size(
+                        egui::pos2(x,rect.top()),egui::vec2(edge,rect.height())),theme::TableRule::Column);
+                }
+                paint_management_table_row_rule(painter,rect);
+                #[cfg(test)]
+                crate::ui_test_support::record_component_geometry("registry summary footer",rect,summary.clip_rect(),None);
+            }
+            let padding=egui::vec2(theme::SPACE_8,theme::SPACE_12);
+            let inner=slot.shrink2(padding);
+            let mut body=summary.new_child(egui::UiBuilder::new().aligned_max_rect(inner));
+            draw(&mut body);
+        });
+}
+
 pub(crate) fn registry_cell(ui:&Ui,rect:Rect,value:&str,role:typography::ManagementTableCellRole,
     center:bool,id:impl std::hash::Hash){
     crate::table::paint_management_text_cell(ui,rect.shrink2(Vec2::new(theme::SPACE_8,0.0)),
@@ -1830,19 +1859,14 @@ pub(crate) fn reception_item_value(
     let visible_product=(index==0).then(||crate::text_fit::cached_reception_product(
         ui,text,(clip.width()-0.5).max(0.0),&font,color));
     let label=visible_product.as_deref().unwrap_or(row_text);
-    let y_adjust=if index==2&&crate::text_fit::reception_pending_money_marker(label){
-        -typography::DATA_NUMERIC_GLYPH_OFFSET_Y
-    }else{0.0};
     let ink=ink_override.unwrap_or(color);
-    let unit=match index{1=>"개",2=>"원",_=>""};
-    if !unit.is_empty(){
-        if let Some(digits)=label.strip_suffix(unit){
-            let kind=if index==1{crate::input::ReceptionNumericCell::Quantity}
-                else{crate::input::ReceptionNumericCell::Money};
-            return paint_reception_numeric_text(ui,geometry.cells[index],kind,unit,digits,font,ink);
+    if index==2{return paint_reception_money_value(ui,geometry.cells[index],clip,label,ink);}
+    if index==1{
+        if let Some(digits)=label.strip_suffix("개"){
+            return paint_reception_numeric_text(ui,geometry.cells[index],crate::input::ReceptionNumericCell::Quantity,"개",digits,font,ink);
         }
     }
-    paint_editable_cell_text(ui,clip,label,text,font,ink,index!=0,y_adjust)
+    paint_editable_cell_text(ui,clip,label,text,font,ink,index!=0,0.0)
 }
 
 fn paint_reception_numeric_text(
@@ -1919,14 +1943,25 @@ fn reception_items_header_impl(ui:&mut Ui,remove_slot:bool,with_vat:bool,all:Opt
     rect
 }
 
-pub(crate) fn reception_charge_value(ui:&Ui,cell:Rect,amount:Option<i64>){
-    let cell=cell.shrink2(egui::vec2(theme::SPACE_8,0.0));
-    let label=amount.map(crate::display_format::display_won).unwrap_or_else(||"–".into());
+fn paint_reception_money_value(ui:&Ui,cell:Rect,clip:Rect,label:&str,ink:Color32)->bool{
     let font=typography::data_value_font(typography::DataValueKind::Money,typography::DataValueContext::Reception);
+    if let Some(digits)=label.strip_suffix("원"){
+        return paint_reception_numeric_text(ui,cell,crate::input::ReceptionNumericCell::Money,"원",digits,font,ink);
+    }
+    let pending=crate::text_fit::reception_pending_money_marker(label);
+    let label=if pending{crate::input::RECEPTION_MONEY_PENDING}else{label};
+    let dy=if pending{-typography::DATA_NUMERIC_GLYPH_OFFSET_Y}else{0.0};
+    paint_editable_cell_text(ui,clip,label,label,font,ink,true,dy)
+}
+
+pub(crate) fn reception_charge_value(ui:&Ui,cell:Rect,amount:Option<i64>){
+    let clip=cell.shrink2(egui::vec2(theme::SPACE_8,0.0));
+    let label=amount.map(crate::display_format::display_won)
+        .unwrap_or_else(||crate::input::RECEPTION_MONEY_PENDING.to_owned());
     let ink=theme::text_ink(theme::TextRole::Value,theme::TextState::Normal);
-    paint_editable_cell_text(ui,cell,&label,&label,font,ink,true,0.0);
+    paint_reception_money_value(ui,cell,clip,&label,ink);
     #[cfg(test)]
-    crate::ui_test_support::record_component_geometry("reception charge value",cell,ui.clip_rect(),None);
+    crate::ui_test_support::record_component_geometry("reception charge value",clip,ui.clip_rect(),None);
 }
 
 /// Use the actual laid-out glyph box for all value cells.
@@ -2222,6 +2257,21 @@ pub(crate) fn worksheet_money_text(ui:&Ui,rect:Rect,text:&str,state:theme::TextS
         typography::management_table_money_font(),
         typography::management_table_cell_color_with_state(typography::ManagementTableCellRole::Money,state)
     );
+}
+/// Numeric readouts reserve the same trailing won anchor for every digit count.
+pub(crate) fn worksheet_money_amount(ui:&Ui,rect:Rect,value:Option<i64>,state:theme::TextState){
+    let painter=ui.painter().with_shared_clip(rect.intersect(ui.clip_rect()));
+    let font=typography::management_table_money_font();
+    let ink=typography::management_table_cell_color_with_state(typography::ManagementTableCellRole::Money,state);
+    let unit=painter.layout_no_wrap("원".to_owned(),font.clone(),ink);
+    let unit_left=crate::input::money_unit_left(rect.right(),WORKSHEET_MONEY_TRAILING_INSET,unit.size().x);
+    let number=value.map(crate::display_format::display_money_number).unwrap_or_else(||crate::input::RECEPTION_MONEY_PENDING.to_owned());
+    painter.text(
+        egui::pos2(unit_left-crate::input::RECEPTION_MONEY_UNIT_GAP,rect.center().y),
+        egui::Align2::RIGHT_CENTER,number,font,ink);
+    if value.is_some(){
+        painter.galley(egui::pos2(unit_left,rect.center().y-unit.size().y/2.0),unit,ink);
+    }
 }
 pub(crate) fn worksheet_money_field(ui:&mut Ui,value:&mut String)->egui::Response{
     crate::input::money_field_with_unit(ui,value,true,"원",

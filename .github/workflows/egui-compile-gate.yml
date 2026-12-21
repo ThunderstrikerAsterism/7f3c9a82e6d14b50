@@ -445,6 +445,8 @@ jobs:
             'ui_regressions::general_screen_geometry_tests::',
             'settings_view::settings_vat::tests::',
             'vat_settings_ui_tests::',
+            'reception_workflow_admission_integration_tests::order_confirmation_keeps_goods_and_carrier_in_place',
+            'composite_reception::delivery_layout_tests::',
             'ui_regressions::reception_state_layout_invariance_tests::',
             'ui_regressions::result_viewport_invariance_tests::',
             'ui_test_support::highlight_invariance_detector_tests::',
