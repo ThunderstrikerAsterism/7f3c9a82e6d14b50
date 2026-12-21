@@ -67,10 +67,20 @@ pub(crate) fn write_legacy_directory_upgrade(conn:&mut Connection,before:&Value,
         a.iter().filter(|(key,_)|!allowed.contains(&key.as_str())).eq(
             b.iter().filter(|(key,_)|!allowed.contains(&key.as_str())))
     };
+    use crate::settings_commands::december_bando_migration::{HISTORICAL_CHANNELS,
+        historical_channel_upgrade};
+    if current["settings"].get(HISTORICAL_CHANNELS)!=state["settings"].get(HISTORICAL_CHANNELS){
+        let mut directory=state["settings"].clone();
+        directory.as_object_mut().ok_or("Invalid migration directory")?.remove(HISTORICAL_CHANNELS);
+        if current["settings"].get(HISTORICAL_CHANNELS).is_some()||
+            historical_channel_upgrade(&directory,&current["orders"]).as_ref()!=state["settings"].get(HISTORICAL_CHANNELS){
+            return Err("과거 주문의 판매 경로 이관 결과가 일치하지 않습니다.".into());
+        }
+    }
     if !unchanged_except(&current,&state,&["settings","shipping","products"])||
         !unchanged_except(&current["settings"],&state["settings"],
             &["senderProfiles","businessProfiles","salesChannels","priceTiers",
-              "legacySalesRoutesMigrated","dispatchLocations"])||
+              "legacySalesRoutesMigrated","dispatchLocations",HISTORICAL_CHANNELS])||
         !unchanged_except(&current["shipping"],&state["shipping"],&["amountTariffs"]){
         return Err("자동이관 대상 외 업무 데이터는 변경할 수 없습니다.".into());
     }

@@ -428,7 +428,7 @@ pub fn complete_edited_legacy_sender(settings:&mut Value,changes:&Map<String,Val
 /// with missing required references. An existing row or name collision is
 /// never replaced or interpreted as an implicit mapping.
 #[path = "december_bando_migration.rs"]
-mod december_bando_migration;
+pub(crate) mod december_bando_migration;
 
 pub fn december_bando_pending_account_route(settings:&Value)->Option<&Value>{
     december_bando_migration::pending_account_route(settings)
@@ -782,6 +782,7 @@ pub fn legacy_directory_upgrade_needed(settings:&Value)->bool{
     settings["legacySalesRoutesMigrated"]!=true||legacy_location_upgrade_needed(settings)||direct_handover_upgrade_needed(settings)||
         (legacy_sender(settings).is_none()&&
             crate::rules::sender_profile::sender_complete(&crate::rules::sender_profile::legacy_sender_row(settings)))||
+        december_bando_migration::historical_channel_upgrade_needed(settings)||
         legacy_price_recovery_candidate(settings)||legacy_scoped_membership_candidate(settings)||
         dispatch_list(&settings["salesChannels"]).iter().any(|row|
             crate::rules::sales_channel_policy::pending_legacy_intake_route(row).is_some()||
@@ -881,7 +882,8 @@ pub fn migrate_legacy_sales_routes(conn:&mut Connection,backup_base:&std::path::
     }else{None};
     if settings.is_object()&&settings["legacySalesRoutesMigrated"]==true&&
         !legacy_location_upgrade_needed(settings)&&!direct_handover_upgrade_needed(settings)&&
-        legacy_sender_registry_upgrade(settings).is_none()&&!pending_legacy_metadata_change(&metadata)&&proof.is_none(){
+        legacy_sender_registry_upgrade(settings).is_none()&&!pending_legacy_metadata_change(&metadata)&&proof.is_none()&&
+        !december_bando_migration::historical_channel_upgrade_needed(settings){
         return Ok(false);
     }
     let before=crate::read_v2_snapshot(conn)?;
@@ -919,6 +921,10 @@ pub fn migrate_legacy_sales_routes(conn:&mut Connection,backup_base:&std::path::
         prepared.as_ref().is_some_and(|next|direct_handover_upgrade_needed(&next["settings"])){
         let next=prepared.get_or_insert_with(||before.clone());
         repair_direct_handover_settings(&mut next["settings"])?;
+    }
+    let directory=prepared.as_ref().unwrap_or(&before);
+    if let Some(linked)=december_bando_migration::historical_channel_upgrade(&directory["settings"],&before["orders"]){
+        prepared.get_or_insert_with(||before.clone())["settings"][december_bando_migration::HISTORICAL_CHANNELS]=linked;
     }
     let Some(next)=prepared.filter(|next|next!=&before)else{return Ok(false);};
     validate_business_directory(&next["settings"])?;
@@ -2038,7 +2044,10 @@ fn channel_usage_counts(state:&Value,id:&str,working_refs:&[Value])->[usize;2]{
     let orders=dispatch_list(&state["orders"]);
     [orders.iter().filter(|o|o["salesChannelId"].as_str()==Some(id)&&dispatch_text(o,"confirmedAt").is_empty()&&o["deletedAt"].is_null()).count()
         +working_directory_reference_count(state,working_refs,"salesChannelId",id),
-        orders.iter().filter(|o|channel_record_reference(o,id)).count()
+        orders.iter().filter(|o|channel_record_reference(o,id)||
+            (dispatch_text(o,"salesChannelId").trim().is_empty()&&
+                state["settings"][december_bando_migration::HISTORICAL_CHANNELS]
+                    [dispatch_text(o,"id")].as_str()==Some(id))).count()
             +["queue","exports","workflow","factoryReplies","sourceLinks","products","productMappings","variantMappings"].iter()
                 .filter(|key|channel_record_reference(&state[**key],id)).count()]
 }

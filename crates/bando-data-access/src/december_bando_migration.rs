@@ -105,6 +105,64 @@ pub(super) fn pending_account_route(settings:&Value)->Option<&Value>{
     rows.next().is_none().then_some(row)
 }
 
+
+/// Historical reporting attribution is not the policy-bearing order salesChannelId.
+pub(crate) const HISTORICAL_CHANNELS:&str="decemberBandoHistoricalOrderChannels";
+
+fn reporting_routes(settings:&Value)->Option<(&str,[&str;3])>{
+    use crate::rules::sales_channel_policy::{legacy_scoped_intake_id,LEGACY_DIRECT_ROUTE};
+    let owner=legacy_bando_stand_owner(settings)?;
+    let channels=dispatch_list(&settings["salesChannels"]);
+    let find=|slot:&str,kind:&str,caption:&str|{
+        let basic=legacy_intake_id(slot);
+        let scoped=legacy_scoped_intake_id("BANDOSTAND",slot);
+        let mut matching=channels.iter().filter(|row|{
+            let id=dispatch_text(row,"id");
+            (id==basic||scoped.as_deref()==Some(id))&&row["legacyIntakeRoute"]==slot&&
+                row["policy"]["orderType"]==kind&&row["name"]==caption
+        });
+        let row=matching.next()?;
+        if matching.next().is_some()||row["businessId"]!=owner{return None;}
+        Some(dispatch_text(row,"id"))
+    };
+    Some((owner,[find("AGENCY","AGENCY","대리발송")?,
+        find("DEALER","DEALER","대리점 납품")?,
+        find(LEGACY_DIRECT_ROUTE,"RETAIL","직접발송")?]))
+}
+
+pub(super) fn historical_channel_upgrade_needed(settings:&Value)->bool{
+    settings.get(HISTORICAL_CHANNELS).is_none()&&reporting_routes(settings).is_some()
+}
+
+pub(crate) fn historical_channel_upgrade(settings:&Value,orders:&Value)->Option<Value>{
+    if !historical_channel_upgrade_needed(settings){return None;}
+    let (owner,ids)=reporting_routes(settings)?;
+    let mut linked=serde_json::Map::new();
+    for order in dispatch_list(orders){
+        if !dispatch_text(order,"salesChannelId").trim().is_empty()||
+            !dispatch_text(order,"salesChannelName").trim().is_empty()||
+            dispatch_text(order,"confirmedAt").is_empty()||!order["deletedAt"].is_null()||
+            order.pointer("/confirmationSnapshot/data/salesChannelId").and_then(Value::as_str)
+                .is_some_and(|id|!id.trim().is_empty())||
+            order.pointer("/confirmationSnapshot/salesChannelTerms").is_some(){
+            continue;
+        }
+        let business=dispatch_text(order,"businessId").trim();
+        if !business.is_empty()&&business!=owner{continue;}
+        // No old marketplace receipts are inferred from the transaction type.
+        let channel=dispatch_text(order,"channel").trim();
+        if !matches!(channel,""|"카카오톡"|"문자"|"전화"|"대면"|"종이 발주서"|"이메일"){continue;}
+        let index=match dispatch_text(order,"orderType"){
+            "AGENCY"=>0,"DEALER"=>1,
+            "RETAIL" if order["directShipmentVersion"]==1=>2,
+            _=>continue,
+        };
+        let id=dispatch_text(order,"id");
+        if !id.is_empty(){linked.insert(id.to_owned(),json!(ids[index]));}
+    }
+    Some(Value::Object(linked))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -121,6 +179,28 @@ mod tests {
         if ambiguous{old["settings"]["brandAccounts"]["BANDOMALL"]=json!("other");}
         repair_legacy_location_capabilities(&mut old).unwrap();
         old
+    }
+
+    #[test]
+    fn historical_report_attribution_leaves_order_evidence_and_unknowns_intact(){
+        let old=fixture(false);
+        let next=prepare_legacy_sales_routes(&old).unwrap().unwrap();
+        let mut settings=next["settings"].clone();
+        let orders=json!([
+            {"id":"agency","confirmedAt":"2026-12-04","channel":"카카오톡","orderType":"AGENCY","total":12500},
+            {"id":"dealer","confirmedAt":"2026-12-04","orderType":"DEALER","accountId":"other"},
+            {"id":"draft","orderType":"AGENCY"},
+            {"id":"deleted","confirmedAt":"2026-12-04","deletedAt":"2026-12-05","orderType":"AGENCY"},
+            {"id":"mall","confirmedAt":"2026-12-04","channel":"반도몰","orderType":"AGENCY"},
+            {"id":"assigned","confirmedAt":"2026-12-04","salesChannelId":"already","orderType":"AGENCY"},
+            {"id":"frozen","confirmedAt":"2026-12-04","confirmationSnapshot":{"salesChannelTerms":{}},"orderType":"AGENCY"}
+        ]);
+        let untouched=orders.clone();
+        let index=historical_channel_upgrade(&settings,&orders).unwrap();
+        assert_eq!(index,json!({"agency":"legacy-intake:BANDOSTAND:AGENCY","dealer":"legacy-intake:BANDOSTAND:DEALER"}));
+        settings[HISTORICAL_CHANNELS]=index;
+        assert!(historical_channel_upgrade(&settings,&orders).is_none());
+        assert_eq!(orders,untouched);
     }
 
     #[test]

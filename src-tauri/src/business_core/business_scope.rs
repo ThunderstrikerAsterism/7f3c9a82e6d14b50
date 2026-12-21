@@ -20,10 +20,30 @@ impl<'a> Scope<'a>{
         Ok(Self{business:id("businessId")?,channel:id("salesChannelId")?})
     }
     pub(super) fn active(self)->bool{self.business.is_some()||self.channel.is_some()}
-    pub(super) fn matches(self,order:&Value)->bool{
+    pub(super) fn matches(self,state:&Value,order:&Value)->bool{
         self.business.is_none_or(|id|order["businessId"].as_str().unwrap_or("")==id)
-            && self.channel.is_none_or(|id|order["salesChannelId"].as_str().unwrap_or("")==id)
+            && self.channel.is_none_or(|id|historical_scope_channel(state,order)==id)
     }
+}
+
+/// Modern identity always wins. The legacy index is read exclusively for reports.
+fn historical_scope_channel<'a>(state:&'a Value,order:&'a Value)->&'a str{
+    order["salesChannelId"].as_str().filter(|id|!id.trim().is_empty())
+        .or_else(||order["id"].as_str().and_then(|id|
+            state["settings"]["decemberBandoHistoricalOrderChannels"][id].as_str()))
+        .unwrap_or("")
+}
+
+#[cfg(test)]
+#[test]
+fn historical_report_links_do_not_override_confirmed_order_identity(){
+    let state=serde_json::json!({"settings":{"decemberBandoHistoricalOrderChannels":{"old":"agency","new":"agency"}}});
+    let order=serde_json::json!({"id":"old","orderType":"AGENCY","confirmedAt":"2026-12-01"});
+    let modern=serde_json::json!({"id":"new","salesChannelId":"dealer"});
+    let scope=Scope{channel:Some("agency"),business:None};
+    assert!(scope.matches(&state,&order));
+    assert!(!scope.matches(&state,&modern));
+    assert!(order.get("salesChannelId").is_none());
 }
 
 /// Read-only label for a retail order. A scoped order must not inherit the

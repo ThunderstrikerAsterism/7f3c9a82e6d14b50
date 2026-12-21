@@ -151,7 +151,7 @@ pub(super) fn list(state:&Value,query:&str,date:&str)->Result<Value,String>{
 pub(super) fn list_scoped(state:&Value,query:&str,date:&str,
     scope:super::business_scope::Scope<'_>)->Result<Value,String>{
     list_filtered(state,query,|order|{
-        if !scope.matches(order){return false}
+        if !scope.matches(state,order){return false}
         if date.is_empty(){return true}
         let day=if has_value(field(order,"confirmedAt")){
             str_field(order,"confirmedAt")
@@ -282,7 +282,7 @@ pub(super) fn list_view_range_scoped(
     let result=match basis {
         "RECEPTION"=>{
             list_filtered(state,query,|order|{
-                if !scope.matches(order){return false}
+                if !scope.matches(state,order){return false}
                 if from.is_empty() && to.is_empty(){return true}
                 let date=if has_value(field(order,"confirmedAt")){
                     str_field(order,"confirmedAt")
@@ -309,7 +309,7 @@ pub(super) fn list_view_range_scoped(
                     .is_some_and(|g|has_value(field(g,"deletedAt"))))
                 .map(|ship|str_field(ship,"orderId")).collect::<HashSet<_>>();
             list_filtered(state,query,|order|{
-                scope.matches(order) && paid_orders.contains(str_field(order,"id"))
+                scope.matches(state,order) && paid_orders.contains(str_field(order,"id"))
             })?
         }
         _=>return Err("지원하지 않는 주문 내역 날짜 조회 기준입니다.".into())

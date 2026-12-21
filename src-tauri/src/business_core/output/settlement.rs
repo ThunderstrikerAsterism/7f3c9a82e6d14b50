@@ -98,7 +98,7 @@ fn receipt_rows(state: &Value, date: &str, scope:super::business_scope::Scope<'_
     // Bank-day cash is independent of the selected order reception day.
     // Only explicit shipment -> persisted order links can allocate cash to a scope.
     let order_ids:HashSet<&str>=if scope.active(){
-        list(state,"orders").iter().filter(|order|scope.matches(order))
+        list(state,"orders").iter().filter(|order|scope.matches(state,order))
             .map(|order|s(order,"id")).filter(|id|!id.is_empty()).collect()
     }else{HashSet::new()};
     let shipment_ids:HashSet<&str>=if scope.active(){
@@ -163,7 +163,7 @@ pub(super) fn prepare_scoped(state:&Value,date:&str,history_rows:&Value,
         return Err("결산 날짜를 확인하세요.".into());
     }
     let history = history_rows.as_array().ok_or("결산 주문 이력 목록이 없습니다.")?;
-    let selected=history.iter().filter(|row|scope.matches(&row["order"])).collect::<Vec<_>>();
+    let selected=history.iter().filter(|row|scope.matches(state,&row["order"])).collect::<Vec<_>>();
     let selected_ids:HashSet<&str>=selected.iter()
         .flat_map(|row|list(row,"shipmentIds").iter().filter_map(Value::as_str)).collect();
     // Keep the original no-order behavior: no cumulative ledger validation

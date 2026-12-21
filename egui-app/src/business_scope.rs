@@ -15,13 +15,14 @@ impl SalesChannelScope{
     pub(crate) fn show(&mut self,ui:&mut Ui,directory:&Value)->bool{
         let previous=self.channel.clone();
         select(ui,"business-scope-channel",&mut self.channel,&directory["salesChannels"],
-            "전체 판매 경로","판매 경로 미지정");
+            "전체 판매 경로","판매 경로 미지정",directory["hasUnassignedSalesChannels"]==true);
         self.channel!=previous
     }
 }
-fn select(ui:&mut Ui,salt:&str,current:&mut Option<String>,options:&Value,all:&str,missing:&str){
+fn select(ui:&mut Ui,salt:&str,current:&mut Option<String>,options:&Value,all:&str,missing:&str,has_unassigned:bool){
     let Some(options)=options.as_array() else{return;};
-    if options.is_empty()&&current.is_none(){return;}
+    if !has_unassigned&&current.as_deref()==Some(""){*current=None;}
+    if options.is_empty()&&!has_unassigned&&current.is_none(){return;}
     let caption=match current.as_deref(){
         None=>all,
         Some("")=>missing,
@@ -33,7 +34,9 @@ fn select(ui:&mut Ui,salt:&str,current:&mut Option<String>,options:&Value,all:&s
             crate::theme::MANAGEMENT_FILTER_DROPDOWN_WIDTH);
         crate::dropdown::management_dropdown(ui,&caption,width,true,|menu|{
             crate::dropdown::management_dropdown_option(menu,current,None,all);
-            crate::dropdown::management_dropdown_option(menu,current,Some(String::new()),missing);
+            if has_unassigned{
+                crate::dropdown::management_dropdown_option(menu,current,Some(String::new()),missing);
+            }
             for row in options{
                 if let Some(id)=row["id"].as_str(){
                     crate::dropdown::management_dropdown_option(menu,current,Some(id.to_owned()),
@@ -64,7 +67,17 @@ pub(crate) fn directory(state:&Value)->Value{
     }
     let mut channels=registered(state,"salesChannels");
     let retired=registered(state,"retiredSalesChannels");
+    let links=&state["settings"]["decemberBandoHistoricalOrderChannels"];
+    let mut has_unassigned=false;
     for order in state["orders"].as_array().into_iter().flatten(){
+        if !order["deletedAt"].is_null()||
+            (order["receptionVersion"]==1&&order["confirmedAt"].is_null()){continue;}
+        let historical_link=order["id"].as_str().and_then(|id|links[id].as_str()).filter(|id|!id.is_empty());
+        if order["salesChannelId"].as_str().is_none_or(|id|id.trim().is_empty()){
+            if let Some(id)=historical_link{
+                channels.entry(id).or_insert_with(||retired.get(id).copied().unwrap_or(id));
+            }else{has_unassigned=true;}
+        }
         if let Some((id,name))=order["salesChannelId"].as_str().and_then(|id|retired.get_key_value(id)){
             channels.entry(*id).or_insert(*name);
         }
@@ -72,7 +85,7 @@ pub(crate) fn directory(state:&Value)->Value{
     }
     let project=|entries:BTreeMap<&str,&str>|Value::Array(entries.into_iter()
         .map(|(id,name)|json!({"id":id,"name":name})).collect());
-    json!({"salesChannels":project(channels)})
+    json!({"salesChannels":project(channels),"hasUnassignedSalesChannels":has_unassigned})
 }
 
 #[cfg(test)]
@@ -87,6 +100,12 @@ fn sales_channel_scope_retains_historical_channels_and_ignores_businesses(){
     assert!(projected.get("businessProfiles").is_none());
     assert_eq!(projected["salesChannels"],json!([{"id":"closed","name":"Closed"},{"id":"shop","name":"Shop"}]));
     assert_eq!(SalesChannelScope::default().payload(),json!({"salesChannelId":null}));
+    assert_eq!(projected["hasUnassignedSalesChannels"],false);
+    let linked=directory(&json!({"settings":{"decemberBandoHistoricalOrderChannels":{"old":"legacy"}},
+        "orders":[{"id":"old"},{"id":"removed","deletedAt":"yesterday"}]}));
+    assert_eq!(linked["hasUnassignedSalesChannels"],false);
+    assert_eq!(linked["salesChannels"][0]["id"],"legacy");
+    assert_eq!(directory(&json!({"orders":[{"id":"unknown"}]}))["hasUnassignedSalesChannels"],true);
     for channel in ["shop",""]{
         let scope=SalesChannelScope{channel:Some(channel.into())};
         assert!(scope.active());
