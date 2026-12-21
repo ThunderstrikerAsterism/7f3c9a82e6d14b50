@@ -107,14 +107,14 @@ pub(crate) fn action(ui: &mut Ui, label: &str, role: ButtonRole, enabled: bool) 
 pub(crate) fn action_with_min_width(
     ui: &mut Ui, label: &str, role: ButtonRole, enabled: bool, min_width: f32,
 ) -> Response {
-    action_with_palette(ui, label, role, enabled, min_width, false,None,None,None)
+    action_with_palette(ui, label, role, enabled, min_width, false,None,None,None,None)
 }
 
 /// A file name must not expand its pane; retain the full name in the shared overflow tooltip.
 /// Actions embedded in colored review cards retain their original role geometry
 /// and hover behavior, but use the shared white action palette when enabled.
 pub(crate) fn review_action(ui: &mut Ui, label: &str, role: ButtonRole, enabled: bool) -> Response {
-    action_with_palette(ui, label, role, enabled, 0.0, true,None,None,None)
+    action_with_palette(ui, label, role, enabled, 0.0, true,None,None,None,None)
 }
 
 /// One visual role/state contract for standard widgets and fixed-rect actions.
@@ -135,12 +135,12 @@ pub(crate) fn field_action_palette(enabled:bool,enabled_ink:Color32)
 pub(crate) fn action_with_emphasis(
     ui:&mut Ui,label:&str,role:ButtonRole,enabled:bool,emphasis:Option<crate::highlight::Role>
 )->Response{
-    action_with_palette(ui,label,role,enabled,0.0,false,emphasis,None,None)
+    action_with_palette(ui,label,role,enabled,0.0,false,emphasis,None,None,None)
 }
 /// An inert action retains its settled eligibility palette during a short
 /// snapshot lock; native input and hover remain disabled even if miscalled.
 pub(crate) fn action_while_locked(ui:&mut Ui,label:&str,role:ButtonRole,eligible:bool)->Response{
-    action_with_palette(ui,label,role,false,0.0,false,None,Some(eligible),None)
+    action_with_palette(ui,label,role,false,0.0,false,None,Some(eligible),None,None)
 }
 fn action_font_size(role:ButtonRole)->f32 {
     match role {
@@ -193,7 +193,7 @@ pub(crate) fn registry_action_width_at(ctx:&egui::Context,style:&egui::Style,
 fn action_with_palette(
     ui: &mut Ui, label: &str, role: ButtonRole, enabled: bool, min_width: f32,
     review_white: bool,emphasis:Option<crate::highlight::Role>,
-    locked_visual:Option<bool>,segment:Option<crate::highlight::Geometry>,
+    locked_visual:Option<bool>,segment:Option<crate::highlight::Geometry>,padding_override:Option<f32>,
 ) -> Response {
     let active_subtab=segment.is_some();
     let effective_enabled=enabled && ui.is_enabled();
@@ -208,7 +208,7 @@ fn action_with_palette(
     let font_size=action_font_size(role);
     // Scoped spacing prevents one button role from changing the padding of
     // neighboring buttons, fields and navigation controls.
-    let padding_x=if header_tab{theme::SPACE_6}else{action_padding_x(role)};
+    let padding_x=padding_override.unwrap_or_else(||if header_tab{theme::SPACE_6}else{action_padding_x(role)});
     let geometry=segment.unwrap_or_else(||crate::highlight::button_geometry(role));
     // All light-filled actions (Primary and Emphasized) use regular-weight
     // captions app-wide. Selected tabs and destructive actions retain their
@@ -586,11 +586,17 @@ pub(crate) fn date_navigation_segment_button_with_fill(
         let normal_fill=theme::surface_palette(theme::SurfaceRole::NavigationSegment,theme::VisualState::enabled(enabled)).fill;
         // Disabled endpoints retain their established contrast and behavior.
         let fill=if enabled{feedback_fill.unwrap_or(normal_fill)}else{normal_fill};
+        let spacing=ui.spacing().clone();
+        // The joined control's inner height is smaller than the regular
+        // button minimum. Let the pager segment keep its reserved bounds.
+        ui.spacing_mut().interact_size.y=height;
+        ui.spacing_mut().button_padding.y=0.0;
         let response=navigation_native_button(
             ui,Vec2::new(width,height),
             egui::Button::new("").fill(fill).stroke(Stroke::NONE).corner_radius(crate::highlight::Geometry::DateMiddle.corners()),
             Some(enabled)
         );
+        *ui.spacing_mut()=spacing;
         #[cfg(test)]
         crate::ui_test_support::record_highlight_target("navigation segment",response.rect,ui.clip_rect());
         #[cfg(test)]
@@ -810,7 +816,7 @@ pub(crate) fn three_standard_actions_fit(ui:&Ui,width:f32)->bool{
 
 /// F: a single resting strip with native individual tab hit targets.
 #[derive(Clone,Copy)]
-enum NavigationStripKind{Main,Management,Page}
+enum NavigationStripKind{Main,Management,Page,Compact}
 
 fn navigation_strip(ui:&mut Ui,labels:&[(&str,bool,bool)],kind:NavigationStripKind,wrap:bool)->Option<usize>{
     let mut pressed=None;
@@ -823,13 +829,18 @@ fn navigation_strip(ui:&mut Ui,labels:&[(&str,bool,bool)],kind:NavigationStripKi
                     (NavigationStripKind::Main,true)=>ButtonRole::ActiveNavigation,
                     (NavigationStripKind::Page,true)=>ButtonRole::ActivePageTab,
                     (_,false)=>ButtonRole::ManagementTab,
-                    (NavigationStripKind::Management,true)=>ButtonRole::ActiveManagementTab,
+                    (NavigationStripKind::Management|NavigationStripKind::Compact,true)=>ButtonRole::ActiveManagementTab,
                 };
                 let width=if wrap&&labels.len()>2&&matches!(kind,NavigationStripKind::Management){
                     navigation_intrinsic_width(bar,title,ButtonRole::ManagementTab)
                         .max(navigation_intrinsic_width(bar,title,ButtonRole::ActiveManagementTab))
                 }else{navigation_intrinsic_width(bar,title,role)};
-                if action_with_min_width(bar,title,role,*enabled,width).clicked(){
+                let response=if matches!(kind,NavigationStripKind::Compact){
+                    let padding=theme::SPACE_6;
+                    action_with_palette(bar,title,role,*enabled,width-2.0*(action_padding_x(role)-padding),
+                        false,None,None,None,Some(padding))
+                }else{action_with_min_width(bar,title,role,*enabled,width)};
+                if response.clicked(){
                     pressed=Some(index);
                 }
             }
@@ -942,6 +953,21 @@ pub(crate) fn delivery_tabs(ui:&mut Ui,labels:&[(&str,bool,bool);2])->Option<usi
     joined_choice_row(ui,&labels,42.0,false)
 }
 
+/// Keep the 16pt labels and one row; only the compact strip reduces padding.
+pub(crate) fn intake_method_tabs(ui:&mut Ui,labels:&[(&str,bool,bool);4])->Option<usize>{
+    let margin=theme::navigation_strip_frame().inner_margin;
+    let needed=labels.iter().map(|(title,_,_)|
+        navigation_intrinsic_width(ui,title,ButtonRole::ManagementTab)
+            -2.0*(action_padding_x(ButtonRole::ManagementTab)-theme::SPACE_6)
+    ).sum::<f32>()+f32::from(margin.left)+f32::from(margin.right);
+    if ui.available_width()>=needed{
+        navigation_strip(ui,labels,NavigationStripKind::Compact,false)
+    }else{
+        crate::scrollbar::single_strip_viewport(ui,"intake-method-tabs",|row|
+            navigation_strip(row,labels,NavigationStripKind::Compact,false))
+    }
+}
+
 pub(crate) fn management_subtabs(ui:&mut Ui,labels:&[(&str,bool,bool)])->Option<usize>{
     navigation_strip(ui,labels,NavigationStripKind::Management,true)
 }
@@ -964,7 +990,7 @@ pub(crate) fn reception_item_header_action(ui:&mut Ui,rollback:bool,state:impl I
     action_with_palette(
         ui,if rollback{cancel}else{add},
         role,enabled,width,false,
-        required.then_some(crate::highlight::Role::RequiredInput),None,None
+        required.then_some(crate::highlight::Role::RequiredInput),None,None,None
     )
 }
 

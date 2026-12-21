@@ -204,7 +204,7 @@ impl AddressSearchPopup{
                 else{"주소 검색 중…".into()}
         }
         if self.due.is_some(){return "주소 검색 중…".into()}
-        if self.data_date.is_empty(){return "도로명, 지번, 건물명 또는 우편번호 검색".into()}
+        if self.data_date.is_empty(){return String::new()}
         if self.detail_pending{
             return if self.items.is_empty(){"기본주소와 상세주소를 확인하고 다시 검색하세요.".into()}
                 else if self.detail_address.trim().is_empty(){
@@ -216,7 +216,7 @@ impl AddressSearchPopup{
                 else{format!("{}건 표시 / 지역명 추가 권장",self.items.len())}
         }
         if self.items.is_empty(){return "검색 결과가 없습니다.".into()}
-        format!("{}건 표시",self.items.len())
+        String::new()
     }
     // A known original suffix is only an initial value for the same
     // official address. Never infer a detail from an unrelated address.
@@ -495,6 +495,15 @@ impl AddressSearchPopup{
 
 #[cfg(test)]
 mod address_popup_interaction_tests{
+    #[test]
+    fn idle_address_search_does_not_repeat_the_input_hint(){
+        let mut popup=AddressSearchPopup::new("",None,&Value::Null);
+        assert!(popup.status().is_empty());
+        popup.error=Some("주소 검색 실패".into());
+        assert_eq!(popup.status(),"주소 검색 실패");
+        popup.error=None;popup.data_date="2026-12-18".into();
+        assert_eq!(popup.status(),"검색 결과가 없습니다.");
+    }
     use super::*;
     use crate::ui_test_support::{test_context,painted_text_rects};
 
@@ -622,7 +631,7 @@ mod address_popup_interaction_tests{
         let _=draw(&mut chooser,vec![]);
         let visible=draw(&mut chooser,vec![]);
         assert!(painted_text_rects(&visible,"관측용 도로 70").is_empty());
-        assert!(painted_text_rects(&visible,"80건 표시").len()==1);
+        assert!(painted_text_rects(&visible,"80건 표시").is_empty());
         assert!(painted_text_rects(&visible,"더 보기").is_empty());
         chooser.navigate(Some((70,AddressForm::Road)),true);
         for _ in 0..8{let _=draw(&mut chooser,vec![]);}

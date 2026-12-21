@@ -334,8 +334,12 @@ impl ModelGroupManager {
                             crate::ui_layout::management_status_line(heading,guidance.as_deref(),guidance.as_deref(),false);
                         });
                         let body_height=(body_height-(body.cursor().top()-body_top)-theme::MANAGEMENT_TABLE_HEADER_HEIGHT-theme::SPACE_8).max(theme::MANAGEMENT_COMPACT_ROW_HEIGHT);
+                        let remove_width=crate::button::registry_action_width(body,"제외",theme::ButtonRole::Standard,0.0);
+                        let representative_width=crate::button::registry_action_width(body,"대표 지정",theme::ButtonRole::Standard,100.0);
+                        let action_span=remove_width+theme::SPACE_8+representative_width;
+                        let columns=crate::table::RegistryColumns::from([140.0,100.0,96.0,176.0]).with_registry_action_minimum(action_span,1);
                         let rect=crate::table::registry_table(body,("model-group-registered-products",self.selected.clone()),
-                            ["상품명","상세 정보","대표모델","관리"],[140.0,100.0,96.0,176.0],
+                            ["상품명","상세 정보","대표모델","관리"],columns,
                             body_height,ids.len(),|_|false,|row,cells,i,_|{
                                 let id=ids[i];
                                 let p=products.get(id).copied();
@@ -344,8 +348,9 @@ impl ModelGroupManager {
                                 crate::table::registry_cell(row,cells[0],p.map(|p|text(p,"name")).unwrap_or("확인할 상품"),Role::ProductName,false,(id,0));
                                 crate::table::registry_cell(row,cells[1],if registered{p.map(|p|text(p,"subtitle")).unwrap_or("")}else{"등록 제외"},Role::Description,false,(id,1));
                                 crate::table::registry_cell(row,cells[2],if !registered{"정리 필요"}else if rep{"대표모델"}else{"—"},Role::Status,true,(id,2));
-                                crate::table::registry_actions(row,cells[3],|actions|{
-                                    if crate::button::action(actions,"제외",theme::ButtonRole::Standard,writable&&!busy).clicked(){
+                                crate::table::registry_actions(row,cells[3],action_span,|actions|{
+                                    crate::ui_layout::apply_spacing_role(actions,crate::ui_layout::SpacingRole::Toolbar);
+                                    if crate::button::action_with_min_width(actions,"제외",theme::ButtonRole::Standard,writable&&!busy,remove_width).clicked(){
                                         let values=items(&self.draft[&self.selected]["productIds"]).iter()
                                             .filter(|v|v.as_str()!=Some(id)).cloned().collect::<Vec<_>>();
                                         self.draft[&self.selected]["productIds"]=json!(values);
@@ -356,7 +361,7 @@ impl ModelGroupManager {
                                         self.status.clear();
                                     }
                                     if crate::button::action_with_min_width(actions,"대표 지정",theme::ButtonRole::Standard,
-                                        !rep&&writable&&!busy&&registered&&self.eligible.contains(id),100.0).clicked(){
+                                        !rep&&writable&&!busy&&registered&&self.eligible.contains(id),representative_width).clicked(){
                                         self.draft[&self.selected]["representativeProductId"]=json!(id);
                                         self.groups_cache.invalidate();
                                         if let Some(group)=self.draft.get_mut(&self.selected).and_then(Value::as_object_mut){

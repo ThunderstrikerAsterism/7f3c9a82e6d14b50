@@ -17,8 +17,17 @@ use crate::text_fit::fitted_client_name;
 pub fn management_chooser_row(
     ui:&mut Ui,title:&str,status:&str,selected:bool
 )->Response{
+    chooser_row(ui,title,status,selected,false)
+}
+
+/// Compact message navigation always shows the title and status inline.
+pub(crate) fn message_chooser_row(ui:&mut Ui,title:&str,status:&str,selected:bool)->Response{
+    chooser_row(ui,title,status,selected,true)
+}
+
+fn chooser_row(ui:&mut Ui,title:&str,status:&str,selected:bool,inline:bool)->Response{
     let width=ui.available_width().max(1.0);
-    let height=if status.is_empty(){theme::MANAGEMENT_CHOOSER_SINGLE_ROW_HEIGHT}
+    let height=if inline||status.is_empty(){theme::MANAGEMENT_CHOOSER_SINGLE_ROW_HEIGHT}
         else{theme::MANAGEMENT_CHOOSER_ROW_HEIGHT};
     let (rect,response)=ui.shared_allocate_exact_size(
         Vec2::new(width,height),Sense::click()
@@ -35,6 +44,25 @@ pub fn management_chooser_row(
     }
     let text_ink=if selected{theme::linked_preview_palette().text}
         else{theme::text_ink(theme::TextRole::Value,theme::TextState::Normal)};
+    if inline{
+        let metadata=theme::text_ink(theme::TextRole::Metadata,theme::TextState::Normal);
+        let caption=if status.is_empty(){title.to_owned()}else{format!("{title}    {status}")};
+        let mut job=egui::text::LayoutJob::default();
+        job.wrap.max_rows=1;
+        job.wrap.max_width=(width-2.0*theme::SPACE_12).max(1.0);
+        job.append(title,0.0,egui::TextFormat::simple(typography::input_control_font(),text_ink));
+        if !status.is_empty(){
+            job.append(&caption[title.len()..],0.0,egui::TextFormat::simple(typography::input_control_font(),metadata));
+        }
+        let galley=ui.fonts_mut(|fonts|fonts.layout_job(job));
+        let overflow=galley.elided;
+        let bounds=galley.mesh_bounds;
+        let y=rect.center().y-if bounds.is_positive(){bounds.center().y}else{galley.size().y/2.0};
+        painter.with_shared_clip(rect.shrink2(egui::vec2(theme::SPACE_12,0.0)))
+            .galley(egui::pos2(rect.left()+theme::SPACE_12,y),galley,text_ink);
+        return crate::ui_primitives::overflow_tooltip(response,overflow,&caption)
+            .on_hover_cursor(egui::CursorIcon::PointingHand);
+    }
     let primary=egui::WidgetText::from(typography::body(title).color(text_ink))
         .into_galley(ui,Some(egui::TextWrapMode::Extend),f32::INFINITY,egui::TextStyle::Body);
     // Single-line choices belong to named template groups; product choices
@@ -180,6 +208,7 @@ pub(crate) fn reception_identity_card(
     paint_reception_client_summary_surface(ui,rect);
     if rect.width()<40.0||rect.height()<18.0{return false;}
     let inset=theme::SPACE_12.min(rect.width()/6.0);
+    let button_width=crate::button::registry_action_width(ui,button_label,theme::ButtonRole::Standard,button_width);
     let has_button=rect.width()>button_width+2.0*inset+48.0
         && rect.height()>=theme::ACTION_STANDARD_HEIGHT;
     let button_x=rect.right()-inset-button_width;
@@ -263,13 +292,16 @@ pub(crate) fn reception_identity_card(
         egui::UiBuilder::new()
             .id_salt("source-client-card-action")
             .aligned_max_rect(button_rect)
-            .layout(Layout::left_to_right(Align::Center)),
+            .layout(Layout::right_to_left(Align::Center)),
         |buttons|{
             buttons.restrict_shared_clip(clip);
-            crate::button::action_with_min_width(
+            let response=crate::button::action_with_min_width(
                 buttons,button_label,theme::ButtonRole::Standard,
                 editable,button_width
-            ).clicked()
+            );
+            #[cfg(test)]
+            crate::ui_test_support::record_control_response("source client action",&response,clip,None);
+            response.clicked()
         }
     ).inner
 }
@@ -379,6 +411,56 @@ pub fn management_row_with_tags(
 mod client_display_summary_tests{
     use super::*;
     use serde_json::json;
+    #[test]
+    fn source_client_action_frame_is_fully_visible_at_default_pane_width(){
+        use crate::ui_test_support::{begin_component_geometry,finish_component_geometry,painted_text_rects,test_context};
+        for scale in [1.0,1.25,1.5]{
+            let ctx=test_context();
+            ctx.set_pixels_per_point(scale);
+            let screen=Rect::from_min_size(egui::Pos2::ZERO,Vec2::new(416.0,250.0));
+            let card=Rect::from_min_size(egui::pos2(20.0,30.0),Vec2::new(390.0,52.0));
+            begin_component_geometry();
+            let output=ctx.run(egui::RawInput{screen_rect:Some(screen),..Default::default()},|ctx|{
+                egui::CentralPanel::default().show(ctx,|ui|{
+                    reception_client_summary_card_editable(ui,card,false,None,"",true);
+                });
+            });
+            let trace=finish_component_geometry(screen);
+            let action=trace.iter().find(|sample|sample.role=="source client action").expect("actual button response");
+            let epsilon=0.5/output.pixels_per_point;
+            assert!(action.clip.expand(epsilon).contains_rect(action.rect),"button spills outside its slot at {scale}: {action:?}");
+            assert!((card.right()-action.rect.right()-12.0).abs()<=epsilon);
+            let visible=painted_text_rects(&output,"거래처 찾기");
+            assert_eq!(visible.len(),1);
+            assert!(visible[0].1.contains_rect(visible[0].0));
+            assert!(output.shapes.iter().any(|paint|match &paint.shape{
+                egui::Shape::Rect(frame) if frame.stroke.width>0.0=>
+                    (frame.rect.center()-action.rect.center()).length()<=epsilon
+                    && (frame.rect.size()-action.rect.size()).length()<=epsilon
+                    && paint.clip_rect.expand(epsilon).contains_rect(frame.rect),
+                _=>false,
+            }),"full button frame not painted at {scale}");
+        }
+    }
+    #[test]
+    fn message_chooser_keeps_greeting_and_status_on_one_sixteen_point_line(){
+        for width in [210.0,440.0]{
+            let ctx=crate::ui_test_support::test_context();
+            let mut bounds=Rect::NOTHING;
+            let out=ctx.run(egui::RawInput{screen_rect:Some(Rect::from_min_size(egui::Pos2::ZERO,Vec2::new(width,190.0))),..Default::default()},|ctx|{
+                egui::CentralPanel::default().show(ctx,|ui|{
+                    bounds=message_chooser_row(ui,"대리발송","기본 인사말 사용",true).rect;
+                });
+            });
+            assert_eq!(bounds.height(),theme::MANAGEMENT_CHOOSER_SINGLE_ROW_HEIGHT);
+            let text=out.shapes.iter().find_map(|paint|match &paint.shape{
+                egui::Shape::Text(text) if text.galley.text().starts_with("대리발송")=>Some(text),_=>None,
+            }).expect("native message choice text");
+            assert_eq!(text.galley.rows.len(),1);
+            assert!(text.galley.job.sections.iter().all(|section|section.format.font_id.size==16.0));
+            if width==440.0{assert!(!text.galley.elided);assert!(text.galley.text().contains("기본 인사말 사용"));}
+        }
+    }
     #[test]
     fn short_client_names_do_not_create_extra_space_before_conditions(){
         assert_eq!(client_card_name_limit(400.0,62.0,94.0,true),62.0);

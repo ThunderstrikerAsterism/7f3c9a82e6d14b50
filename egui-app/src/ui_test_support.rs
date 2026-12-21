@@ -695,12 +695,16 @@ pub(crate) fn assert_registry_actions(output:&egui::FullOutput,samples:&[Compone
     for (i,sample) in actions.iter().enumerate(){
         let owned=sample.registry.unwrap();
         if i==0||actions[i-1].registry.unwrap().cell!=owned.cell{
-            assert_geometry_value(owned.label,"right action inset",sample.rect.right(),
-                owned.cell.right()-theme::SPACE_6,tolerance);
+            let group=actions[i..].iter().take_while(|next|next.registry.unwrap().cell==owned.cell);
+            let bounds=group.fold(Rect::NOTHING,|rect,next|rect.union(next.rect));
+            assert_geometry_value(owned.label,"action group horizontal center",bounds.center().x,
+                owned.cell.center().x,tolerance);
         }else{
             assert_geometry_value(owned.label,"action gap",actions[i-1].rect.left()-sample.rect.right(),
                 theme::SPACE_8,tolerance);
         }
+        assert_geometry_value(owned.label,"action vertical center",sample.rect.center().y,
+            owned.cell.center().y,tolerance);
         if !assert_registry_action_bounds(sample,tolerance){continue;}
         assert!(output.shapes.iter().any(|paint|registry_frame_visible(&paint.shape,paint.clip_rect,sample.rect,tolerance)),
             "{}: missing or clipped native button frame {:?}",owned.label,sample.rect);

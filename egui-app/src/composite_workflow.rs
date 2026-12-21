@@ -463,11 +463,13 @@ pub fn workflow_shipment_row(
     let freight_slot=Rect::from_min_max(Pos2::new(freight_x-gap/2.0,top),header.max);
     let freight_bounds=Rect::from_min_size(
         Pos2::new(freight_x,header.center().y-freight_galley.size().y/2.0),freight_galley.size());
-    // The caption still uses its original text column. The outline owns the surrounding gutter.
+    // Preserve the text anchor, but hug the visible glyphs instead of the font's asymmetric line box.
+    let ink_bounds=freight_galley.mesh_bounds.translate(freight_bounds.min.to_vec2());
+    let freight_ink_bounds=if ink_bounds.is_positive(){ink_bounds}else{freight_bounds};
     let freight_highlight_slot=Rect::from_min_max(
         Pos2::new(freight_slot.left(),block.top()),
         Pos2::new(block.right(),header.bottom()+theme::SPACE_4));
-    let highlight=crate::one_touch::value_rect(freight_bounds,freight_highlight_slot);
+    let highlight=crate::one_touch::value_rect(freight_ink_bounds,freight_highlight_slot);
     if freight_emphasis{crate::one_touch::background(ui,highlight);}
     paint_table_galley(ui,freight_slot,freight_x,freight_galley,freight_ink);
     if freight_emphasis{crate::one_touch::outline(ui,highlight);}

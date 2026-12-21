@@ -19,12 +19,16 @@ const RECEPTION_ITEMS_HEADER_HEIGHT: f32 = 32.0;
 /// Shared editable-cell text placement, clipping and overflow measurement.
 fn paint_editable_cell_text(
     ui:&Ui,clip:Rect,label:&str,full:&str,font:egui::FontId,ink:Color32,
-    right:bool,y_adjust:f32
+    right:bool,y_adjust:Option<f32>
 )->bool{
     let galley=ui.painter().layout_no_wrap(label.to_owned(),font,ink);
     let overflow=label!=full || text_exceeds_rect(galley.size(),clip.intersect(ui.clip_rect()));
     let mut origin=reception_item_value_origin(clip,galley.size(),right);
-    origin.y+=y_adjust;
+    origin.y=match y_adjust{
+        Some(offset)=>origin.y+offset,
+        None if galley.mesh_bounds.is_positive()=>clip.center().y-galley.mesh_bounds.center().y,
+        None=>origin.y,
+    };
     ui.painter().with_shared_clip(clip).galley(origin,galley,ink);
     overflow
 }
@@ -761,8 +765,9 @@ pub(crate) fn paint_tag_blocks(ui:&Ui,cell:Rect,tags:&[String],id:impl std::hash
 pub(crate) fn registry_tag_cell(ui:&Ui,rect:Rect,tags:&[String],id:impl std::hash::Hash){
     paint_tag_blocks(ui,rect.shrink2(Vec2::new(theme::SPACE_8,0.0)),tags,id);
 }
-pub(crate) fn registry_actions<R>(ui:&mut Ui,cell:Rect,draw:impl FnOnce(&mut Ui)->R)->R{
-    ui.scope_builder(egui::UiBuilder::new().aligned_max_rect(crate::ui_layout::geometry::aligned_rect(cell.shrink2(Vec2::new(MANAGEMENT_TABLE_ACTION_INSET,0.0))))
+pub(crate) fn registry_actions<R>(ui:&mut Ui,cell:Rect,span:f32,draw:impl FnOnce(&mut Ui)->R)->R{
+    let slot=Rect::from_center_size(cell.center(),Vec2::new(span,cell.height()));
+    ui.scope_builder(egui::UiBuilder::new().aligned_max_rect(crate::ui_layout::geometry::aligned_rect(slot))
         .layout(egui::Layout::right_to_left(Align::Center)),|actions|{
             actions.restrict_shared_clip(actions.clip_rect().intersect(cell));
             draw(actions)
@@ -1900,7 +1905,7 @@ pub(crate) fn reception_item_value(
             return paint_reception_numeric_text(ui,geometry.cells[index],crate::input::ReceptionNumericCell::Quantity,"개",digits,font,ink);
         }
     }
-    paint_editable_cell_text(ui,clip,label,text,font,ink,index!=0,0.0)
+    paint_editable_cell_text(ui,clip,label,text,font,ink,index!=0,None)
 }
 
 fn paint_reception_numeric_text(
@@ -1991,7 +1996,7 @@ fn paint_reception_money_value(ui:&Ui,cell:Rect,label:&str,ink:Color32)->bool{
             crate::input::ReceptionNumericCell::Money,unit.size().x);
         (numeric,crate::input::RECEPTION_MONEY_PENDING,-typography::DATA_NUMERIC_GLYPH_OFFSET_Y)
     }else{(cell,label,0.0)};
-    paint_editable_cell_text(ui,clip,text,text,font,ink,true,offset)
+    paint_editable_cell_text(ui,clip,text,text,font,ink,true,Some(offset))
 }
 
 pub(crate) fn reception_charge_value(ui:&Ui,cell:Rect,amount:Option<i64>,review:bool){

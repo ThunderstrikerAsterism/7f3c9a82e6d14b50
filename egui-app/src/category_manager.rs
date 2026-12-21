@@ -689,7 +689,7 @@ impl CategoryManager {
         let motion=self.tree_motion.clone().filter(|m|m.id==item.id);
         let locked=self.tree_motion.is_some()||self.nav_motion.is_some()||self.mode_motion.is_some();
         let count=index.total(&item.id);
-        let origin=match root_origin_label(cats,item){Some(label)=>format!("{label} · "),None=>String::new()};
+        let origin=match root_origin_label(cats,item){Some(label)=>format!("{label} / "),None=>String::new()};
         let summary=if branches.is_empty(){
             format!("({origin}상품 {count})")
         }else{

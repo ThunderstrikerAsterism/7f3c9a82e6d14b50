@@ -1210,7 +1210,16 @@ mod shipment_list_tests {
         }).collect::<Vec<_>>();
         assert_eq!(outlines.len(),1);
         let (frame,clip)=outlines[0];
-        assert_eq!(frame,freight[1].0.expand(theme::SPACE_4));
+        let ink=output.shapes.iter().filter_map(|paint|match &paint.shape{
+            egui::Shape::Text(text) if text.galley.text()=="운임 20,000원"=>
+                Some(text.galley.mesh_bounds.translate(text.pos.to_vec2())),
+            _=>None,
+        }).last().expect("highlighted freight glyph geometry");
+        let tolerance=0.5/output.pixels_per_point;
+        let upper=ink.top()-frame.top();
+        let lower=frame.bottom()-ink.bottom();
+        assert!((upper-lower).abs()<=tolerance,"unequal visible glyph padding: {upper} vs {lower}");
+        assert!((upper-4.0).abs()<=tolerance,"highlight gap must be four points: {upper}");
         assert!(rows[1].contains_rect(frame));
         assert!(clip.contains_rect(frame));
     }

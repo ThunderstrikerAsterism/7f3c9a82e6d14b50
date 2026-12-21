@@ -6910,10 +6910,8 @@ fn vat_recipient_list_height(count:usize,work_area_height:f32)->f32{
                     // The popup master snaps only its painted chrome.
                     let header_rect=crate::ui_layout::geometry::aligned_rect(master.header);
                     let compare_rect=crate::ui_layout::geometry::aligned_rect(master.workspace);
-                    close=crate::popup::modal_master_header_in_rect(
-                        &mut master_ui,header_rect,"인식 결과 검토",
-                        "",
-                        "취소",true
+                    close=crate::popup::modal_master_compact_header_in_rect(
+                        &mut master_ui,header_rect,"인식 결과 검토","취소",true
                     );
 
                     // Common popup master owns the ONE workspace frame and
@@ -6948,7 +6946,7 @@ fn vat_recipient_list_height(count:usize,work_area_height:f32)->f32{
                             toolbar.restrict_shared_clip(left_clip);
                             toolbar.apply_shared_width(crate::ui_layout::geometry::CardWidthPolicy::Fixed,left_header.width());
                             toolbar.label(
-                                typography::subsection_heading("원본 이미지")
+                                typography::section_heading("원본 이미지")
                             );
                             toolbar.with_layout(
                                 Layout::right_to_left(Align::Center),
@@ -6977,7 +6975,7 @@ fn vat_recipient_list_height(count:usize,work_area_height:f32)->f32{
                             // slot. The checkbox never consumes the heading's
                             // leading edge or gets pushed outside its clip.
                             toolbar.add(crate::ui_primitives::truncated_label(
-                                typography::subsection_heading("인식된 텍스트 수정")
+                                typography::section_heading("인식된 텍스트 수정")
                             ));
                             let mut changed=false;
                             toolbar.with_layout(
@@ -8879,7 +8877,7 @@ fn vat_recipient_list_height(count:usize,work_area_height:f32)->f32{
                             ready&&available[index]&&self.intake_method.index()==index,
                             ready&&available[index],
                         ));
-                        if let Some(index)=crate::button::management_subtabs(intake,&labels){
+                        if let Some(index)=crate::button::intake_method_tabs(intake,&labels){
                             self.select_intake_method(IntakeMethod::ALL[index],intake.ctx());
                         }
                         if ready&&!available.contains(&true){
@@ -8907,13 +8905,14 @@ fn vat_recipient_list_height(count:usize,work_area_height:f32)->f32{
                                     start_route=Some(route.clone());
                                 }
                             }
-                            if self.intake_method==IntakeMethod::Capture{
-                                crate::composite_reception::reception_capture_shortcuts(row);
-                            }
                         });
                         if self.intake_method.needs_ocr_caution(){
                             intake.add_space(theme::SPACE_12);
                             crate::composite_reception::intake_ocr_caution(intake);
+                        }
+                        if self.intake_method==IntakeMethod::Capture{
+                            intake.add_space(theme::SPACE_8);
+                            crate::composite_reception::reception_capture_shortcuts(intake);
                         }
                         if self.intake_method==IntakeMethod::Folder{
                         crate::ui_primitives::section_divider(intake);
@@ -14563,6 +14562,76 @@ mod reception_workflow_admission_integration_tests {
     }
 
     #[test]
+    fn ocr_review_renders_sixteen_point_headings_zoom_and_warning(){
+        let ctx=crate::ui_test_support::test_context();
+        let screen=Rect::from_min_size(egui::Pos2::ZERO,egui::vec2(1920.0,1080.0));
+        let sample="테스트 발주서";
+        let mut app=BandoEgui::default();
+        app.ocr_review=Some(OcrReview{order_type:OrderType::Retail,original_text:sample.into(),edited_text:sample.into(),
+            texture:ctx.load_texture("ocr-type-test",egui::ColorImage::filled([80,40],egui::Color32::WHITE),egui::TextureOptions::NEAREST),
+            width:80,height:40,zoom:1.0,chat:None,clipboard_sequence:None,learned_analysis_enabled:false,
+            model_receiver:None,model_suggestion:None,model_error:None});
+        let mut out=egui::FullOutput::default();
+        for _ in 0..4{
+            out=ctx.run(egui::RawInput{screen_rect:Some(screen),..Default::default()},|ctx|app.show_ocr_review(ctx,screen));
+        }
+        fn verify(shape:&egui::Shape,label:&str,clip:Rect)->bool{
+            match shape{
+                egui::Shape::Text(text) if text.galley.text().trim()==label=>{
+                    assert!(text.galley.job.sections.iter().all(|section|section.format.font_id.size==16.0),"{label}: expected 16pt");
+                    assert!(clip.expand(0.5).contains_rect(text.galley.mesh_bounds.translate(text.pos.to_vec2())),"{label} is clipped");
+                    true
+                }
+                egui::Shape::Vec(shapes)=>shapes.iter().any(|shape|verify(shape,label,clip)),
+                _=>false,
+            }
+        }
+        for label in ["인식 결과 검토","원본 이미지","인식된 텍스트 수정","100%",sample,
+            "이미지 분석기는 글자를 잘못 읽을 수 있습니다. 적용 전에 반드시 원본 이미지와 대조하세요."]{
+            assert!(out.shapes.iter().any(|paint|verify(&paint.shape,label,paint.clip_rect)),"missing {label}");
+        }
+    }
+
+    #[test]
+    fn default_reception_intake_tabs_stay_on_one_row_at_sixteen_points(){
+        use crate::ui_test_support::{painted_text_rects,test_context};
+        fn verify(shape:&egui::Shape,label:&str)->bool{
+            match shape{
+                egui::Shape::Text(text) if text.galley.text()==label=>{
+                    assert!(text.galley.job.sections.iter().all(|section|section.format.font_id.size==16.0),"{label}: expected 16pt");true
+                }
+                egui::Shape::Vec(shapes)=>shapes.iter().any(|shape|verify(shape,label)),
+                _=>false,
+            }
+        }
+        for method in IntakeMethod::ALL{
+            let ctx=test_context();
+            let mut app=BandoEgui::default();
+            app.intake_method=method;
+            let mut output=egui::FullOutput::default();
+            for _ in 0..3{
+                output=ctx.run(egui::RawInput{
+                    screen_rect:Some(Rect::from_min_size(egui::Pos2::ZERO,egui::vec2(416.0,650.0))),
+                    ..Default::default()
+                },|ctx|{egui::CentralPanel::default().show(ctx,|ui|app.source_section(ui,540.0));});
+            }
+            let mut positions:Vec<Rect>=vec![];
+            for label in IntakeMethod::LABELS{
+                let vis=painted_text_rects(&output,label);
+                assert_eq!(vis.len(),1,"{method:?}: missing {label}");
+                let (ink,clip)=vis[0];
+                assert!(clip.contains_rect(ink),"{label} clipped at {ink:?} by {clip:?}");
+                assert!(output.shapes.iter().any(|shape|verify(&shape.shape,label)));
+                if let Some(previous)=positions.last(){
+                    assert!((previous.center().y-ink.center().y).abs()<=1.0,"{label} wrapped into another row");
+                    assert!(previous.right()<ink.left(),"{label} overlaps the preceding label");
+                }
+                positions.push(ink);
+            }
+        }
+    }
+
+    #[test]
     fn image_capable_reception_tabs_paint_caution_before_any_image_is_available(){
         use crate::ui_test_support::{painted_text_rects,test_context};
         let message="이미지 분석기는 글자를 잘못 읽을 수 있습니다. 적용 전에 반드시 원본 이미지와 대조하세요.";
@@ -14594,40 +14663,34 @@ mod reception_workflow_admission_integration_tests {
 
 
     #[test]
-    fn capture_shortcuts_are_on_demand_and_do_not_reflow_reception(){
+    fn capture_keycaps_are_visible_without_a_shortcuts_button(){
         use crate::ui_test_support::{painted_text_rects,test_context};
         let ctx=test_context();
         let mut app=BandoEgui::default();
-        let draw=|app:&mut BandoEgui,events|ctx.run(egui::RawInput{
-            screen_rect:Some(Rect::from_min_size(egui::Pos2::ZERO,egui::vec2(1920.0,1080.0))),
-            events,..Default::default()
+        let draw=|app:&mut BandoEgui|ctx.run(egui::RawInput{
+            screen_rect:Some(Rect::from_min_size(egui::Pos2::ZERO,egui::vec2(416.0,650.0))),
+            ..Default::default()
         },|ctx|{
             egui::CentralPanel::default().show(ctx,|ui|app.source_section(ui,540.0));
         });
-        let shortcuts=["Win + Shift + S","Print Screen"];
-        let output=draw(&mut app,vec![]);
-        for label in ["단축키","이미지 캡처",shortcuts[0],shortcuts[1]]{
-            assert!(painted_text_rects(&output,label).is_empty(),"{label}");
-        }
+        let labels=["Win","Shift","S","Print Screen"];
+        let initial=draw(&mut app);
+        for label in labels{assert!(painted_text_rects(&initial,label).is_empty(),"{label} is only for capture");}
         app.intake_method=IntakeMethod::Capture;
-        for _ in 0..3{let _=draw(&mut app,vec![]);}
-        let before=draw(&mut app,vec![]);
-        for label in shortcuts{assert!(painted_text_rects(&before,label).is_empty());}
-        let trigger=painted_text_rects(&before,"단축키")[0].0;
-        let pos=trigger.center();
-        let button=|pressed|egui::Event::PointerButton{
-            pos,button:egui::PointerButton::Primary,pressed,modifiers:egui::Modifiers::NONE};
-        let _=draw(&mut app,vec![egui::Event::PointerMoved(pos),button(true)]);
-        let _=draw(&mut app,vec![button(false)]);
-        let _=draw(&mut app,vec![]);
-        let after=draw(&mut app,vec![]);
-        for label in shortcuts{
-            let (ink,clip)=painted_text_rects(&after,label)[0];
-            assert!(clip.contains_rect(ink),"{label}");
+        for _ in 0..3{let _=draw(&mut app);}
+        let output=draw(&mut app);
+        assert!(painted_text_rects(&output,"단축키").is_empty());
+        let mut positions:Vec<Rect>=vec![];
+        for label in labels{
+            let (ink,clip)=painted_text_rects(&output,label)[0];
+            assert!(clip.contains_rect(ink),"{label} clipped: {ink:?}, {clip:?}");
+            if let Some(previous)=positions.last(){
+                assert!(previous.right()<ink.left() && (previous.center().y-ink.center().y).abs()<=0.5);
+            }
+            positions.push(ink);
         }
-        assert_eq!(trigger,painted_text_rects(&after,"단축키")[0].0);
-        let caution="이미지 분석기는 글자를 잘못 읽을 수 있습니다. 적용 전에 반드시 원본 이미지와 대조하세요.";
-        assert_eq!(painted_text_rects(&before,caution),painted_text_rects(&after,caution));
+        let warning=painted_text_rects(&output,"이미지 분석기는 글자를 잘못 읽을 수 있습니다. 적용 전에 반드시 원본 이미지와 대조하세요.")[0].0;
+        assert!(warning.bottom()<positions[0].top(),"keycaps belong below the warning");
     }
 
     #[test]

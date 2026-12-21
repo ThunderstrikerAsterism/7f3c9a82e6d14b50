@@ -25,6 +25,12 @@ pub(crate) fn contact_row_viewport<R>(ui:&mut Ui,id:&str,render:impl FnOnce(&mut
         .auto_shrink([false,true]).show(ui,render).inner
 }
 
+/// Horizontal overflow for a single strip without creating another content row.
+pub(crate) fn single_strip_viewport<R>(ui:&mut Ui,id:&str,render:impl FnOnce(&mut Ui)->R)->R{
+    scroll_area(ScrollAxes::Horizontal).id_salt(id)
+        .auto_shrink([false,true]).show(ui,render).inner
+}
+
 /// Fixed scroll viewport: content cannot resize the containing layout.
 /// Use for bounded lists and previews whose content changes independently.
 pub(crate) fn fixed_result_viewport<R>(

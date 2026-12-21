@@ -1511,7 +1511,7 @@ const compositeContracts = {
   "freight_manager.rs:show_groups":{"table::management_data_cell":2,"table::management_category_cell":1,"table::freight_selector_cell":1,"table::freight_settings_cell":1,"status_notice::management_body_state_overlay":1,"ui_layout::freight_assignment_toolbar_slot":2},
   "freight_manager.rs:show_rates":{"table::management_data_cell":2,"table::management_membership_cell":1,"status_notice::management_body_state_overlay":1},
   "freight_manager.rs:show_history":{"table::management_shortened_data_cell":9},
-  "settings_view.rs:channel_row_menu":{"table::registry_actions":1,"overlay::show_menu":1,"button::action":3},
+  "settings_view.rs:channel_row_menu":{"table::registry_actions":1,"overlay::show_menu":1,"button::action":2,"button::action_with_min_width":1},
   "settings_view.rs:show_channel_delete_confirmation":reviewedComposition({"popup::show_delete_confirmation":1}),
   "freight_manager.rs:show_amount_delete_confirmation":reviewedComposition({"popup::show_delete_confirmation":1}),
   "freight_manager.rs:show_amount_registry":reviewedComposition({"popup::bounded_modal_window":1,"popup::modal_flow_workspace":1,".header_with_status_actions":1,".toolbar_body_region":1,"table::registry_table_reserved_rows_with_budget":1},"modal"),
@@ -1970,7 +1970,7 @@ export function auditComposite(source,file,requireCalls=false,review=null,contex
       ['ToolbarRole::Client=>ToolbarPair{search_id:"client-master-search-toolbar",actions_id:"client-master-actions-toolbar",narrow_search_id:"client-master-search-narrow",narrow_actions_id:"client-master-actions-narrow",stack_width:theme::MANAGEMENT_CLIENT_TOOLBAR_STACK_WIDTH,search_max:f32::INFINITY,actions_width:theme::MANAGEMENT_TOOLBAR_ACTIONS_WIDTH,narrow_actions_first:false,actions_rtl:false,clip:true,}',1],
       ['ToolbarRole::Category=>ToolbarPair{search_id:"category-map-search-toolbar",actions_id:"category-map-actions-toolbar",narrow_search_id:"category-map-search-narrow",narrow_actions_id:"category-map-actions-narrow",stack_width:theme::CATALOG_MAP_TOOLBAR_STACK_WIDTH+focus_action_width,search_max:theme::CATALOG_SEARCH_WIDTH,actions_width:theme::CATALOG_MAP_TOOLBAR_ACTIONS_WIDTH+focus_action_width,narrow_actions_first:true,actions_rtl:true,clip:false,}',1],
       ['ToolbarRole::FilePath=>ToolbarPair{search_id:"settings-path",actions_id:"settings-path-actions",narrow_search_id:"settings-path-narrow",narrow_actions_id:"settings-path-actions-narrow",stack_width:theme::MANAGEMENT_EXCEL_TOOLBAR_ACTIONS_WIDTH+theme::MANAGEMENT_SEARCH_MIN_WIDTH+theme::SPACE_12,search_max:f32::INFINITY,actions_width:theme::MANAGEMENT_EXCEL_TOOLBAR_ACTIONS_WIDTH,narrow_actions_first:false,actions_rtl:true,clip:true,}',1],
-      ["let focus_action_width=theme::INPUT_HEIGHT*3.0+theme::SPACE_12;",1],
+      ['let focus_action_width=if matches!(role,ToolbarRole::Category){let standard=theme::ButtonRole::Standard;let primary=theme::ButtonRole::Primary;let action_width=crate::button::navigation_intrinsic_width(ui,"+ 하위 분류 추가",primary)+crate::button::navigation_intrinsic_width(ui,"선택 분류 편집",standard)+crate::checkbox::checkbox_inline_width(ui,"집중 탐색")+3.0*theme::SPACE_8;(action_width-theme::CATALOG_MAP_TOOLBAR_ACTIONS_WIDTH).max(theme::INPUT_HEIGHT*3.0+theme::SPACE_12+theme::SPACE_16)}else{0.0};',1],
       ["if matches!(role,ToolbarRole::FilePath)&&ui.available_width()<policy.actions_width{draw(ui,ToolbarPart::Search);ui.with_layout(Layout::right_to_left(Align::Center).with_main_wrap(true),|slot|draw(slot,ToolbarPart::Actions));return;}",1]
     ],
     "ui_layout.rs:management_status_line":[
@@ -3742,15 +3742,15 @@ function auditMaximumFormHeight(source,file){
     // Protect native checkbox semantics as well as the compact form budget.
     exact("management_table_checkbox_rect","{debug_assert!(icon_width>=0.0&&icon_spacing>=0.0);egui::Rect::from_center_size(egui::pos2(cell.center().x,vertical_area.center().y),egui::vec2(icon_width+icon_spacing,vertical_area.height().min(theme::INPUT_HEIGHT)))}");
     exact("management_table_checkbox","{let rect=management_table_checkbox_rect(cell,vertical_area,ui.spacing().icon_width,ui.spacing().icon_spacing);let rect=crate::ui_layout::geometry::aligned_rect(rect);let clip=cell.intersect(vertical_area).intersect(ui.clip_rect());let mut builder=egui::UiBuilder::new().id_salt(id).aligned_max_rect(rect).layout(egui::Layout::left_to_right(egui::Align::Center));if !enabled{builder=builder.disabled();}ui.scope_builder(builder,|control|{control.restrict_shared_clip(clip);checkbox(control,checked,\"\",true)}).inner}");
-    exact("checkbox","{let original_style=ui.style().clone();if *checked&&enabled&&ui.is_enabled(){crate::highlight::checked_checkbox(ui);}let response=ui.add_enabled(enabled,egui::Checkbox::new(checked,label));ui.set_style(original_style);if response.changed(){ui.ctx().request_repaint();}#[cfg(test)]crate::ui_test_support::record_control_response(\"checkbox\",&response,ui.clip_rect(),None);crate::floating_notice::remember_response(ui.ctx(),&response);response}");
+    exact("checkbox","{let original_style=ui.style().clone();if *checked&&enabled&&ui.is_enabled(){crate::highlight::checked_checkbox(ui);}let response=ui.add_enabled(enabled,egui::Checkbox::new(checked,crate::typography::form_control_label(label)));ui.set_style(original_style);if response.changed(){ui.ctx().request_repaint();}#[cfg(test)]crate::ui_test_support::record_control_response(\"checkbox\",&response,ui.clip_rect(),None);crate::floating_notice::remember_response(ui.ctx(),&response);response}");
     exact("compact_group","{ui.with_layout(Layout::top_down(Align::Min),|group|{group.spacing_mut().interact_size.y=COMPACT_CHOICE_ROW_HEIGHT;group.spacing_mut().item_spacing.y=COMPACT_CHOICE_ROW_GAP;render(group)}).inner}");
     exact("checkbox_list_row","{\n    let row_id=ui.make_persistent_id((\"checkbox-list-row\",id));\n    ui.shared_allocate_ui_with_layout(\n        Vec2::new(ui.available_width(),height),\n        Layout::left_to_right(Align::Center),\n        |row|{\n            row.scope_builder(egui::UiBuilder::new().id(row_id),|cell|{\n                checkbox(cell,checked,label,enabled)\n            }).inner\n        }\n    ).inner\n}");
     expect(code,"const COMPACT_CHOICE_ROW_HEIGHT:f32=theme::SPACE_24;");
     expect(code,"const COMPACT_CHOICE_ROW_GAP:f32=theme::SPACE_4;");
     expect(code,"const COMPACT_CHOICE_COLUMN_MIN_WIDTH:f32=112.0;");
     expect(code,"const COMPACT_CHOICE_COLUMN_GAP:f32=theme::SPACE_8;");
-    exact("compact_choice_column_metrics","{\n    let spacing=&style.spacing;\n    let mut column=COMPACT_CHOICE_COLUMN_MIN_WIDTH;\n    let mut single_line=spacing.icon_width<=COMPACT_CHOICE_ROW_HEIGHT;\n    for label in labels{\n        let galley=egui::WidgetText::from(*label).into_galley_impl(ctx,style,\n            egui::text::TextWrapping::no_max_width(),egui::FontSelection::default(),Align::Min);\n        column=column.max((galley.size().x+spacing.icon_width+spacing.icon_spacing\n            +2.0*spacing.button_padding.x).max(spacing.interact_size.x).ceil());\n        single_line&=galley.rows.len()<=1&&galley.size().y<=COMPACT_CHOICE_ROW_HEIGHT;\n    }\n    (column,single_line)\n}");
-    exact("compact_choice_wrapped_row_height","{\n    let spacing=&style.spacing;\n    let text_width=(width-spacing.icon_width-spacing.icon_spacing).max(0.0);\n    let galley=egui::WidgetText::from(label).into_galley_impl(ctx,style,\n        egui::text::TextWrapping::from_wrap_mode_and_width(egui::TextWrapMode::Wrap,text_width),\n        egui::FontSelection::default(),Align::Min);\n    galley.size().y.max(COMPACT_CHOICE_ROW_HEIGHT).max(spacing.icon_width)\n}");
+    exact("compact_choice_column_metrics","{\n    let spacing=&style.spacing;\n    let mut column=COMPACT_CHOICE_COLUMN_MIN_WIDTH;\n    let mut single_line=spacing.icon_width<=COMPACT_CHOICE_ROW_HEIGHT;\n    for label in labels{\n        let galley=egui::WidgetText::from(crate::typography::form_control_label(label)).into_galley_impl(ctx,style,\n            egui::text::TextWrapping::no_max_width(),egui::FontSelection::default(),Align::Min);\n        column=column.max((galley.size().x+spacing.icon_width+spacing.icon_spacing\n            +2.0*spacing.button_padding.x).max(spacing.interact_size.x).ceil());\n        single_line&=galley.rows.len()<=1&&galley.size().y<=COMPACT_CHOICE_ROW_HEIGHT;\n    }\n    (column,single_line)\n}");
+    exact("compact_choice_wrapped_row_height","{\n    let spacing=&style.spacing;\n    let text_width=(width-spacing.icon_width-spacing.icon_spacing).max(0.0);\n    let galley=egui::WidgetText::from(crate::typography::form_control_label(label)).into_galley_impl(ctx,style,\n        egui::text::TextWrapping::from_wrap_mode_and_width(egui::TextWrapMode::Wrap,text_width),\n        egui::FontSelection::default(),Align::Min);\n    galley.size().y.max(COMPACT_CHOICE_ROW_HEIGHT).max(spacing.icon_width)\n}");
     exact("compact_choice_placement","{\n    let (column,single_line)=compact_choice_column_metrics(ctx,style,labels);\n    let columns=if single_line&&labels.len()>1&&crate::ui_layout::geometry::pair_fits(\n        available,column,COMPACT_CHOICE_COLUMN_GAP){2}else{1};\n    let width=if columns==2{2.0*column+COMPACT_CHOICE_COLUMN_GAP}else{column.min(available.max(0.0))};\n    let needs_wrapped_height=columns==1&&(!single_line||width<column);\n    (columns,width,needs_wrapped_height)\n}");
     exact("compact_choice_layout","{\n    if labels.is_empty(){return (1,0.0,0.0);}\n    let (columns,width,needs_wrapped_height)=compact_choice_placement(ctx,style,available,labels);\n    let rows=labels.len().div_ceil(columns);\n    let base=rows as f32*COMPACT_CHOICE_ROW_HEIGHT+rows.saturating_sub(1) as f32*COMPACT_CHOICE_ROW_GAP;\n    let height=if needs_wrapped_height{\n        base+labels.iter().map(|label|compact_choice_wrapped_row_height(ctx,style,width,label)\n            -COMPACT_CHOICE_ROW_HEIGHT).sum::<f32>()\n    }else{base};\n    (columns,width,height)\n}");
     exact("compact_choice_group","{\n    assert_eq!(selected.len(),labels.len());\n    if labels.is_empty(){return;}\n    let group_id=ui.make_persistent_id((\"compact-choice-group\",id));\n    let (columns,width,_)=compact_choice_placement(ui.ctx(),ui.style(),ui.available_width(),labels);\n    compact_group(ui,|group|{\n        group.apply_shared_width(CardWidthPolicy::Fixed,width);\n        group.spacing_mut().item_spacing.x=COMPACT_CHOICE_COLUMN_GAP;\n        group.style_mut().wrap_mode=Some(egui::TextWrapMode::Wrap);\n        let draw=|pane:&mut Ui,selected:&mut [bool],start:usize,step:usize|{\n            for index in (start..labels.len()).step_by(step){\n                // Global child identity excludes the responsive column parent\n                // and its transient auto-ID salt. Native checkbox owns focus.\n                pane.scope_builder(egui::UiBuilder::new().id(group_id.with(index)),\n                    |cell|checkbox(cell,&mut selected[index],labels[index],enabled));\n            }\n        };\n        if columns==2{\n            group.columns(2,|cols|{\n                draw(&mut cols[0],selected,0,2);\n                draw(&mut cols[1],selected,1,2);\n            });\n        }else{\n            draw(group,selected,0,1);\n        }\n    });\n}");
@@ -3871,7 +3871,7 @@ function maximumFormHeightSelfTest(root){
     ["checkbox/mod.rs","egui::text::TextWrapping::from_wrap_mode_and_width(egui::TextWrapMode::Wrap,text_width)","egui::text::TextWrapping::no_max_width()"],
     ["checkbox/mod.rs","single_line&=galley.rows.len()<=1&&galley.size().y<=COMPACT_CHOICE_ROW_HEIGHT;","single_line=true;"],
     ["checkbox/mod.rs","if *checked&&enabled&&ui.is_enabled(){","if false&&*checked&&enabled&&ui.is_enabled(){"],
-    ["checkbox/mod.rs","ui.add_enabled(enabled,egui::Checkbox::new(checked,label))","ui.add_enabled(true,egui::Checkbox::new(checked,label))"],
+    ["checkbox/mod.rs","ui.add_enabled(enabled,egui::Checkbox::new(checked,crate::typography::form_control_label(label)))","ui.add_enabled(true,egui::Checkbox::new(checked,crate::typography::form_control_label(label)))"],
     ["checkbox/mod.rs","let clip=cell.intersect(vertical_area).intersect(ui.clip_rect());","let clip=ui.clip_rect();"],
     ["checkbox/mod.rs","row.scope_builder(egui::UiBuilder::new().id(row_id),|cell|{","row.scope_builder(egui::UiBuilder::new().id(0),|cell|{"],
     ["checkbox/mod.rs","ui.set_style(original_style);",""],
@@ -3976,7 +3976,9 @@ function auditSectionTitle(source,file){
   const hits=[],flag=rule=>hits.push({line:1,rule:"section title ownership: "+rule});
   const allowed={"typography.rs":1,"card/mod.rs":2,"settings_layout.rs":1,
     "freight_manager.rs":2,"order_history_detail.rs":2,"daily_settlement_manager.rs":2,
-    "automatic_message_manager.rs":6,"excel_manager.rs":1,"navigation.rs":1};
+    // Plain inner headings in the template, product and greeting panes.
+    "automatic_message_manager.rs":13,"excel_manager.rs":1,"navigation.rs":1,
+    "main.rs":2,"popup/mod.rs":1};
   const count=name=>v.filter(t=>t===name).length;
   if(count("section_heading")!==(allowed[file]??0))flag("unreviewed bare section text role");
   if(count("structural_section_heading")!==(["typography.rs","ui_primitives.rs"].includes(file)?1:0))
@@ -4034,7 +4036,7 @@ function auditNavigationStrip(source,file){
   const tokens=productionTokens(source),v=tokens.map(t=>t.v),code=tokens.map(t=>t.literal??t.v);
   const hits=[],flag=rule=>hits.push({line:1,rule:"navigation strip ownership: "+rule});
   if(file==="button/mod.rs"){
-    for(const pattern of ["theme::navigation_strip_frame().show(ui,|content|{","action_with_min_width(bar,title,role,*enabled,width).clicked()","navigation_strip(slot,labels,NavigationStripKind::Main,false)","navigation_strip(ui,labels,NavigationStripKind::Management,labels.len()>2)","navigation_strip(ui,labels,NavigationStripKind::Page,false)","navigation_strip(ui,labels,NavigationStripKind::Management,true)"])
+    for(const pattern of ["theme::navigation_strip_frame().show(ui,|content|{","action_with_min_width(bar,title,role,*enabled,width)","navigation_strip(slot,labels,NavigationStripKind::Main,false)","navigation_strip(ui,labels,NavigationStripKind::Management,labels.len()>2)","navigation_strip(ui,labels,NavigationStripKind::Page,false)","navigation_strip(ui,labels,NavigationStripKind::Management,true)"])
       if(contractCount(code,pattern)!==1)flag("shared renderer requires "+pattern);
     if(contractCount(code,"let width=if wrap&&labels.len()>2&&matches!(kind,NavigationStripKind::Management){navigation_intrinsic_width(bar,title,ButtonRole::ManagementTab).max(navigation_intrinsic_width(bar,title,ButtonRole::ActiveManagementTab))}else{navigation_intrinsic_width(bar,title,role)};")!==1)
       flag("wrapped management tabs must use one footprint irrespective of which tab is active");
@@ -4055,10 +4057,10 @@ function auditNavigationStrip(source,file){
       "ui_layout.rs":{page_tabs:"management_page_header"},
       "settings_layout.rs":{management_subtabs:"transfer_mode_tabs"},
       "automatic_message_manager.rs":{management_subtabs:"show"},
-      "main.rs":{management_subtabs:"source_section",main_navigation_tabs:"top_bar"}
+      "main.rs":{intake_method_tabs:"source_section",main_navigation_tabs:"top_bar"}
     };
     const approved=owners[file]||{};
-    const symbols=new Set(["management_tabs","page_tabs","management_subtabs","main_navigation_tabs"]);
+    const symbols=new Set(["management_tabs","page_tabs","management_subtabs","main_navigation_tabs","intake_method_tabs"]);
     const found=new Map();
     if(Object.keys(approved).length||v.some(x=>symbols.has(x))){
       const scopes=functionScopes(v,delimiterPairs(v));
@@ -4100,10 +4102,10 @@ function navigationStripSelfTest(){
   assert.ok(auditNavigationStrip("fn render(){button::action(ui,title,ButtonRole::Navigation,true);}","new_screen.rs").length>0);
   assert.ok(auditNavigationStrip("fn render(){theme::navigation_strip_frame();}","new_screen.rs").length>0);
   assert.ok(auditNavigationStrip("fn main_navigation_tabs(){}","button/mod.rs").length>0);
-  const intake="fn top_bar(){crate::button::main_navigation_tabs(bar,&tabs);} fn source_section(){if let Some(index)=crate::button::management_subtabs(intake,&labels){if let Some(method)=IntakeMethod::ALL.get(index){self.intake_method=*method;}}}";
+  const intake="fn top_bar(){crate::button::main_navigation_tabs(bar,&tabs);} fn source_section(){if let Some(index)=crate::button::intake_method_tabs(intake,&labels){if let Some(method)=IntakeMethod::ALL.get(index){self.intake_method=*method;}}}";
   assert.deepEqual(auditNavigationStrip(intake,"main.rs"),[]);
   assert.deepEqual(auditNavigationStrip(intake.replace("self.intake_method=*method;","self.apply_method(method);"),"main.rs"),[]);
-  assert.ok(auditNavigationStrip(intake.replace("crate::button::management_subtabs(intake,&labels)","alias(intake,&labels)")+" use crate::button::management_subtabs as alias;","main.rs").length>0);
+  assert.ok(auditNavigationStrip(intake.replace("crate::button::intake_method_tabs(intake,&labels)","alias(intake,&labels)")+" use crate::button::intake_method_tabs as alias;","main.rs").length>0);
   assert.ok(auditNavigationStrip(intake.replace("fn source_section","fn other_modal"),"main.rs").length>0);
   assert.ok(auditNavigationStrip(intake+" fn other_modal(){crate::button::management_subtabs(ui,labels);}","main.rs").length>0);
 }
@@ -4662,7 +4664,7 @@ function auditRegistryInputContracts(sources,onlyFile=null){
     ["let height=if inline{ui.max_rect().height()}else{theme::INPUT_HEIGHT};",1],
     ["let width=if inline{width}else{form_field_width(ui,width)};",1],
     ["let margin=registry_margin.unwrap_or_else(typography::form_input_text_margin);",1],
-    ["singleline_editor(value,egui::TextStyle::Body,width,Align::LEFT,margin).frame(!inline).id(id)",1],["let mut layouter=typography::registry_input_galley;",1],["if inline{edit=edit.layouter(&mut layouter);}",1],
+    ["singleline_editor(value,typography::input_control_font(),width,Align::LEFT,margin).frame(!inline).id(id)",1],["let mut layouter=typography::registry_input_galley;",1],["if inline{edit=edit.layouter(&mut layouter);}",1],
     ["if inline{allocate_singleline_field(ui,size,edit,None)}",1], ["else{allocate_singleline_field_with_required(ui,size,edit,required)}",1],
     [".frame(true)",0],["highlight::field_outline(",0]
   ]);

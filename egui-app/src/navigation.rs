@@ -674,6 +674,39 @@ mod date_navigation_segmented_control_tests{
     }
 
     #[test]
+    fn focused_recipient_arrow_fits_the_joined_pager(){
+        use crate::ui_test_support::{begin_component_geometry,finish_component_geometry};
+        for scale in [1.0,1.25,1.5]{
+            let ctx=test_context();
+            ctx.set_pixels_per_point(scale);
+            let screen=Rect::from_min_size(egui::Pos2::ZERO,egui::vec2(410.0,220.0));
+            let frame=|events|{
+                begin_component_geometry();
+                let out=ctx.run(egui::RawInput{screen_rect:Some(screen),events,..Default::default()},|ctx|{
+                    egui::CentralPanel::default().show(ctx,|ui|{
+                        reception_recipient_navigator(ui,"테스트 수취인",0,3,true);
+                    });
+                });
+                (out,finish_component_geometry(screen))
+            };
+            let (_,before)=frame(vec![]);
+            let arrow=before.iter().filter(|sample|sample.role=="navigation segment").nth(1).unwrap();
+            let pos=arrow.rect.center();
+            let _=frame(vec![egui::Event::PointerMoved(pos)]);
+            let (out,geometry)=frame(vec![egui::Event::PointerMoved(pos)]);
+            let arrow=geometry.iter().filter(|sample|sample.role=="navigation segment").nth(1).unwrap();
+            let epsilon=0.5/out.pixels_per_point;
+            assert!(arrow.clip.expand(epsilon).contains_rect(arrow.rect),"native arrow clipped at {scale}: {arrow:?}");
+            assert!((arrow.rect.center().y-arrow.clip.center().y).abs()<=epsilon);
+            let focus=theme::border_ink(theme::BorderRole::Focus);
+            assert!(out.shapes.iter().any(|paint|match &paint.shape{
+                egui::Shape::Rect(rect) if rect.stroke.color==focus=>
+                    rect.rect.contains(pos)&&paint.clip_rect.expand(epsilon).contains_rect(rect.rect),
+                _=>false,
+            }),"missing complete hover outline at {scale}");
+        }
+    }
+    #[test]
     fn single_recipient_still_allocates_name_and_one_of_one_navigator(){
         let ctx=test_context();
         let mut consumed_height=0.0;

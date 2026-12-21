@@ -337,7 +337,7 @@ fn edit_plain_message(
         let size=egui::vec2(content.available_width(),MESSAGE_CONTENT_INNER_HEIGHT);
         let response=crate::input::multiline_text_field_sized_with_hint(
             content,body,enabled,size,
-            typography::body_font(),false,egui::Margin::ZERO,1,hint
+            typography::input_control_font(),false,egui::Margin::ZERO,1,hint
         );
         (response.changed(),response.has_focus())
     })
@@ -349,7 +349,8 @@ fn message_metadata_row(ui:&mut Ui,text:Option<&str>,body:bool)->egui::Rect{
     crate::ui_layout::fixed_row(ui,egui::vec2(width,height),
         Layout::left_to_right(Align::Center),|row|{
             if let Some(text)=text{
-                let label=if body{typography::body(text)}else{typography::caption(text)};
+                let label=typography::form_control_label(text).color(theme::text_ink(
+                    if body{theme::TextRole::Value}else{theme::TextRole::Metadata},theme::TextState::Normal));
                 // Native elision tooltip preserves the full description at narrow widths.
                 row.add(crate::ui_primitives::truncated_label(label));
             }
@@ -374,7 +375,7 @@ fn edit_template_blocks(ui:&mut Ui,def:TemplateDef,body:&mut String,enabled:bool
                 // empty input slot. Adjacent chip/text margins do not stack.
                 let text=&mut blocks.text[index];
                 let natural=text.split('\n').map(|line|flow.painter().layout_no_wrap(
-                    line.to_owned(),typography::body_font(),
+                    line.to_owned(),typography::input_control_font(),
                     theme::text_ink(theme::TextRole::Value,theme::TextState::Normal)
                 ).size().x).fold(0.0_f32,f32::max);
                 let segment_width=(natural+theme::SPACE_2).max(theme::SPACE_4).min(inner_width);
@@ -707,18 +708,15 @@ impl AutomaticMessageManager {
         crate::ui_primitives::section_divider(ui);
         crate::scrollbar::apply_management_scroll_role(ui,crate::scrollbar::ManagementScrollRole::Standard);
         let list_height=crate::scrollbar::management_single_list_scroll_height(ui,height,0.0);
-        crate::scrollbar::scroll_area(crate::scrollbar::ScrollAxes::Vertical).id_salt("auto-template-types")
-            .scroll_bar_visibility(egui::containers::scroll_area::ScrollBarVisibility::VisibleWhenNeeded)
-            .max_height(list_height).auto_shrink([false,false])
-            .show(ui,|list|{
+        crate::scrollbar::fixed_result_viewport(ui,"auto-template-types",list_height,|list|{
                 crate::ui_layout::apply_spacing_role(list,crate::ui_layout::SpacingRole::ExplicitVertical);
                 for (group,category) in ["확인 안내","색상 및 수량","모델 및 옵션","입금 안내"].into_iter().enumerate(){
                     if group>0{list.add_space(theme::SPACE_16);}
-                    list.label(typography::subsection_heading(category));
+                    list.label(typography::section_heading(category));
                     list.add_space(theme::SPACE_4);
                     for (index,def) in TEMPLATES.iter().enumerate()
                         .filter(|(_,def)|def.category==category&&def.id!="paymentGreeting"){
-                        if crate::composite_client::management_chooser_row(
+                        if crate::composite_client::message_chooser_row(
                             list,def.label,"",index==self.selected
                         ).clicked(){
                             *target=Some(Destination::Template(index));
@@ -739,10 +737,7 @@ impl AutomaticMessageManager {
         let visible=self.provisional_visible();
         crate::scrollbar::apply_management_scroll_role(ui,crate::scrollbar::ManagementScrollRole::Standard);
         let list_height=crate::scrollbar::management_single_list_scroll_height(ui,height,0.0);
-        crate::scrollbar::scroll_area(crate::scrollbar::ScrollAxes::Vertical).id_salt("provisional-notice-products")
-            .scroll_bar_visibility(egui::containers::scroll_area::ScrollBarVisibility::VisibleWhenNeeded)
-            .max_height(list_height).auto_shrink([false,false])
-            .show(ui,|list|{
+        crate::scrollbar::fixed_result_viewport(ui,"provisional-notice-products",list_height,|list|{
                 crate::ui_layout::apply_spacing_role(list,crate::ui_layout::SpacingRole::ExplicitVertical);
                 if visible.is_empty(){
                     crate::ui_primitives::management_body_state_inline(list,if self.product_search.trim().is_empty(){
@@ -755,7 +750,7 @@ impl AutomaticMessageManager {
                     let caption=if self.draft_notices.contains_key(id){
                         "안내문 등록됨"
                     }else{"안내문 미등록"};
-                    let choice=crate::composite_client::management_chooser_row(
+                    let choice=crate::composite_client::message_chooser_row(
                         list,product_name(product),caption,self.selected_product==id
                     );
                     #[cfg(test)]
@@ -795,7 +790,7 @@ impl AutomaticMessageManager {
         let _=description;
         crate::ui_primitives::section_divider(ui);
         let mut content=Self::template_value(&self.draft_templates,def);
-        let label=ui.label(typography::subsection_heading("안내 문구 편집"));
+        let label=ui.label(typography::section_heading("안내 문구 편집"));
         #[cfg(test)]
         crate::ui_test_support::record("message editor label",label.rect);
         #[cfg(not(test))]
@@ -820,13 +815,13 @@ impl AutomaticMessageManager {
         };
         message_metadata_row(ui,guidance,false);
         crate::ui_primitives::section_divider(ui);
-        ui.label(typography::subsection_heading("메시지 미리보기"));
+        ui.label(typography::section_heading("메시지 미리보기"));
         let frame=crate::card::preview_surface_frame();
         let inner=(ui.available_width()-frame.total_margin().sum().x).max(1.0);
         let preview=frame.show(ui,|preview|{
             preview.apply_shared_width(CardWidthPolicy::Fixed,inner);
             message_content_slot(preview,MESSAGE_CONTENT_INNER_HEIGHT,("message-preview",def.id),|body|{
-                body.label(typography::body(&preview_message(def,&content)));
+                body.label(typography::form_control_label(&preview_message(def,&content)));
             });
         });
         #[cfg(test)]
@@ -867,7 +862,7 @@ impl AutomaticMessageManager {
             #[cfg(not(test))]
             let _=description;
             crate::ui_primitives::section_divider(ui);
-            let label=ui.label(typography::subsection_heading("안내 문구 편집"));
+            let label=ui.label(typography::section_heading("안내 문구 편집"));
             #[cfg(test)]
             crate::ui_test_support::record("message editor label",label.rect);
             #[cfg(not(test))]
@@ -886,7 +881,7 @@ impl AutomaticMessageManager {
             message_metadata_row(ui,None,true);
             message_metadata_row(ui,None,false);
             crate::ui_primitives::section_divider(ui);
-            ui.label(typography::subsection_heading("계좌안내에 표시될 위치"));
+            ui.label(typography::section_heading("계좌안내에 표시될 위치"));
             let frame=crate::card::preview_surface_frame();
             let inner=(ui.available_width()-frame.total_margin().sum().x).max(1.0);
             let preview=frame.show(ui,|preview|{
@@ -896,11 +891,11 @@ impl AutomaticMessageManager {
                             "상품명, 수량, 금액",
                             "운임 및 부가세",
                             "합계, 입금 계좌",
-                        ]{body.label(typography::caption(item));}
-                        body.label(typography::body(if content.trim().is_empty(){
+                        ]{body.label(typography::form_control_label(item));}
+                        body.label(typography::form_control_label(if content.trim().is_empty(){
                             "이 상품에 등록된 안내문이 없습니다."
                         }else{content.trim()}));
-                        body.label(typography::caption("상품 링크 (추가한 경우에만)"));
+                        body.label(typography::form_control_label("상품 링크 (추가한 경우에만)"));
                     });
                 });
             #[cfg(test)]
@@ -914,12 +909,9 @@ impl AutomaticMessageManager {
         crate::ui_primitives::section_divider(ui);
         crate::scrollbar::apply_management_scroll_role(ui,crate::scrollbar::ManagementScrollRole::Standard);
         let list_height=crate::scrollbar::management_single_list_scroll_height(ui,height,0.0);
-        crate::scrollbar::scroll_area(crate::scrollbar::ScrollAxes::Vertical).id_salt("automatic-greetings")
-            .scroll_bar_visibility(egui::containers::scroll_area::ScrollBarVisibility::VisibleWhenNeeded)
-            .max_height(list_height).auto_shrink([false,false])
-            .show(ui,|list|{
+        crate::scrollbar::fixed_result_viewport(ui,"automatic-greetings",list_height,|list|{
                 crate::ui_layout::apply_spacing_role(list,crate::ui_layout::SpacingRole::ExplicitVertical);
-                if crate::composite_client::management_chooser_row(
+                if crate::composite_client::message_chooser_row(
                     list,"공통 인사말","",self.selected_channel.is_empty()
                 ).clicked(){*target=Some(Destination::Greeting(String::new()));}
                 for row in self.draft_channels.as_array().into_iter().flatten(){
@@ -928,7 +920,7 @@ impl AutomaticMessageManager {
                     let caption=if row["active"]==false{"사용 중지"}
                         else if row["greeting"].as_str().is_some_and(|v|!v.trim().is_empty()){"개별 설정"}
                         else{"기본 인사말 사용"};
-                    if crate::composite_client::management_chooser_row(list,name,caption,self.selected_channel==id).clicked(){
+                    if crate::composite_client::message_chooser_row(list,name,caption,self.selected_channel==id).clicked(){
                         *target=Some(Destination::Greeting(id.to_owned()));
                     }
                 }
@@ -964,7 +956,7 @@ impl AutomaticMessageManager {
         message_metadata_row(ui,Some(if common{"판매 경로에 전용 인사말이 없을 때 사용"}
             else{"선택한 판매 경로에서 사용할 인사말"}),true);
         crate::ui_primitives::section_divider(ui);
-        ui.label(typography::subsection_heading("인사말 편집"));
+        ui.label(typography::section_heading("인사말 편집"));
         if restore{content.clear();}
         let editor_id=if common{"common-greeting"}else{id.as_str()};
         let changed=edit_plain_message(ui,&mut content,writable,width,editor_id,Some("비워두면 기본 인사말 사용"));
@@ -983,7 +975,7 @@ impl AutomaticMessageManager {
         message_metadata_row(ui,Some("자동 표시 항목: 없음"),true);
         message_metadata_row(ui,None,false);
         crate::ui_primitives::section_divider(ui);
-        ui.label(typography::subsection_heading("메시지 미리보기"));
+        ui.label(typography::section_heading("메시지 미리보기"));
         let row=row_index.and_then(|index|self.draft_channels.get(index));
         let common_text=self.draft_templates.get("paymentGreeting").and_then(Value::as_str);
         // Preview the selected registered channel, including retained disabled
@@ -997,7 +989,7 @@ impl AutomaticMessageManager {
         frame.show(ui,|surface|{
             surface.apply_shared_width(CardWidthPolicy::Fixed,inner);
             message_content_slot(surface,MESSAGE_CONTENT_INNER_HEIGHT,("greeting-preview",editor_id),|body|{
-                body.label(typography::body(&preview));
+                body.label(typography::form_control_label(&preview));
             });
         });
     }
@@ -1332,8 +1324,8 @@ mod message_template_block_tests{
             ..Default::default()
         },|ctx|{
             egui::CentralPanel::default().show(ctx,|ui|{
-                let single=crate::composite_client::management_chooser_row(ui,"상세주소 부족","",true);
-                let double=crate::composite_client::management_chooser_row(ui,"검증 상품","안내문 등록됨",false);
+                let single=crate::composite_client::message_chooser_row(ui,"상세주소 부족","",true);
+                let double=crate::composite_client::message_chooser_row(ui,"검증 상품","안내문 등록됨",false);
                 rects=Some((single.rect,double.rect));
             });
         });

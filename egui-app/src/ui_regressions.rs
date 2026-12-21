@@ -2108,6 +2108,9 @@ pub(crate) mod general_screen_geometry_tests {
             assert_eq!(cells.len(),5,"four data columns and one separate management column");
             assert!(cells[3].rect.right()<=cells[4].rect.left());
             assert!(cells[4].rect.contains_rect(menu.rect),"button must sit wholly inside its own column");
+            assert!((cells[4].rect.center().x-menu.rect.center().x).abs()<=0.5/output.pixels_per_point
+                &&(cells[4].rect.center().y-menu.rect.center().y).abs()<=0.5/output.pixels_per_point,
+                "management button {:?} must center in action cell {:?}",menu.rect,cells[4].rect);
             assert!(edit.rect.right()<=cells[4].rect.left(),"management cell is not part of the edit target");
             assert!(menu.rect.contains(painted(&output,"관리")));
             click(page,menu.rect.center());

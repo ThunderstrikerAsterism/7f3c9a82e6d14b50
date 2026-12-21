@@ -24,13 +24,14 @@ pub(crate) fn intake_heading(ui:&mut Ui,title:&str)->Response{
 /// Regular metadata, not the emphasized status role. Native wrapping
 /// allows narrow reception panes to grow within their own scroll area.
 pub(crate) fn intake_description(ui:&mut Ui,message:&str)->Response{
-    ui.add(egui::Label::new(typography::caption(message)).wrap())
+    ui.add(egui::Label::new(typography::form_control_label(message).color(theme::text_ink(theme::TextRole::Label,theme::TextState::Normal))).wrap())
 }
 
 const OCR_REVIEW_CAUTION:&str="이미지 분석기는 글자를 잘못 읽을 수 있습니다. 적용 전에 반드시 원본 이미지와 대조하세요.";
 
 pub(crate) fn ocr_review_caution_text()->egui::RichText{
-    typography::body_with_state(OCR_REVIEW_CAUTION,theme::TextState::ActionRequired).strong()
+    typography::form_control_label(OCR_REVIEW_CAUTION)
+        .color(theme::text_ink(theme::TextRole::Label,theme::TextState::ActionRequired)).strong()
 }
 
 pub(crate) fn intake_ocr_caution(ui:&mut Ui){
@@ -40,7 +41,7 @@ pub(crate) fn intake_ocr_caution(ui:&mut Ui){
 }
 
 fn intake_intro(message:&str)->egui::RichText{
-    typography::body(message).color(theme::text_ink(theme::TextRole::Label,theme::TextState::Normal))
+    typography::form_control_label(message).color(theme::text_ink(theme::TextRole::Label,theme::TextState::Normal))
 }
 
 /// Reserve the largest actual wrapped caption before drawing any tab.
@@ -60,10 +61,20 @@ pub(crate) fn intake_description_slot(ui:&mut Ui,messages:&[&str],selected:usize
 }
 
 pub(crate) fn reception_capture_shortcuts(ui:&mut Ui){
-    let trigger=crate::button::action(ui,"단축키",theme::ButtonRole::Standard,true);
-    crate::overlay::show_menu(&trigger,None,|popup|{
-        popup.label(typography::body("Win + Shift + S"));
-        popup.label(typography::body("Print Screen"));
+    fn key(ui:&mut Ui,text:&str){
+        theme::role_surface_frame(theme::SurfaceRole::Input,theme::VisualState::Normal,theme::CONTROL_RADIUS)
+            .inner_margin(egui::Margin::symmetric(theme::SPACE_8 as i8,theme::SPACE_4 as i8))
+            .show(ui,|cap|cap.label(typography::form_control_label(text)));
+    }
+    ui.horizontal(|row|{
+        row.spacing_mut().item_spacing.x=theme::SPACE_4;
+        key(row,"Win");
+        row.label(typography::form_control_label("+"));
+        key(row,"Shift");
+        row.label(typography::form_control_label("+"));
+        key(row,"S");
+        row.add_space(theme::SPACE_8);
+        key(row,"Print Screen");
     });
 }
 
@@ -553,7 +564,7 @@ pub(crate) fn reception_delivery_grid_with_freight_labels<'a,R>(
     ui:&mut Ui,labels:impl IntoIterator<Item=&'a str>,contents:impl FnOnce(&mut Ui)->R
 )->R{
     let width=delivery_label_width(ui,labels);
-    crate::popup::worksheet_labeled_grid(ui,width,contents)
+    crate::popup::worksheet_contact_labeled_grid(ui,width,contents)
 }
 
 /// Workflow freight rows have independent permissions: the amount can be
@@ -834,6 +845,37 @@ mod delivery_layout_tests{
         }
     }
 
+    #[test]
+    fn linked_reception_item_centers_visible_text_inside_its_row_highlight(){
+        use crate::highlight::{FieldHighlights,Role};
+        for scale in [1.0,1.25,1.5]{
+            let ctx=test_context();
+            ctx.set_pixels_per_point(scale);
+            let label="BD 950 / 미니형 마이크 스탠드";
+            let mut row_top=0.0;
+            let output=ctx.run(RawInput{screen_rect:Some(Rect::from_min_size(egui::Pos2::ZERO,Vec2::new(1000.0,650.0))),..Default::default()},|ctx|{
+                CentralPanel::default().show(ctx,|ui|{
+                    row_top=ui.cursor().top();
+                    reception_item_money_row(ui,label,"2개",ReceptionLineMoney::default(),
+                        FieldHighlights::new([true,false,false],[false;3],[false;3]),false,true);
+                });
+            });
+            let seek=crate::highlight::palette(Role::LinkedPreview).stroke.unwrap().color;
+            let frame=output.shapes.iter().find_map(|shape|match &shape.shape{
+                egui::Shape::Rect(rect) if rect.stroke.color==seek=>Some(rect.rect),_=>None
+            }).expect("actual linked outline");
+            let ink=output.shapes.iter().find_map(|shape|match &shape.shape{
+                egui::Shape::Text(text) if text.galley.text()==label=>
+                    Some(text.galley.mesh_bounds.translate(text.pos.to_vec2())),_=>None
+            }).expect("actual product glyphs");
+            let tolerance=0.5/output.pixels_per_point;
+            assert!((frame.center().y-(row_top+theme::RECEPTION_ITEMS_ROW_HEIGHT/2.0)).abs()<=tolerance,
+                "outline not centered in row at {scale}: {frame:?}");
+            assert!((ink.center().y-frame.center().y).abs()<=tolerance,
+                "glyphs not centered in outline at {scale}: {ink:?} vs {frame:?}");
+            assert!(frame.contains_rect(ink));
+        }
+    }
     #[test]
     fn readonly_base_address_receives_and_publishes_source_hover(){
         let ctx=test_context();
@@ -1258,6 +1300,7 @@ mod delivery_layout_tests{
         ]{
             let ctx=test_context();
             let mut column_width=0.0;
+            let mut first_field=None;
             begin_component_geometry();
             let out=ctx.run(RawInput{
                 screen_rect:Some(Rect::from_min_size(egui::Pos2::ZERO,Vec2::new(width,580.0))),
@@ -1267,7 +1310,8 @@ mod delivery_layout_tests{
                     column_width=delivery_label_width(ui,labels.iter().copied());
                     reception_delivery_grid_with_freight_labels(ui,labels.iter().copied(),|form|{
                         for &name in &labels{
-                            reception_freight_row_controls(form,name,Some(3000),Some(false),true,true,true,false,Default::default());
+                            let row=reception_freight_row_controls(form,name,Some(3000),Some(false),true,true,true,false,Default::default());
+                            if first_field.is_none(){first_field=row.amount_rect;}
                         }
                         reception_item_origin_action_editable(form,Some("FACTORY"),true,None);
                     });
@@ -1280,10 +1324,13 @@ mod delivery_layout_tests{
             let left=form_labels[0].rect.left();
             assert!(form_labels.iter().all(|trace|
                 (trace.rect.left()-left).abs()<1.0
-                    && (trace.rect.right()+theme::MODAL_FORM_GRID_GAP*0.5-divider[0].rect.center().x).abs()<1.0
+                    && (trace.rect.right()+6.5-divider[0].rect.center().x).abs()<0.5
                     && (trace.rect.width()-column_width).abs()<1.0
             ),"width {column_width}, labels {form_labels:?}, divider {:?}",divider[0].rect);
             assert!(column_width<=DELIVERY_LABEL_MAX_WIDTH);
+            let first_field=first_field.expect("actual freight field");
+            assert!((first_field.left()-divider[0].rect.right()-6.0).abs()<0.5,
+                "freight fields must use the same six-point divider clearance as delivery contact fields");
             let long_caption=labels[0];
             let [(ink,clip)]=painted_text_rects(&out,long_caption).try_into().expect("one painted freight caption");
             let ink:Rect=ink;

@@ -860,10 +860,14 @@ impl ClientManager {
                 .unwrap_or_else(||field(sender,"address")).to_owned();
             let label=FormLabel::required_if("기본주소",show_required.then_some(base.trim().is_empty()));
             let open=worksheet_labeled_grid_row(body,label,width,|line|{
-                let button=theme::SETTINGS_DISPATCH_ADDRESS_SEARCH_WIDTH;
+                let button=crate::button::registry_action_width(line,"주소 검색",ButtonRole::Standard,
+                    theme::SETTINGS_DISPATCH_ADDRESS_SEARCH_WIDTH);
                 let input=(line.available_width()-theme::RECIPIENT_LABEL_GAP-button).max(1.0);
                 crate::input::compact_text_field(line,&mut base,input,false);
-                crate::button::action_with_min_width(line,"주소 검색",ButtonRole::Standard,cfg!(windows),button).clicked()
+                let search=crate::button::action_with_min_width(line,"주소 검색",ButtonRole::Standard,cfg!(windows),button);
+                #[cfg(test)]
+                crate::ui_test_support::record_control_response("client address search",&search,line.clip_rect(),None);
+                search.clicked()
             });
             worksheet_labeled_grid_row(body,"상세주소",width,|line|{
                 let mut empty=String::new();
@@ -1370,6 +1374,9 @@ mod client_inline_form_tests{
             }
             assert!((inputs[0].left()-inputs[3].left()).abs()<0.5);
             assert!((inputs[0].left()-inputs[4].left()).abs()<0.5);
+            let search=samples.iter().find(|s|s.role=="client address search").expect("address search button geometry");
+            assert!((search.rect.right()-inputs[4].right()).abs()<=0.5,
+                "address search and detail input must share a right edge: {:?} vs {:?}",search.rect,inputs[4]);
             assert!(inputs[..3].windows(2).all(|pair|
                 (pair[0].top()-pair[1].top()).abs()<0.5&&pair[0].right()<=pair[1].left()));
             assert_eq!(draft,original,"drawing must not edit stored contact data");

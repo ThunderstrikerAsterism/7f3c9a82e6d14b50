@@ -969,7 +969,7 @@ pub(crate) fn multiline_text_field(
 pub(crate) fn template_text_segment(
     ui:&mut Ui,value:&mut String,enabled:bool,width:f32,id:egui::Id
 )->egui::text_edit::TextEditOutput{
-    multiline_editor(value,width).id(id).font(typography::body_font())
+    multiline_editor(value,width).id(id).font(typography::input_control_font())
         .desired_rows(1).min_size(Vec2::ZERO).frame(false).margin(egui::Margin::ZERO)
         .interactive(enabled).show(ui)
 }

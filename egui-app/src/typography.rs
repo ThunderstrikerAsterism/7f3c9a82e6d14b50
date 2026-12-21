@@ -764,16 +764,13 @@ pub fn product_image_placeholder_font()->FontId{
     FontId::proportional(FONT_BODY)
 }
 
-/// The OCR labels retain the existing inherited egui text style, rather
-/// than adding a line-height or font-family override during extraction.
-/// Invisible native selection text preserves egui's selection semantics;
-/// the shared component paints the visible label using its semantic font.
+/// OCR zoom and validation captions match the 16pt review text.
 pub fn ocr_zoom_label(zoom:f32)->RichText{
-    RichText::new(format!("{:>3.0}%",zoom*100.0))
+    form_control_label(&format!("{:>3.0}%",zoom*100.0))
 }
 
 pub fn ocr_validation_hint(text:&str)->RichText{
-    RichText::new(text).color(crate::theme::message_ink(crate::theme::MessageInkRole::Danger))
+    form_control_label(text).color(crate::theme::message_ink(crate::theme::MessageInkRole::Danger))
 }
 
 pub fn ocr_progress_title(text:&str)->RichText{

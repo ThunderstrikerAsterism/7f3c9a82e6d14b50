@@ -1584,11 +1584,13 @@ fn show_channel_free_parcel_minimum(ui:&mut Ui,row:&mut Value,confirmed:&mut boo
 }
 
 fn show_channel_freight_reference(ui:&mut Ui,row:&Value,locations:&[Value],shipping:Option<&Value>){
+    use crate::ui_layout::geometry::{CardWidthPolicy,UiWidthPolicyExt};
     crate::popup::modal_form_row_spacing(ui);
-    crate::button::collapsing_header("출고지별 택배비 설정 보기")
-        .id_salt(("channel-freight-reference",field(row,"id")))
-        .default_open(false)
-        .show_unindented(ui,|ui|{
+    let trigger=ui.push_id(("channel-freight-reference",field(row,"id")),|ui|
+        crate::button::action(ui,"출고지별 택배비 설정 보기",theme::ButtonRole::Standard,true)).inner;
+    crate::overlay::show_menu(&trigger,None,|ui|{
+            let width=(ui.ctx().content_rect().width()-theme::SPACE_24).clamp(1.0,700.0);
+            ui.apply_shared_width(CardWidthPolicy::Fixed,width);
             let reference=channel_freight_reference(row,locations,shipping);
             if reference.is_empty(){
                 settings_layout::readonly_row(ui, "출고지", "미지정");
@@ -1606,6 +1608,54 @@ fn show_channel_freight_reference(ui:&mut Ui,row:&Value,locations:&[Value],shipp
                     crate::table::registry_cell(row,method_cell,method,Text,false,(index,"method"));
                 });
         });
+}
+
+#[cfg(test)]
+#[test]
+fn channel_freight_reference_floats_without_moving_free_parcel_controls(){
+    use crate::ui_test_support::{assert_rect_geometry,painted_text_rects,test_context};
+    let ctx=test_context();
+    let screen=egui::Rect::from_min_size(egui::Pos2::ZERO,egui::vec2(1920.0,1080.0));
+    let mut row=json!({"id":"fixture","defaultDispatchLocationId":"FACTORY","dispatchLocationIds":["FACTORY","STORE"],
+        "policy":{"transactionType":"B2B","freight":"DELIVERY_GROUP"}});
+    let locations=[json!({"id":"FACTORY","name":"공장","fulfillmentMethods":["PARCEL"]}),
+        json!({"id":"STORE","name":"매장","fulfillmentMethods":["PARCEL"]})];
+    let (mut answered,mut confirmed)=(true,false);
+    let mut time=0.0;
+    let mut draw=|events|{
+        time+=0.05;
+        ctx.run(egui::RawInput{screen_rect:Some(screen),time:Some(time),events,..Default::default()},|ctx|{
+            egui::CentralPanel::default().show(ctx,|ui|{
+                show_channel_freight_reference(ui,&row,&locations,None);
+                show_channel_free_parcel_controls(ui,&mut row,&mut answered,&mut confirmed);
+            });
+        })
+    };
+    let initial=draw(vec![]);
+    let caption="출고지별 택배비 설정 보기";
+    let free="무료배송 조건이 없습니다.";
+    let button=painted_text_rects(&initial,caption)[0].0.center();
+    let click=|pos,pressed|egui::Event::PointerButton{pos,button:egui::PointerButton::Primary,
+        pressed,modifiers:egui::Modifiers::NONE};
+    assert!(painted_text_rects(&initial,"택배비 계산 방식").is_empty());
+    let _=draw(vec![egui::Event::PointerMoved(button),click(button,true)]);
+    let _=draw(vec![click(button,false)]);
+    let shown=draw(vec![]);
+    for label in [caption,free]{
+        assert_rect_geometry(label,painted_text_rects(&initial,label)[0].0,
+            painted_text_rects(&shown,label)[0].0,0.5);
+    }
+    for label in ["택배비 계산 방식","공장 (주 사용)","매장"]{
+        assert!(!painted_text_rects(&shown,label).is_empty(),"{label}");
+    }
+    let outside=egui::pos2(1100.0,410.0);
+    let _=draw(vec![egui::Event::PointerMoved(outside),click(outside,true)]);
+    let _=draw(vec![click(outside,false)]);
+    let closed=draw(vec![]);
+    assert!(painted_text_rects(&closed,"택배비 계산 방식").is_empty());
+    assert_rect_geometry(free,painted_text_rects(&initial,free)[0].0,
+        painted_text_rects(&closed,free)[0].0,0.5);
+    assert_eq!(row["policy"]["freight"],"DELIVERY_GROUP");
 }
 
 #[cfg(test)]
@@ -2569,9 +2619,10 @@ impl SettingsView{
     }
     fn channel_row_menu(ui:&mut Ui,slot:egui::Rect,id:&str,editable:bool,permissions:&DirectoryDetail)->Option<settings_layout::DetailAction>{
         if !slot.is_positive(){return None;}
-        let response=crate::table::registry_actions(ui,slot,|actions|
+        let width=crate::button::registry_action_width(ui,"관리",ButtonRole::Standard,0.0);
+        let response=crate::table::registry_actions(ui,slot,width,|actions|
             actions.push_id(("channel-row-menu",id),|actions|
-                crate::button::action(actions,"관리",ButtonRole::Standard,editable)).inner);
+                crate::button::action_with_min_width(actions,"관리",ButtonRole::Standard,editable,width)).inner);
         #[cfg(test)]
         crate::ui_test_support::record_control_response("channel row menu",&response,ui.clip_rect(),None);
         if !editable{

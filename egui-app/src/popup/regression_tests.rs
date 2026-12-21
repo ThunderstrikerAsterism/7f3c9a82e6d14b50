@@ -1375,8 +1375,8 @@ fn freight_modal_content_uses_shared_layout_and_controls(){
     assert!(rate.contains("crate::popup::modal_form_stack("));
     assert!(rate.contains("form.section("));
     assert!(rate.contains("form.compact_group("));
-    assert!(rate.contains("crate::popup::modal_named_memo_field("));
-    assert!(group.contains("form.named_memo_field("));
+    assert!(rate.contains("form.named_memo_field("));
+    assert!(group.contains("crate::popup::modal_named_memo_field("));
     assert!(include_str!("mod.rs").contains("modal_named_memo_field(self.ui,"));
     assert!(!rate.contains("spacing_mut("));
     assert!(rate.contains("crate::table::registry_table_min_rows("));
@@ -1797,8 +1797,8 @@ fn shared_editor_footer_keeps_delete_left_and_save_right(){
                 if name=="settings_view.rs" && &hit[1]=="ui" && &hit[2]=="삭제"{
                     let owner=prefix.rsplit_once("fn ").map(|(_,body)|body);
                     if owner.is_some_and(|body|body.starts_with("channel_row_menu(")
-                        &&body.contains("crate::table::registry_actions(ui,slot,|actions|")
-                        &&body.contains("crate::button::action(actions,\"관리\",ButtonRole::Standard,editable)")
+                        &&body.contains("crate::table::registry_actions(ui,slot,width,|actions|")
+                        &&body.contains("crate::button::action_with_min_width(actions,\"관리\",ButtonRole::Standard,editable,width)")
                         &&body.contains("crate::overlay::show_menu(&response,Some(egui::RectAlign::BOTTOM_END),|ui|{")){
                         continue;
                     }

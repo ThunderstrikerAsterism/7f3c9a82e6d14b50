@@ -139,7 +139,9 @@ impl Actions<'_>{
     }
 }
 pub(super) fn actions<R>(ui:&mut Ui,row:RowActions,draw:impl FnOnce(&mut Actions<'_>)->R)->R{
-    table::registry_actions(ui,row.cell,|ui|{
+    let count=row.role.action_order().len();
+    let span=count as f32*row.width+count.saturating_sub(1) as f32*theme::SPACE_8;
+    table::registry_actions(ui,row.cell,span,|ui|{
         crate::ui_layout::apply_spacing_role(ui,crate::ui_layout::SpacingRole::Toolbar);
         let mut actions=Actions{ui,row,next:0};
         let result=draw(&mut actions);

@@ -640,7 +640,7 @@ pub(crate) fn modal_master_workspace_finish(
 /// Background and divider ownership stays with the enclosing header component.
 fn modal_master_header_content_in_rect(
     ui:&mut Ui,rect:Rect,title:&str,description:&str,
-    close_label:&str,enabled:bool
+    close_label:&str,enabled:bool,compact:bool
 )->bool{
     let has_description=!description.trim().is_empty();
     let heading_top=if has_description {
@@ -680,8 +680,8 @@ fn modal_master_header_content_in_rect(
                 .layout(Layout::left_to_right(Align::Center))
         );
         title_ui.restrict_shared_clip(title_rect.intersect(heading_clip));
-        title_ui.add(truncated_label(typography::modal_title(title)))
-            ;
+        let title=if compact{typography::section_heading(title)}else{typography::modal_title(title)};
+        title_ui.add(truncated_label(title));
     }
     if has_description{
         let subtitle_clip=subtitle.intersect(ui.clip_rect());
@@ -707,6 +707,15 @@ pub(crate) fn modal_master_header_in_rect(
     ui:&mut Ui,rect:Rect,title:&str,description:&str,
     close_label:&str,enabled:bool
 )->bool {
+    modal_master_header_with_size(ui,rect,title,description,close_label,enabled,false)
+}
+
+/// 16pt variant of the same master header, for compact review controls.
+pub(crate) fn modal_master_compact_header_in_rect(ui:&mut Ui,rect:Rect,title:&str,close_label:&str,enabled:bool)->bool{
+    modal_master_header_with_size(ui,rect,title,"",close_label,enabled,true)
+}
+
+fn modal_master_header_with_size(ui:&mut Ui,rect:Rect,title:&str,description:&str,close_label:&str,enabled:bool,compact:bool)->bool{
     let ppp=ui.ctx().pixels_per_point().max(1.0);
     let rect=crate::ui_layout::geometry::aligned_rect(rect);
     let paint_rect=crate::ui_layout::pixel_paint::snap_paint_rect(rect,ppp);
@@ -717,7 +726,7 @@ pub(crate) fn modal_master_header_in_rect(
         ui.painter(),0.0,theme::border_ink(theme::BorderRole::Divider)
     );
     modal_master_header_content_in_rect(
-        ui,rect,title,description,close_label,enabled
+        ui,rect,title,description,close_label,enabled,compact
     )
 }
 
@@ -757,7 +766,7 @@ pub(crate) fn modal_master_header_with_toolbar_in_rect<R>(
         rect.min,Vec2::new(rect.width(),theme::MODAL_HEADER_HEIGHT)
     );
     let close=modal_master_header_content_in_rect(
-        ui,title_rect,title,"",close_label,enabled
+        ui,title_rect,title,"",close_label,enabled,false
     );
     let toolbar_rect=modal_master_header_toolbar_rect(rect);
     let mut toolbar_ui=ui.new_child(
