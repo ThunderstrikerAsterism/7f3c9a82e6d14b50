@@ -98,6 +98,7 @@ mod kakao_context;
 mod kakao_dock;
 mod settings_store;
 mod settings_view;
+mod december_bando_migration;
 mod settings_help;
 mod freight_manager;
 mod order_history_manager;
@@ -1587,6 +1588,7 @@ enum AutosaveClose {
 }
 
 struct BandoEgui {
+    december_bando_account: december_bando_migration::AccountReview,
     brand_textures: Option<[egui::TextureHandle;2]>,
     gateway: Arc<dyn gateway::BandoGateway>,
     page: Page,
@@ -1922,6 +1924,7 @@ mod navigation_brand_tests {
 impl BandoEgui {
     fn with_layout(layout:layout::LayoutState)->Self{
         Self {
+            december_bando_account: Default::default(),
             brand_textures: None,
             gateway: Arc::new(gateway::LocalGateway),
             page: Page::Reception,
@@ -12797,6 +12800,7 @@ impl eframe::App for BandoEgui {
             self.show_edit_history(ctx,work_area);
             self.show_workflow_dialog(ctx,work_area);
             self.show_autosave_close(ctx,work_area);
+            self.december_bando_account.show(ctx,self.gateway.as_ref());
             if let Some(result)=self.reception_rate_editor.as_mut().and_then(|editor|editor.show(ctx,work_area)){
                 self.reception_rate_editor=None;
                 if result{
@@ -13506,6 +13510,7 @@ fn main() -> eframe::Result<()> {
             };
             let mut app=BandoEgui {
                 brand_textures: Some(brand_textures),
+                december_bando_account: december_bando_migration::AccountReview::at_startup(backend.as_ref()),
                 gateway: backend,
                 raw_source: restored.raw,
                 drafts: restored.drafts,

@@ -427,6 +427,13 @@ pub fn complete_edited_legacy_sender(settings:&mut Value,changes:&Map<String,Val
 /// rows; do not invent a v2 policy
 /// with missing required references. An existing row or name collision is
 /// never replaced or interpreted as an implicit mapping.
+#[path = "december_bando_migration.rs"]
+mod december_bando_migration;
+
+pub fn december_bando_pending_account_route(settings:&Value)->Option<&Value>{
+    december_bando_migration::pending_account_route(settings)
+}
+
 pub fn prepare_legacy_sales_routes(state:&Value)->Result<Option<Value>,String>{
     prepare_legacy_sales_routes_with_refs(state,&HashSet::new())
 }
@@ -586,6 +593,8 @@ fn prepare_legacy_sales_routes_with_refs(state:&Value,auxiliary_refs:&HashSet<St
     validate_business_directory(&next["settings"])?;
     crate::product_commands::migrate_legacy_product_sales_channels(state,&mut next,None)?;
     activate_completed_legacy_routes(state,&mut next,auxiliary_refs)?;
+    december_bando_migration::apply_first_upgrade(state,&mut next,auxiliary_refs)?;
+    validate_business_directory(&next["settings"])?;
     Ok(Some(next))
 }
 
@@ -1085,6 +1094,7 @@ fn apply_settings_changes_with_working_refs(
             else{settings.insert(field.clone(),updated.clone());}
         }
     }
+    if changes.contains_key("salesChannels"){december_bando_migration::clear_resolved_account_review(&mut state["settings"]);}
     if let Some(before)=prior_sender_settings.as_ref(){
         crate::rules::sender_profile::preserve_legacy_sender_import(before,&mut state["settings"])?;
     }
