@@ -1226,7 +1226,7 @@ pub struct SettingsView{
     business_modal:Option<BusinessModal>,
     channel_modal:Option<ChannelModal>,
     channel_delete:Option<Value>,
-    dispatch_usage_job:crate::latest_job::LatestJob<Value>,
+    dispatch_usage_job:crate::latest_job::LatestJob<(u64,Option<Value>,Value)>,
     dispatch_usage_revision:Option<u64>,
     dispatch_usage:Value,
     pub error:Option<String>,
@@ -1708,6 +1708,25 @@ fn settings_title_row(
     (restore,restore_rect,title_rect,content_right,selected)
 }
 
+// This is the existing read-only directory lookup's revision-conflict result.
+// Do not use it to retry a mutation or to swallow another lookup error.
+const DIRECTORY_USAGE_STALE:&str="업무 정보가 변경되었습니다. 저장된 설정을 다시 불러오세요.";
+
+fn load_directory_usage_with_refresh(
+    revision:u64,load_settings:impl FnOnce()->Result<Value,String>,
+    load_usage:impl Fn(u64)->Result<Value,String>,
+)->Result<(u64,Option<Value>,Value),String>{
+    match load_usage(revision){
+        Ok(usage)=>Ok((revision,None,usage)),
+        Err(error) if error==DIRECTORY_USAGE_STALE=>{
+            let latest=load_settings()?;
+            let next=latest["revision"].as_u64().ok_or(error)?;
+            Ok((revision,Some(latest),load_usage(next)?))
+        }
+        Err(error)=>Err(error),
+    }
+}
+
 impl SettingsView{
     pub fn new(gateway:Arc<dyn BandoGateway>,ctx:Context)->Self{
         let mut loading=crate::screen_refresh::ReadRefresh::default();
@@ -1759,8 +1778,29 @@ impl SettingsView{
     pub fn poll(&mut self,ctx:&Context){
         if let Some(result)=self.dispatch_usage_job.poll(){
             match result{
-                Ok(usage)=>self.dispatch_usage=usage,
-                Err(error)=>{self.dispatch_usage=Value::Null;self.error=Some(error);}
+                Ok((revision,latest,usage))=>{
+                    if self.source["revision"].as_u64()==Some(revision){
+                        if let Some(latest)=latest{
+                            // The worker may return after a new edit or modal opened.
+                            // Never replace a draft (or silently rebase a pending save).
+                            if !self.dirty()&&!self.busy()&&self.requested_tab.is_none(){
+                                self.draft=settings(&latest).clone();
+                                self.source=latest;
+                                self.dispatch_usage_revision=self.source["revision"].as_u64();
+                                self.dispatch_usage=usage;
+                                self.apply_scale(ctx);
+                            }
+                        }else{
+                            self.dispatch_usage=usage;
+                        }
+                    }
+                }
+                Err(error)=>{
+                    self.dispatch_usage=Value::Null;
+                    if error!=DIRECTORY_USAGE_STALE{
+                        self.error=Some(error);
+                    }
+                }
             }
         }
         if let Some(Err(error))=self.address_install_job.poll(){
@@ -2075,7 +2115,9 @@ impl SettingsView{
             if self.dispatch_usage_revision!=Some(revision){
                 self.dispatch_usage_revision=Some(revision);self.dispatch_usage=Value::Null;
                 let gateway=Arc::clone(&gateway);
-                self.dispatch_usage_job.submit(ui.ctx().clone(),move||gateway.dispatch_location_usage(revision));
+                self.dispatch_usage_job.submit(ui.ctx().clone(),move||load_directory_usage_with_refresh(
+                    revision,||gateway.load_settings(),|revision|gateway.dispatch_location_usage(revision)
+                ));
             }
         }
         revision
@@ -3738,6 +3780,42 @@ impl SettingsView{
 
 #[cfg(test)]
 mod management_async_layout_tests{
+    #[test]
+    fn directory_usage_reloads_settings_once_after_a_stale_read(){
+        let loads=std::cell::Cell::new(0);
+        let queries=std::cell::RefCell::new(Vec::new());
+        let result=load_directory_usage_with_refresh(7,||{
+            loads.set(loads.get()+1);
+            Ok(json!({"revision":8,"settings":{}}))
+        },|revision|{
+            queries.borrow_mut().push(revision);
+            if revision==7 {Err(DIRECTORY_USAGE_STALE.into())}
+            else {Ok(json!({"revision":revision}))}
+        }).unwrap();
+        assert_eq!(loads.get(),1);
+        assert_eq!(*queries.borrow(),vec![7,8]);
+        assert_eq!(result.0,7);
+        assert_eq!(result.1.unwrap()["revision"],8);
+        assert_eq!(result.2["revision"],8);
+    }
+
+    #[test]
+    fn directory_usage_does_not_loop_or_retry_an_unrelated_error(){
+        let queries=std::cell::Cell::new(0);
+        assert_eq!(load_directory_usage_with_refresh(7,||Ok(json!({"revision":8})),|_|{
+            queries.set(queries.get()+1);
+            Err(DIRECTORY_USAGE_STALE.into())
+        }).unwrap_err(),DIRECTORY_USAGE_STALE);
+        assert_eq!(queries.get(),2);
+        assert_eq!(load_directory_usage_with_refresh(7,||panic!("unexpected reload"),|_|{
+            Err("other failure".into())
+        }).unwrap_err(),"other failure");
+        let (_,latest,usage)=load_directory_usage_with_refresh(7,||panic!("unexpected reload"),
+            |revision|Ok(json!({"revision":revision}))).unwrap();
+        assert!(latest.is_none());
+        assert_eq!(usage["revision"],7);
+    }
+
     #[test]
     fn settings_tabs_show_business_and_prerequisites_before_sales_channels(){
         assert_eq!(super::SettingsTab::DISPLAY_ORDER.map(super::SettingsTab::label),
