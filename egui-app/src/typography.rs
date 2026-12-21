@@ -55,7 +55,7 @@ const INPUT_TEXT_OPTICAL_SHIFT_Y:i8=-1;
 pub enum DataValueKind { Money, Quantity, Date, Phone }
 #[derive(Clone,Copy,Debug,Eq,PartialEq)]
 pub enum DataValueContext {
-    Table, Form, Reception, CompactCard, Summary,
+    Table, Control, Form, Reception, CompactCard, Summary,
     #[cfg(test)]
     CompactCaption,
     ReceptionTotal
@@ -72,6 +72,7 @@ pub const DATA_NUMERIC_GLYPH_OFFSET_Y: f32 = 2.5;
 pub fn data_value_font(kind:DataValueKind,context:DataValueContext)->FontId {
     let size=match context {
         DataValueContext::Table=>FONT_TABLE,
+        DataValueContext::Control=>FONT_CONTROL,
         DataValueContext::CompactCard if kind==DataValueKind::Quantity=>FONT_TABLE,
         DataValueContext::Form|DataValueContext::CompactCard=>FONT_BODY,
         DataValueContext::Reception=>FONT_RECEPTION_ITEM_TEXT,
@@ -406,7 +407,7 @@ pub(crate) fn input_placeholder_ink(text:&str,ink:Color32)->RichText{
 pub fn body(text: &str) -> RichText { render(text, Role::Body) }
 
 pub(crate) fn date_control_font()->FontId{
-    FontId::proportional(FONT_CONTROL)
+    data_value_font(DataValueKind::Date,DataValueContext::Control)
 }
 pub(crate) fn calendar_selector_label(text:&str,ink:Color32,bold:bool)->RichText{
     action_label(text,FONT_CONTROL,bold,ink)
@@ -989,13 +990,13 @@ mod management_table_type_roles_tests {
     #[test]
     fn semantic_data_roles_keep_only_money_and_quantity_monospace(){
         for context in [
-            DataValueContext::Table,DataValueContext::Form,
+            DataValueContext::Table,DataValueContext::Control,DataValueContext::Form,
             DataValueContext::Reception,DataValueContext::CompactCard,
             DataValueContext::Summary,DataValueContext::CompactCaption,
             DataValueContext::ReceptionTotal
         ] {
             let size=match context {
-                DataValueContext::Table=>16.0,
+                DataValueContext::Table|DataValueContext::Control=>16.0,
                 DataValueContext::Form|DataValueContext::CompactCard=>FONT_BODY,
                 DataValueContext::Reception=>FONT_RECEPTION_RECIPIENT_TEXT,
                 DataValueContext::Summary=>FONT_SECTION_HEADING,
