@@ -1784,10 +1784,25 @@ fn navigation_brand_image(mut png:egui::IconData)->egui::ColorImage{
     }
     egui::ColorImage::from_rgba_unmultiplied([png.width as usize,png.height as usize],&png.rgba)
 }
-const NAV_BRAND_TEXTURES: [(&str, &[u8]); 2] = [
-    ("asterism-mark", include_bytes!("../assets/branding/Asterism-Nav-Mark-2x.png")),
-    ("asterism-wordmark", include_bytes!("../assets/branding/Asterism-Nav-Wordmark-2x.png")),
-];
+const NAV_MARK_SVG: &[u8] = include_bytes!("../assets/branding/Asterism-Mark.svg");
+const NAV_WORDMARK_PNG: &[u8] = include_bytes!("../assets/branding/Asterism-Nav-Wordmark-2x.png");
+
+fn navigation_brand_mark() -> Result<egui::ColorImage, String> {
+    use resvg::{tiny_skia, usvg};
+
+    let tree = usvg::Tree::from_data(NAV_MARK_SVG, &usvg::Options::default())
+        .map_err(|error| error.to_string())?;
+    // Preserve the approved 2x header frame and offsets. Rasterize the bundled SVG
+    // once when the app starts, rather than parsing or rendering it on every frame.
+    let mut pixmap = tiny_skia::Pixmap::new(140, 96)
+        .ok_or_else(|| "could not allocate the navigation mark canvas".to_owned())?;
+    let size = tree.size();
+    let transform = tiny_skia::Transform::from_row(
+        90.0 / size.width(), 0.0, 0.0, 90.0 / size.height(), 25.0, 2.0,
+    );
+    resvg::render(&tree, transform, &mut pixmap.as_mut());
+    Ok(egui::ColorImage::from_rgba_premultiplied([140, 96], pixmap.data()))
+}
 
 fn navigation_brand_rects(slot: Rect) -> (Rect, [Rect; 2]) {
     let block = Rect::from_center_size(slot.center(), egui::vec2(NAV_BRAND_WIDTH, theme::MAIN_NAVIGATION_STRIP_HEIGHT));
@@ -1819,15 +1834,17 @@ mod navigation_brand_tests {
         assert_eq!(mark.center().y, slot.center().y);
         assert_eq!(wordmark.center().y, slot.center().y);
         assert_eq!(mark.left() - block.left(), 16.0);
-        let images = NAV_BRAND_TEXTURES.map(|(_, bytes)| {
-            eframe::icon_data::from_png_bytes(bytes).expect("checked-in PNG")
-        });
-        let [mark_alpha, wordmark_alpha] = images.map(|png| {
-            let width = png.width as usize;
+        let images = [
+            navigation_brand_mark().expect("checked-in SVG"),
+            navigation_brand_image(eframe::icon_data::from_png_bytes(NAV_WORDMARK_PNG)
+                .expect("checked-in PNG")),
+        ];
+        let [mark_alpha, wordmark_alpha] = images.map(|image| {
+            let [width, height] = image.size;
             let (mut left, mut right) = (width, 0);
-            let (mut top, mut bottom) = (png.height as usize, 0);
-            for (index, pixel) in png.rgba.chunks_exact(4).enumerate() {
-                if pixel[3] != 0 {
+            let (mut top, mut bottom) = (height, 0);
+            for (index, pixel) in image.pixels.iter().enumerate() {
+                if pixel.a() != 0 {
                     left = left.min(index % width);
                     right = right.max(index % width + 1);
                     top = top.min(index / width);
@@ -1836,7 +1853,7 @@ mod navigation_brand_tests {
             }
             assert!(left < right && top < bottom, "brand image must contain visible pixels");
             (left as f32 / width as f32, right as f32 / width as f32,
-                top as f32 / png.height as f32, bottom as f32 / png.height as f32)
+                top as f32 / height as f32, bottom as f32 / height as f32)
         });
         assert!((NAV_MARK_LEFT_TRIM - NAV_BRAND_ART[0].x * mark_alpha.0).abs() < 0.001);
         let top_inset = mark.top() + mark.height() * mark_alpha.2 - slot.top();
@@ -1868,9 +1885,13 @@ mod navigation_brand_tests {
 
         let ctx = test_context();
         let mut app = BandoEgui::default();
-        app.brand_textures = Some(NAV_BRAND_TEXTURES.map(|(name, bytes)| {
-            let png = eframe::icon_data::from_png_bytes(bytes).expect("checked-in PNG");
-            ctx.load_texture(name, navigation_brand_image(png), NAV_BRAND_FILTER)
+        let images = [
+            ("asterism-mark", navigation_brand_mark().expect("checked-in SVG")),
+            ("asterism-wordmark", navigation_brand_image(
+                eframe::icon_data::from_png_bytes(NAV_WORDMARK_PNG).expect("checked-in PNG"))),
+        ];
+        app.brand_textures = Some(images.map(|(name, image)| {
+            ctx.load_texture(name, image, NAV_BRAND_FILTER)
         }));
         let textures = app.brand_textures.as_ref().unwrap().each_ref().map(|texture| texture.id());
         let screen = Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1920.0, 1080.0));
@@ -13470,10 +13491,13 @@ fn main() -> eframe::Result<()> {
     };
     // Use a prefiltered window icon instead of letting Windows decimate the 1024px master.
     let app_icon = load_brand_asset(include_bytes!("../assets/branding/Asterism-Window-Icon.png"));
-    // Prefiltered at 2x; the renderer filters the same texture at any display scale.
-    let brand_images = NAV_BRAND_TEXTURES.map(|(name, bytes)| {
-        (name, navigation_brand_image(load_brand_asset(bytes)))
+    let mark = navigation_brand_mark().unwrap_or_else(|error| {
+        startup_failure("프로그램 리소스를 불러오지 못했습니다. 설치 상태를 확인해 주세요.", &error)
     });
+    let brand_images = [
+        ("asterism-mark", mark),
+        ("asterism-wordmark", navigation_brand_image(load_brand_asset(NAV_WORDMARK_PNG))),
+    ];
     let options = eframe::NativeOptions {
         viewport: application_viewport(app_icon),
         ..Default::default()

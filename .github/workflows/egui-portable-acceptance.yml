@@ -80,7 +80,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $timer.Stop()
           $fullSeconds = $timer.Elapsed.TotalSeconds
-          $full = @(Get-ChildItem -LiteralPath release -Filter 'BANDO-HUB-v*-windows-x64.zip' -File)
+          $full = @(Get-ChildItem -LiteralPath release -Filter 'Asterism-v*-windows-x64.zip' -File)
           if ($full.Count -ne 1) { throw 'Expected exactly one approved full package' }
           $fullHash = (Get-FileHash -LiteralPath $full[0].FullName -Algorithm SHA256).Hash
           $timer.Restart()
@@ -103,7 +103,7 @@ jobs:
           }
           $timer.Stop()
           $updateSeconds = $timer.Elapsed.TotalSeconds
-          $updates = @(Get-ChildItem -LiteralPath release -Filter 'BANDO-HUB-v*-update-x64.zip' -File)
+          $updates = @(Get-ChildItem -LiteralPath release -Filter 'Asterism-v*-update-x64.zip' -File)
           if ($updates.Count -ne 1 -or $updates[0].Length -ge $full[0].Length) { throw 'Expected one smaller ordinary update' }
           if ((Get-FileHash -LiteralPath $full[0].FullName -Algorithm SHA256).Hash -ne $fullHash) { throw 'Full baseline changed' }
           "BANDO_CI_PORTABLE_ZIP=$($full[0].FullName)" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
@@ -203,7 +203,7 @@ jobs:
           $ordinaryHash = (Get-FileHash -LiteralPath $ordinary -Algorithm SHA256).Hash
           & ./PACKAGE_WINDOWS_EGUI.cmd -Update -BaselineZip $full -ImportProductImages
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $maintenance = @(Get-ChildItem -LiteralPath release -Filter 'BANDO-HUB-v*-update-x64-image-migration.zip' -File)
+          $maintenance = @(Get-ChildItem -LiteralPath release -Filter 'Asterism-v*-update-x64-image-migration.zip' -File)
           if ($maintenance.Count -ne 1) { throw 'Expected exactly one maintenance update' }
           $root = Join-Path $env:RUNNER_TEMP ('maintenance-review-' + [guid]::NewGuid().ToString('N'))
           try {
@@ -238,7 +238,7 @@ jobs:
         run: |
           function Get-ReleaseZipHashes {
             $hashes = [ordered]@{}
-            foreach ($zip in @(Get-ChildItem -LiteralPath release -File -Filter 'BANDO-HUB-v*.zip' | Sort-Object Name)) {
+            foreach ($zip in @(Get-ChildItem -LiteralPath release -File -Filter 'Asterism-v*.zip' | Sort-Object Name)) {
               $hashes[$zip.Name] = (Get-FileHash -LiteralPath $zip.FullName -Algorithm SHA256).Hash
             }
             return ($hashes | ConvertTo-Json -Compress)

@@ -34,8 +34,8 @@ function Find-BandoFullOcrBaseline([string]$Release, [string]$Fingerprint, [stri
     $files = if ($ExplicitZip) {
         @(Get-Item -LiteralPath $ExplicitZip -ErrorAction Stop)
     } else {
-        @(Get-ChildItem -LiteralPath $Release -Filter 'BANDO-HUB-v*-windows-x64*.zip' -File |
-            Where-Object { $_.Name -match '^BANDO-HUB-v[0-9]+\.[0-9]+\.[0-9]+-windows-x64(?:-image-migration)?\.zip$' } |
+        @(Get-ChildItem -LiteralPath $Release -Filter '*-v*-windows-x64*.zip' -File |
+            Where-Object { $_.Name -match '^(?:Asterism|BANDO-HUB)-v[0-9]+\.[0-9]+\.[0-9]+-windows-x64(?:-image-migration)?\.zip$' } |
             Sort-Object LastWriteTimeUtc -Descending)
     }
     foreach ($file in $files) {

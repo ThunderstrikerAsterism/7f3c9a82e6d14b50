@@ -1,4 +1,4 @@
-# BANDO HUB v0.8.2 Windows 배포
+# 별무리 (Asterism) Windows 배포
 
 
 
@@ -189,11 +189,18 @@ v0.8.1의 일반 `PACKAGE_WINDOWS_EGUI.cmd` 실행은 전체 패키지를 선택
 
 로컬 배포 과정에 OCR 패키지를 GitHub에 업로드할 필요는 없다. 기존 수동 GitHub Actions portable acceptance는 별도 승인 자료가 준비된 경우에만 실행한다. 로컬 패키징의 실추론 검사와 별개로, 네이티브 egui 어댑터의 한글 경로 및 외부 네트워크 차단 검증을 수행한다. 같은 저장소의 기존 `approved-ocr-runtime` 아티팩트에는 `ocr/`와 `approval.json`을 포함하며, 승인 목록 SHA256은 별도로 확보하여 실행 입력에 제공한다. 공개 저장소에 올려도 되는 구성 요소만 허용한다. 아티팩트가 없으면 실제 OCR 검증은 미완료로 남으며 임의 캐시나 다운로드로 대체하지 않는다. 이 문서 변경은 승인 아티팩트가 이미 존재한다는 뜻이 아니다.
 
+## 배포 커밋 보안 확인
+
+- 평소 push·PR에는 무거운 Windows 검사(xlsx-resource)를 실행하지 않는다. 기존 Rust/Python 의존성과 비밀정보 검사는 그대로 유지한다.
+- 배포할 때는 main의 배포 커밋 메시지에 [release checkpoint]를 넣고 push하거나, GitHub Actions의 Native dependency security audit에서 Run workflow를 선택한다. 수동 실행 후에는 결과의 커밋이 실제 패키징할 커밋과 같은지 확인한다.
+- 전체판·업데이트판 모두 같은 커밋에서 Windows 검사까지 통과해야 패키징할 수 있다. 실행을 건너뛰었거나 실패했다면 배포하지 않는다.
+
 ## 결과
-- 전체: `release/BANDO-HUB-v0.8.2-windows-x64.zip` (`PACKAGE_WINDOWS_EGUI.cmd -Full`로 강제 가능)
-- OCR 미변경 업데이트: `release/BANDO-HUB-v0.8.2-update-x64.zip`
+- 전체: `release/Asterism-v0.8.3-windows-x64.zip` (`PACKAGE_WINDOWS_EGUI.cmd -Full`로 강제 가능)
+- OCR 미변경 업데이트: `release/Asterism-v0.8.3-update-x64.zip`
 - 별도 이미지 이전: `PACKAGE_WINDOWS_EGUI.cmd -ImportProductImages`로 명시한 유지보수 패키지만 사용한다. 해당 옵션의 실제 Release 빌드 및 실행 검증은 별도 수행한다.
 
+- ZIP 이름만 Asterism으로 변경한다. 기존 BANDO-HUB 전체 ZIP도 OCR 기준본으로 계속 인식하며, ZIP 내부 이름과 DB 경로는 유지한다.
 - BANDO-HUB.exe: native egui Release
 - RUN_BANDO_HUB.cmd: 선택 실행 진입점
 - ocr/: 전체 패키지에만 포함되는 CPython, PaddleOCR, 한국어 모델

@@ -208,7 +208,12 @@ fn select_run<'a>(v:&'a Value,sha:&str,path:&str)->Result<&'a Value>{
 fn verify_jobs(v:&Value,sha:&str,attempt:u64,names:&[&str])->Result<()>{
     let jobs=page(v,"jobs")?;
     for name in names{
-        if jobs.iter().filter(|j|j["name"]==*name&&j["head_sha"]==sha&&j["run_attempt"]==attempt&&j["status"]=="completed"&&j["conclusion"]=="success").count()!=1{return fail(format!("Required CI job did not pass: {name}"));}
+        if jobs.iter().filter(|j|j["name"]==*name&&j["head_sha"]==sha&&j["run_attempt"]==attempt&&j["status"]=="completed"&&j["conclusion"]=="success").count()!=1{
+            if *name=="xlsx-resource"{
+                return fail("Required Windows release security job did not pass: xlsx-resource. In GitHub Actions, run Native dependency security audit for this commit and wait for it to pass before packaging.");
+            }
+            return fail(format!("Required CI job did not pass: {name}"));
+        }
     }
     Ok(())
 }
@@ -274,6 +279,16 @@ mod tests{
     #[test]fn missing_user_registry_value_is_not_an_error(){
         let name=format!("BANDO_PACKAGING_SYNTHETIC_MISSING_{}",uuid::Uuid::new_v4().simple());
         assert!(user_value(&name).unwrap().is_none());
+    }
+    #[test]fn release_requires_xlsx_success_even_when_the_workflow_passed(){
+        let mut jobs=json!({"total_count":1,"jobs":[
+            {"name":"xlsx-resource","head_sha":"candidate","run_attempt":1,"status":"completed","conclusion":"skipped"}
+        ]});
+        let required=["xlsx-resource"];
+        assert!(verify_jobs(&jobs,"candidate",1,&required).is_err());
+        jobs["jobs"][0]["conclusion"]=json!("success");
+        assert!(verify_jobs(&jobs,"candidate",1,&required).is_ok());
+        assert!(verify_jobs(&jobs,"different",1,&required).is_err());
     }
     #[test]fn jobs_reject_wrong_attempt(){
         let j=json!({"total_count":1,"jobs":[{"name":"history","head_sha":"a","run_attempt":1,"status":"completed","conclusion":"success"}]});

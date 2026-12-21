@@ -84,7 +84,12 @@ jobs:
           python -I scripts/run-locked-auditor.py --requirements security/ocr/requirements.lock
 
   xlsx-resource:
-    if: ${{ !(github.event_name == 'push' && github.ref == 'refs/heads/main' && github.event.forced != true && github.event.commits[0].id == github.sha && github.event.commits[1] == null && contains(github.event.head_commit.message, '[ci defer]') && !contains(github.event.head_commit.message, '[ci checkpoint]')) }}
+    # The packager still requires this job's success on the exact release commit.
+    # Routine pushes and PRs keep the other security jobs and do not run this suite.
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+      github.event.forced != true && contains(github.event.head_commit.message, '[release checkpoint]'))
     runs-on: windows-latest
     timeout-minutes: 35
     steps:

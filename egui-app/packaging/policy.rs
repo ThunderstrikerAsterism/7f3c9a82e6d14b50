@@ -52,7 +52,7 @@ pub fn image_name(name:&str)->bool{
     !name.is_empty()&&name!="."&&name!=".."&&name.bytes().all(|b|b.is_ascii_alphanumeric()||b"_.-".contains(&b))&&archive::safe_relative(name)
 }
 pub fn package_name(version:&str,full:bool,images:bool)->String{
-    format!("BANDO-HUB-v{version}-{}x64{}.zip",if full{"windows-"}else{"update-"},if images{"-image-migration"}else{""})
+    format!("Asterism-v{version}-{}x64{}.zip",if full{"windows-"}else{"update-"},if images{"-image-migration"}else{""})
 }
 pub enum Source{Full(PathBuf),Baseline(PathBuf),Existing(PathBuf)}
 impl Source{
@@ -83,7 +83,7 @@ pub fn select(repo:&Path,release:&Path,fingerprint:&str,o:&Options)->Result<Vec<
             if !archive::baseline_compatible(path,fingerprint)?{return fail("Specified full ZIP is incompatible");}
             return Ok(vec![Source::Baseline(path.clone())]);
         }
-        let re=regex::Regex::new(r"^BANDO-HUB-v[0-9]+\.[0-9]+\.[0-9]+-windows-x64(?:-image-migration)?\.zip$")?;
+        let re=regex::Regex::new(r"^(?:Asterism|BANDO-HUB)-v[0-9]+\.[0-9]+\.[0-9]+-windows-x64(?:-image-migration)?\.zip$")?;
         let mut candidates=Vec::new();
         for item in fs::read_dir(release)?{
             let item=item?;if re.is_match(&item.file_name().to_string_lossy()){
@@ -155,7 +155,7 @@ mod tests{
         let digest=archive::hash_bytes(&bytes);fs::write(&manifest,bytes).unwrap();
         let inventory=archive::Inventory::load(&manifest,&digest).unwrap();
         fs::write(root.join("runtime/python.exe"),b"modified").unwrap();
-        let rejected=release.join("BANDO-HUB-v0.8.3-windows-x64.zip");
+        let rejected=release.join("Asterism-v0.8.3-windows-x64.zip");
         archive::write_zip(&stage,&rejected).unwrap();
         // Set a deterministic newer timestamp; do not rely on clock resolution.
         let old=std::time::SystemTime::UNIX_EPOCH+std::time::Duration::from_secs(1_700_000_000);
@@ -168,9 +168,14 @@ mod tests{
         assert_eq!(selected.path(),approved.as_path());
         let explicit=parse(&["-BaselineZip",rejected.to_str().unwrap()]).unwrap();
         assert!(choose_approved(select(&s.0,&release,&fp,&explicit).unwrap(),validate).is_err());
-        fs::remove_file(&approved).unwrap();
+        let renamed=release.join(package_name("0.8.2",true,false));
+        fs::rename(&approved,&renamed).unwrap();
+        let candidates=select(&s.0,&release,&fp,&parse(&[]).unwrap()).unwrap();
+        let (selected,())=choose_approved(candidates,validate).unwrap();
+        assert_eq!(selected.path(),renamed.as_path());
+        fs::remove_file(&renamed).unwrap();
         assert!(choose_approved(select(&s.0,&release,&fp,&parse(&[]).unwrap()).unwrap(),validate).is_err());
         assert!(rejected.exists());
     }
-    #[test]fn names(){assert_eq!(package_name("0.8.2",true,false),"BANDO-HUB-v0.8.2-windows-x64.zip");assert_eq!(package_name("0.8.2",false,true),"BANDO-HUB-v0.8.2-update-x64-image-migration.zip");assert!(!image_name("../a.png"));assert!(image_name("a.png"));}
+    #[test]fn names(){assert_eq!(package_name("0.8.3",true,false),"Asterism-v0.8.3-windows-x64.zip");assert_eq!(package_name("0.8.3",false,true),"Asterism-v0.8.3-update-x64-image-migration.zip");assert_eq!(package_name("0.8.3",false,false),"Asterism-v0.8.3-update-x64.zip");assert!(!image_name("../a.png"));assert!(image_name("a.png"));}
 }

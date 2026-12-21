@@ -109,7 +109,11 @@ try {
     if ((Find-BandoFullOcrBaseline $base $fingerprint $migrationZip) -ne $migrationZip) { throw "Explicit full baseline was not discovered." }
     if (Find-BandoFullOcrBaseline $base ('b'*64)) { throw "Incompatible full baseline was accepted." }
     Assert-ApprovedOcrBaseline $migrationZip $fingerprint $manifest $digest
-    Write-Host "[PASS] full image migration and explicit ZIP baseline discovery"
+    $newZip = Join-Path $base 'Asterism-v0.8.3-windows-x64.zip'
+    Move-Item -LiteralPath $migrationZip -Destination $newZip
+    if ((Find-BandoFullOcrBaseline $base $fingerprint) -ne $newZip) { throw "Asterism full baseline was not discovered." }
+    Assert-ApprovedOcrBaseline $newZip $fingerprint $manifest $digest
+    Write-Host "[PASS] old and Asterism full ZIP baseline discovery uses the same approval"
     if (!(Test-BandoNewOcrBaselineVersion '0.8.1' $false)) { throw "v0.8.1 must default to a fresh full baseline." }
     if (Test-BandoNewOcrBaselineVersion '0.8.2' $false) { throw "Later versions must use ordinary compatibility selection." }
     if (Test-BandoNewOcrBaselineVersion '0.8.1' $true) { throw "Explicit acceptance update must verify a new full reference." }
