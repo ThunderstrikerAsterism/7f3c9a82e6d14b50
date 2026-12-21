@@ -55,16 +55,6 @@ const CLIENT_EDITOR_LABELS:&[&str]=&[
 fn client_form_row<R>(ui:&mut Ui,label:&str,control:impl FnOnce(&mut Ui)->R)->R{
     crate::popup::modal_labeled_row(ui,label,control)
 }
-fn client_reference_picker(ui:&mut Ui,label:&str,selected:&str,choices:&[(String,String)])->String{
-    let mut next=selected.to_owned();
-    let caption=choices.iter().find(|(id,_)|id==selected)
-        .map(|(_,label)|label.as_str()).unwrap_or("등록 정보 확인 필요");
-    use crate::settings_view::settings_layout::{self,FieldRow,FormSelectionRole};
-    let caption=crate::dropdown::DropdownCaption::new(caption,selected.is_empty()||
-        !choices.iter().any(|(id,_)|id==selected));
-    settings_layout::form_selection_controls(ui,label,FieldRow::WidePage,FormSelectionRole::Full,caption,&mut next,choices.iter().cloned());
-    next
-}
 
 fn client_form_pair(ui:&mut Ui,draft:&mut Value,left:impl FnOnce(&mut Ui,&mut Value),right:impl FnOnce(&mut Ui,&mut Value)){
     crate::popup::modal_form_pair(ui,draft,left,right);

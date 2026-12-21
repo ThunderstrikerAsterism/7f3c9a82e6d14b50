@@ -364,7 +364,7 @@ mod management_toolbar_geometry_tests {
         });
         let (original,focused,before,after)=measured.expect("freight geometry");
         assert_eq!(original,focused);
-        assert_eq!(original.height(),theme::INPUT_HEIGHT);
+        assert_eq!(original.height(),theme::ACTION_STANDARD_HEIGHT,"freight input must match the adjoining payment selector");
         assert_eq!(original.width(),104.0,"approved freight editor width");
         assert_eq!(before,after,
             "freight focus cannot consume the following row's vertical padding");

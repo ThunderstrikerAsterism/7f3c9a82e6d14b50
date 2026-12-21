@@ -4774,7 +4774,11 @@ function auditRegistryInputContracts(sources,onlyFile=null){
     ["else{crate::input::phone_field(line,&mut value,width,None)};",1],
     ["if response.changed(){sender[key]=Value::String(value);}",1]
   ]);
-  for(const fn of ["client_reference_picker","client_tier_edit","client_payment_edit"]){
+  check("client_manager.rs","editor_fields_in_grid",[
+    ['settings_layout::form_selection_controls(ui,"주 사용 입금계좌",',1],
+    ["crate::dropdown::management_dropdown(",0]
+  ]);
+  for(const fn of ["client_tier_edit","client_payment_edit","client_vat_default_edit"]){
     check("client_manager.rs",fn,[["settings_layout::form_selection_controls(",1],["crate::dropdown::management_dropdown(",0]]);
   }
   check("settings_view.rs","show_sender_registry",[
