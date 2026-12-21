@@ -441,10 +441,10 @@ mod shared_input_rendering_tests{
             check_stable(&normal,&focused);
         }
         // The actual shared price and freight renderers, not a duplicate
-        // geometry function. Keep the approved 112pt money width and 36pt
+        // geometry function. Keep the approved 132pt table money width and 36pt
         // height independent of the owning column width and DPI.
         for scale in [1.0,1.25,1.5,2.0]{
-            for (width,with_unit) in [(116.0,true),(140.0,false)]{
+            for (width,with_unit) in [(theme::PRODUCT_TABLE_PRICE_WIDTH,true),(140.0,false)]{
                 let ctx=test_context();
                 let mut draft="12,345".to_owned();
                 let cell=std::cell::Cell::new(Rect::NOTHING);
@@ -454,12 +454,12 @@ mod shared_input_rendering_tests{
                     let clip=ui.clip_rect();
                     crate::table::worksheet_money_cell(ui,"geometry-money-cell",rect,clip,enabled,|input|{
                         if with_unit{crate::table::worksheet_money_field(input,&mut draft)}
-                        else{crate::input::money_field(input,&mut draft,true)}
+                        else{crate::input::money_field_with_unit(input,&mut draft,true,"",theme::SPACE_8,DataValueContext::Table)}
                     })
                 });
                 let _=render(true,None);
                 let normal=render(true,None);
-                let expected=Rect::from_center_size(cell.get().center(),Vec2::new(112.0,36.0));
+                let expected=Rect::from_center_size(cell.get().center(),Vec2::new(theme::WORKSHEET_MONEY_EDITOR_WIDTH,36.0));
                 crate::ui_test_support::assert_rect_geometry("money cell",normal.0.rect,expected,0.5);
                 check_native_perimeter(&normal);
                 let _=render(true,Some(expected.center()));

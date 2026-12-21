@@ -1,5 +1,9 @@
 # BANDO HUB — 관리 UI 정식 단일 규격 (SSOT)
 
+## 2026-12-21 승인 — 공통 표 글자 크기
+
+공통 표의 헤더·본문·수량·금액과 표 안의 편집 값은 모두 **16pt**로 통일한다. 헤더는 강조, 본문은 Regular, 수량과 금액은 고정폭 글꼴을 유지한다. 일반 본문·표 밖 입력·버튼·보조 설명의 크기와 표의 행 높이는 유지한다. 과거 캡처와 예시의 14pt 표기보다 이 지시를 우선하며 크기는 화면별 상수 대신 `typography.rs`의 공통 표 역할에서 가져온다.
+
 ## 119차 승인 — 발주서 묶음 카드 및 시각 체계 (2026-11-26)
 
 정식 배송 건 묶음 관리: 기존 공통 decision modal 사용. 최초 발주 번호, 배송 건별 완료 단계 및 native paid, 다시 묶을 대상의 수취인·건수·단계·합계 복원. 대상 변경 시 확인 체크 해제. 분리/재편성 업무 엔진과 기존 그룹 제한 유지, 저장 성공 시에만 관리 창 닫기. 실패 시 창과 대상 선택 유지. 미확정 발주서 관리 제외.
@@ -62,8 +66,8 @@
 | 도구줄→고정 헤더 (CONFLICT-005) | **총 21pt = 16pt 상단 여백 + 1pt 구분선 + 4pt 아래 여백**. 도구줄 프레임이 이미 8pt 하단 패딩을 제공하면 **기존 8pt + 추가 8pt + 1pt + 4pt**로 계산. 자동 세로 간격 중첩 금지. **마지막 도구줄과 표 헤더가 직접 연결되는 동일 역할에만 적용** | `theme::MANAGEMENT_TOOLBAR_DIVIDER_*_GAP`, `components::management_sticky_table_header`, `management_sticky_table_header_after_inset` |
 | **표 스크롤 레일 — 단일 공통 정책** | **모든 관리 표 하단 연장 입력값 7pt** (광학 보정 3pt, 본문 종료점 아래 실제 4pt). 전용 solid 스크롤바 10pt·핸들 최소 44pt·좌우 추가 여백 0pt, 헤더 아래 시작 간격 0pt. `management_table_scroll_track_rect(ui,scroll_height)`가 **화면 역할과 무관하게** 단일 토큰 `MANAGEMENT_TABLE_SCROLL_RAIL_EXTENSION`을 사용한다. 페이지별 `Master / Section / List / Embedded` 스크롤 연장값 분기는 폐지. **푸터·상세·복수 표는 본문 높이와 예약 공간만 별도로 관리**하며 스크롤바 연장값을 달리하지 않는다. 표 행 높이와 가상 스크롤 범위는 불변 | `theme::MANAGEMENT_TABLE_SCROLL_RAIL_EXTENSION`, `theme::management_table_scroll_style()`, `components::management_table_scroll_track_rect()` |
 | **표의 데이터 오른쪽 끝** | **헤더 외곽 오른쪽 끝 − 표 스크롤바 할당폭**, 도구줄의 우측 끝과 동일하게 강제하지 않음 | `components::management_sticky_table_header` |
-| 폰트 역할 | 페이지 20pt, 섹션 16pt, 표 헤더/본문 14pt, 표준 작업 버튼 13pt | `typography.rs`의 역할별 토큰·spec |
-| **관리 표 데이터 굵기·명도** | **헤더=기존 Bold/Emphasis**, **일반 상품명·거래처명·옵션·금액=Regular 400, 본문색 `TEXT`**, **수량·카테고리·상태·보조 설명=Regular 400, `SECONDARY`**, 경로 조상=Regular 400, `MUTED`. **주문 내역·일일 결산의 청구 합계도 반복 표의 행 데이터이므로 Regular 400**. 강조는 KPI 카드·독립 합계 요약에서만 허용하며 오류 상태는 별도 상태색과 역할을 유지한다. 반복 행의 금액·수량·청구 합계에 Bold 금지. 14pt/42pt/열폭/정렬/업무 규칙은 변경하지 않음 | `typography::ManagementTableCellRole`, `management_table_cell_galley`, `management_table_cell_color`, `management_table_money_font`; `management_table_type_roles_tests` |
+| 폰트 역할 | 페이지 20pt, 섹션 16pt, 표 헤더/본문 16pt, 표준 작업 버튼 13pt | `typography.rs`의 역할별 토큰·spec |
+| **관리 표 데이터 굵기·명도** | **헤더=기존 Bold/Emphasis**, **일반 상품명·거래처명·옵션·금액=Regular 400, 본문색 `TEXT`**, **수량·카테고리·상태·보조 설명=Regular 400, `SECONDARY`**, 경로 조상=Regular 400, `MUTED`. **주문 내역·일일 결산의 청구 합계도 반복 표의 행 데이터이므로 Regular 400**. 강조는 KPI 카드·독립 합계 요약에서만 허용하며 오류 상태는 별도 상태색과 역할을 유지한다. 반복 행의 금액·수량·청구 합계에 Bold 금지. 표 데이터 16pt, 기본 행 42pt, 기존 정렬·업무 규칙 유지 | `typography::ManagementTableCellRole`, `management_table_cell_galley`, `management_table_cell_color`, `management_table_money_font`; `management_table_type_roles_tests` |
 
 ## 3. 마스터 테이블 수치: 코드가 강제하는 원본
 

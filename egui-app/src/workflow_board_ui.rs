@@ -1165,20 +1165,34 @@ mod shipment_list_tests {
         }
     }
     #[test]
-    fn shipment_freight_hover_does_not_resize_row(){
-        let ctx=egui::Context::default();
-        let mut measured=Vec::new();
-        let _=ctx.run(egui::RawInput::default(),|ctx|{
+    fn shipment_freight_highlight_has_even_padding_without_moving_the_row(){
+        let ctx=crate::ui_test_support::test_context();
+        let mut rows=Vec::new();
+        let output=ctx.run(egui::RawInput::default(),|ctx|{
             egui::CentralPanel::default().show(ctx,|ui|{
                 ui.set_width(390.0);
                 for emphasized in [false,true]{
-                    let response=shipment_line_with_freight(ui,"수취인",&["상품명".into()],false,false,Some("4,000원"),emphasized);
-                    measured.push(response.rect.size());
+                    let response=shipment_line_with_freight(
+                        ui,"Recipient",&["Product".into()],false,false,Some("20,000\u{c6d0}"),emphasized);
+                    rows.push(response.rect);
                 }
             });
         });
-        assert_eq!(measured.len(),2);
-        assert_eq!(measured[0],measured[1]);
+        assert_eq!(rows.len(),2);
+        assert_eq!(rows[0].size(),rows[1].size());
+        let freight=crate::ui_test_support::painted_text_rects(&output,"\u{c6b4}\u{c784} 20,000\u{c6d0}");
+        assert_eq!(freight.len(),2);
+        assert!(((freight[0].0.min-rows[0].min)-(freight[1].0.min-rows[1].min)).length()<=0.25);
+        let outlines=output.shapes.iter().filter_map(|shape|match &shape.shape{
+            egui::Shape::Rect(rect) if rect.stroke.color==theme::one_touch_palette().border
+                && rect.stroke.width==theme::ONE_TOUCH_BORDER_WIDTH=>Some((rect.rect,shape.clip_rect)),
+            _=>None
+        }).collect::<Vec<_>>();
+        assert_eq!(outlines.len(),1);
+        let (frame,clip)=outlines[0];
+        assert_eq!(frame,freight[1].0.expand(theme::SPACE_4));
+        assert!(rows[1].contains_rect(frame));
+        assert!(clip.contains_rect(frame));
     }
 
     #[test]

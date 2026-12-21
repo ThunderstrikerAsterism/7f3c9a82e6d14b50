@@ -28,13 +28,15 @@
 #[cfg(test)]
 mod shared_checkbox_contract_tests {
     #[test]
-    fn vat_dialog_uses_shared_table_checkbox_and_fixed_form_components(){
+    fn vat_dialog_uses_shared_table_checkbox_and_popup_workspace(){
         let source=include_str!("../main.rs");
         let dialog=source.split("fn show_vat_settings(").nth(1).unwrap()
             .split("fn show_edit_history(").next().unwrap();
-        let window=dialog.find("crate::popup::fixed_form_editor_window(").unwrap();
-        let region=dialog.find("workspace.fixed_form_region(").unwrap();
+        let window=dialog.find("crate::popup::modal_editor_workspace(").unwrap();
+        let region=dialog.find("workspace.body_region(").unwrap();
         let detail=dialog.find("crate::ui_layout::geometry::fixed_detached_row(").unwrap();
+        assert!(!dialog.contains("workspace.fixed_form_region("));
+        assert!(!dialog.contains("workspace.scroll_region("));
         let table=dialog.find("crate::table::registry_table_reserved_rows_with_budget(").unwrap();
         assert!(window<region&&region<detail&&detail<table);
         for role in ["vat-recipient","vat-item","vat-freight"]{

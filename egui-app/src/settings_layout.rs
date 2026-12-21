@@ -150,7 +150,7 @@ pub(super) fn form_money_sentence_controls<'a>(ui:&mut Ui,label:impl Into<crate:
         let width=typography::field_label_galley(line,label.caption()).size().x
             +if label.has_required_gutter(){theme::SPACE_12}else{0.0};
         crate::ui_primitives::form_field_label_sized(line,label,width);
-        let response=crate::input::money_field_with_unit(line,value,true,"원",6.0);
+        let response=crate::input::money_field_with_unit(line,value,true,"원",6.0,typography::DataValueContext::Form);
         line.label(suffix);
         response
     }).inner

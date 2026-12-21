@@ -16,7 +16,7 @@
     "module | pub ( crate ) fn money_edit_text ( amount : i64 ) -> String {",
     "module | pub ( crate ) fn money_field ( ui : & mut Ui , value : & mut String , enabled : bool ) -> Response {",
     "module | pub ( crate ) fn money_field_sized ( ui : & mut Ui , value : & mut String , width : f32 , enabled : bool ) -> Response {",
-    "module | pub ( crate ) fn money_field_with_unit ( ui : & mut Ui , value : & mut String , enabled : bool , unit : & str , unit_right_inset : f32 ) -> Response {",
+    "module | pub ( crate ) fn money_field_with_unit ( ui : & mut Ui , value : & mut String , enabled : bool , unit : & str , unit_right_inset : f32 , context : typography :: DataValueContext ) -> Response {",
     "module | pub ( crate ) fn money_unit_left ( right : f32 , right_inset : f32 , unit_width : f32 ) -> f32 {",
     "module | pub ( crate ) fn template_text_segment ( ui : & mut Ui , value : & mut String , enabled : bool , width : f32 , id : egui :: Id ) -> egui :: text_edit :: TextEditOutput {",
     "module | pub ( crate ) fn template_editor_frame ( ) -> egui :: Frame {",

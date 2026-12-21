@@ -712,8 +712,7 @@ struct VatDialog {
     order_id:String,
     source_raw:String,
     recipients:std::collections::HashSet<String>,
-    menu_scope:VatScope,
-    original_scope:VatScope,
+    editing_partial:bool,
     original_choices:std::collections::HashMap<String,VatRecipientChoices>,
     choices:std::collections::HashMap<String,VatRecipientChoices>,
     rate_text:String,
@@ -751,19 +750,11 @@ impl<'a> VatMenuMoney<'a>{
             }else{self.pending_items=true;}
         }else if money.is_none(){self.pending_freight=true;}
     }
-    fn summary(&self)->([Option<i64>;3],Option<&'static str>){
+    fn summary(&self)->[Option<i64>;3]{
         if self.priced_items>0 && (self.pending_items||self.pending_freight){
-            let note=match (self.pending_items,self.pending_freight){
-                (false,true)=>"운임 미확정: 품목 소계",
-                (true,true)=>"품목과 운임 미확정: 금액이 확인된 품목 소계",
-                (true,false)=>"일부 품목 미확정: 금액이 확인된 품목 소계",
-                _=>unreachable!(),
-            };
-            (self.item_total,Some(note))
+            self.item_total
         }else{
-            let note=if self.pending_items{Some("품목 금액 미확정")}
-                else if self.pending_freight{Some("운임 미확정")}else{None};
-            (self.total,note)
+            self.total
         }
     }
 }
@@ -802,7 +793,7 @@ impl VatDialog {
         let bps=rows.iter().filter_map(|row|row["vatRateBps"].as_i64())
             .find(|bps|(0..=10_000).contains(bps)).unwrap_or(1000);
         let mut dialog=Self{order_id,source_raw,recipients,
-            menu_scope:VatScope::None,original_scope:VatScope::None,original_choices:Default::default(),choices:Default::default(),rate_text:vat_rate_text(bps),error:None};
+            editing_partial:false,original_choices:Default::default(),choices:Default::default(),rate_text:vat_rate_text(bps),error:None};
         dialog.load_menu_choices(rows,None);
         dialog
     }
@@ -812,8 +803,7 @@ impl VatDialog {
     }
     fn load_menu_choices(&mut self,rows:&[serde_json::Value],quote:Option<&QuoteDisplayIndex>){
         self.choices.clear();
-        let mut all=true;
-        let mut any=false;
+        self.editing_partial=false;
         for row in rows{
             let Some(id)=row["id"].as_str().filter(|id|!id.is_empty())else{continue};
             let explicit=row.get("_vatExplicit").unwrap_or(&row["vatOverride"]).as_bool();
@@ -831,13 +821,36 @@ impl VatDialog {
                     .or(explicit).or_else(||row["lineVatRules"]["itemDefaultIncluded"].as_bool())
                     .unwrap_or(fallback).then(||item_id.to_owned())
             }).collect::<std::collections::HashSet<_>>();
-            all&=freight&&items.len()==Self::item_ids(row).count();
-            any|=freight||!items.is_empty();
             self.choices.insert(id.to_owned(),VatRecipientChoices{items,freight});
         }
-        self.menu_scope=if !any{VatScope::None}else if all{VatScope::All}else{VatScope::Partial};
-        self.original_scope=self.menu_scope;
         self.original_choices=self.choices.clone();
+    }
+    fn displayed_scope(&self,rows:&[serde_json::Value])->VatScope{
+        if self.editing_partial{return VatScope::Partial;}
+        let mut all=true;
+        let mut any=false;
+        for row in rows{
+            let Some(choice)=row["id"].as_str().and_then(|id|self.choices.get(id))else{continue};
+            all&=choice.freight&&Self::item_ids(row).all(|id|choice.items.contains(id));
+            any|=choice.freight||!choice.items.is_empty();
+        }
+        if !any{VatScope::None}else if all{VatScope::All}else{VatScope::Partial}
+    }
+    fn choose_scope(&mut self,scope:VatScope,rows:&[serde_json::Value]){
+        self.editing_partial=scope==VatScope::Partial;
+        if self.editing_partial{return;}
+        let checked=scope==VatScope::All;
+        for row in rows{
+            let Some(choice)=row["id"].as_str().and_then(|id|self.choices.get_mut(id))else{continue};
+            choice.freight=checked;
+            choice.items=if checked{Self::item_ids(row).map(str::to_owned).collect()}
+                else{Default::default()};
+        }
+        self.error=None;
+    }
+    fn checkbox_changed(&mut self){
+        self.editing_partial=false;
+        self.error=None;
     }
     fn money_preview<'a>(&self,rows:&'a [serde_json::Value],quote:Option<&QuoteDisplayIndex>,confirmed:bool)
         ->VatMenuMoney<'a>{
@@ -846,13 +859,12 @@ impl VatDialog {
         for row in rows {
             let rid=reception_service::text(row,"id");
             let Some(choice)=self.choices.get(rid)else{continue;};
-            let charge=|partial|match self.menu_scope{VatScope::All=>true,VatScope::None=>false,VatScope::Partial=>partial};
             let mut taxable=0;
             let mut recipient_tax=Some(0);
             for item in row["items"].as_array().into_iter().flatten(){
                 let id=reception_service::text(item,"id");
                 let native=if confirmed{Some(item)}else{quote.and_then(|q|q.item(id))};
-                let charged=charge(choice.items.contains(id));
+                let charged=choice.items.contains(id);
                 let money=native.and_then(|line|{
                     if unchanged{return VatMenuMoney::current(line);}
                     let (raw,rate,included)=if confirmed{
@@ -868,7 +880,7 @@ impl VatDialog {
                 recipient_tax=VatMenuMoney::add(recipient_tax,tax);
                 result.add_line(rid,Some(id),money,tax);
             }
-            let charged=charge(choice.freight);
+            let charged=choice.freight;
             let freight=if confirmed{
                 if unchanged{VatMenuMoney::current(&row["_freightMoney"])}
                 else{row["_vatPreviewBase"].as_i64().and_then(|raw|
@@ -890,8 +902,7 @@ impl VatDialog {
         result
     }
     fn menu_changed(&self)->bool{
-        self.menu_scope!=self.original_scope||
-            (self.menu_scope==VatScope::Partial&&self.choices!=self.original_choices)
+        self.choices!=self.original_choices
     }
     fn menu_request(&self,rows:&[serde_json::Value])->Result<manual_workspace::InlineRequest,String>{
         if rows.is_empty(){return Err("부가세를 적용할 수취인이 없습니다.".into());}
@@ -900,12 +911,10 @@ impl VatDialog {
         for row in rows{
             let Some(rid)=row["id"].as_str().filter(|id|!id.is_empty())else{continue};
             let Some(selected)=self.choices.get(rid)else{return Err("수취인 목록이 바뀌었습니다. 다시 열어 주세요.".into());};
-            let default=match self.menu_scope{
-                VatScope::All=>true,VatScope::None=>false,VatScope::Partial=>selected.freight,
-            };
+            let default=selected.freight;
             let items=Self::item_ids(row).filter_map(|id|{
                 let checked=selected.items.contains(id);
-                (self.menu_scope==VatScope::Partial&&checked!=default)
+                (checked!=default)
                     .then(||(id.to_owned(),serde_json::Value::Bool(checked)))
             }).collect::<serde_json::Map<_,_>>();
             recipient_edits.push(serde_json::json!({"recipientId":rid,"included":default}));
@@ -5318,17 +5327,25 @@ impl BandoEgui {
         ctx.request_repaint();
     }
 
+const VAT_QUESTION_HEIGHT:f32=theme::SPACE_24;
+const VAT_ERROR_HEIGHT:f32=theme::SPACE_24;
+
+fn vat_body_chrome_height()->f32{
+    // Question, choice row, two gaps, the merged totals and the real error slot.
+    Self::VAT_QUESTION_HEIGHT+theme::SPACE_8+theme::ACTION_STANDARD_HEIGHT+theme::SPACE_12+
+        crate::table::registry_summary_footer_height()+theme::SPACE_8+Self::VAT_ERROR_HEIGHT
+}
+
 fn vat_recipient_list_height(count:usize,work_area_height:f32)->f32{
-    // Always reserve five checkbox rows, even for one or two recipients.
-    // Grow through ten rows; on smaller windows, protect the modal footer
-    // by capping the viewport height and allowing the list to scroll.
+    // The largest mode sets the height when the popup opens. Only the table
+    // may scroll if it exceeds the safe body height or the standard row cap.
     let visible_rows=count.clamp(
         theme::RECEPTION_VAT_LIST_MIN_VISIBLE_ROWS,
         theme::RECEPTION_VAT_LIST_VISIBLE_ROWS
     );
     let wanted=theme::MANAGEMENT_TABLE_HEADER_HEIGHT+visible_rows as f32*theme::RECEPTION_VAT_LIST_ROW_HEIGHT;
-    wanted.min((work_area_height-theme::RECEPTION_VAT_LIST_SCREEN_RESERVE)
-        .max(theme::RECEPTION_VAT_LIST_ROW_HEIGHT))
+    (wanted.min((crate::popup::modal_editor_body_max_height(work_area_height)-
+        Self::vat_body_chrome_height()).max(1.0))).floor()
 }
 
     fn show_vat_settings(&mut self,ctx:&egui::Context,work_area:Rect){
@@ -5369,38 +5386,57 @@ fn vat_recipient_list_height(count:usize,work_area_height:f32)->f32{
                 .filter(|value|value["sourceRaw"].as_str()==Some(dialog.source_raw.as_str()))
                 .map(indexed_quote)
         }else{None};
-        let row_budget=Self::vat_recipient_list_height(table_rows.len(),work_area.height()-64.0);
-        let body_height=row_budget+theme::MODAL_HEADER_HEIGHT+theme::SPACE_12*8.0;
-        let width=crate::popup::modal_bounded_content_width(work_area.width(),theme::MODAL_DECISION_MAX_WIDTH);
+        let row_budget=Self::vat_recipient_list_height(table_rows.len(),work_area.height());
+        let body_height=row_budget+Self::vat_body_chrome_height();
+        let window_height=body_height+theme::MODAL_HEADER_HEIGHT+
+            theme::MODAL_MASTER_WORKSPACE_GAP+crate::popup::modal_workspace_footer_reserve();
         let mut footer_cancel=false;
         let mut apply=false;
-        let cancel=crate::popup::fixed_form_editor_window(
-            ctx,"부가세 관리","egui-order-vat-settings",work_area,width,body_height,!busy,|workspace|{
-            workspace.fixed_form_region("reception-vat-content",body_height,|ui|{
-                    crate::ui_primitives::form_field_label(ui,"이 발주서에 부가세를 청구할까요?");
+        let mut cancel=false;
+        crate::popup::bounded_modal_window(ctx,"부가세 관리","egui-order-vat-settings",work_area,
+            theme::MODAL_DECISION_MAX_WIDTH).default_height(window_height).min_height(window_height).max_height(window_height)
+            .show(ctx,|modal|{
+            let (closed,_,_)=crate::popup::modal_editor_workspace(
+                modal,"부가세 관리","닫기",!busy,|workspace|{
+            workspace.body_region(|body|{
+                let width=body.available_width();
+                crate::ui_layout::geometry::fixed_detached_row(
+                    body,Vec2::new(width,body_height),egui::Layout::top_down(egui::Align::Min),|ui|{
+                    crate::popup::modal_master_controlled_spacing(ui);
+                    let width=ui.available_width();
+                    crate::ui_layout::geometry::fixed_detached_row(
+                        ui,Vec2::new(width,Self::VAT_QUESTION_HEIGHT),egui::Layout::left_to_right(egui::Align::Center),|label|{
+                            crate::ui_primitives::form_field_label(label,"이 발주서에 부가세를 청구할까요?");
+                        });
+                    ui.add_space(theme::SPACE_8);
                     let options=[
                         (VatScope::All,"전부 청구합니다"),
                         (VatScope::Partial,"일부만 청구합니다"),
                         (VatScope::None,"청구하지 않습니다")
                     ];
-                    ui.columns(3,|cells|{
+                    crate::ui_layout::geometry::fixed_detached_row(
+                        ui,Vec2::new(width,theme::ACTION_STANDARD_HEIGHT),egui::Layout::top_down(egui::Align::Min),|bar|{
+                    bar.columns(3,|cells|{
+                        let selected=dialog.displayed_scope(&recipients);
                         for (cell,(scope,label)) in cells.iter_mut().zip(options){
-                            let role=if scope==dialog.menu_scope{ButtonRole::Progression}else{ButtonRole::Standard};
+                            let role=if scope==selected{ButtonRole::Progression}else{ButtonRole::Standard};
                             let width=cell.available_width();
                             if crate::button::action_with_min_width(cell,label,role,!busy,width).clicked(){
-                                dialog.menu_scope=scope;
-                                dialog.error=None;
+                                dialog.choose_scope(scope,&recipients);
+                                cell.ctx().request_repaint();
                             }
                         }
+                    });
                     });
                     ui.add_space(theme::SPACE_12);
                     let before_table=dialog.money_preview(&recipients,quote.as_deref(),confirmed.is_some());
                     let detail=egui::vec2(ui.available_width(),row_budget);
-                    let (_,detail_table)=crate::ui_layout::geometry::fixed_detached_row(
+                    // Anchor the totals to the table reservation, not the animated
+                    // scroll viewport, which can narrow on hover.
+                    let (detail_table,_)=crate::ui_layout::geometry::fixed_detached_row(
                         ui,detail,egui::Layout::top_down(egui::Align::Min),|ui|{
-                            if dialog.menu_scope!=VatScope::Partial{return None;}
-                            Some(crate::table::registry_table_reserved_rows_with_budget(
-                                ui,"reception-vat-partial-table",["청구","수취인 및 품목","부가세"],
+                            crate::table::registry_table_reserved_rows_with_budget(
+                                ui,"reception-vat-table",["청구","수취인 및 품목","부가세"],
                                 crate::table::RegistryColumns::from([56.0,140.0,116.0])
                                     .redistribute_to([0.25,1.0,1.0],1),
                                 table_rows.len().clamp(theme::RECEPTION_VAT_LIST_MIN_VISIBLE_ROWS,theme::RECEPTION_VAT_LIST_VISIBLE_ROWS),Some(row_budget),
@@ -5443,7 +5479,7 @@ fn vat_recipient_list_height(count:usize,work_area_height:f32)->f32{
                                             (changed,"운임".to_owned())
                                         }
                                     };
-                                    if does_change{dialog.error=None;}
+                                    if does_change{dialog.checkbox_changed();}
                                     let name_cell=if matches!(&table_rows[index],VatRow::Recipient(_)){name_cell}else{
                                         Rect::from_min_max(egui::pos2(name_cell.left()+theme::SPACE_8,name_cell.top()),name_cell.max)
                                     };
@@ -5457,27 +5493,15 @@ fn vat_recipient_list_height(count:usize,work_area_height:f32)->f32{
                                     crate::table::worksheet_money_amount(
                                         row_ui,tax_cell,tax,theme::TextState::Normal);
                                     if does_change{row_ui.ctx().request_repaint();}
-                                }))
+                                })
                         });
-                    let (total,note)=dialog.money_preview(&recipients,quote.as_deref(),confirmed.is_some()).summary();
-                    crate::table::registry_summary_footer(ui,detail_table,|summary|{
-                        summary.columns(3,|cells|{
-                            for ((cell,label),value) in cells.iter_mut().zip(["공급가액","부가세","청구금액"]).zip(total){
-                                cell.label(typography::field_label(label));
-                                let width=cell.available_width();
-                                let (rect,_)=cell.shared_allocate_exact_size(egui::vec2(width,typography::METADATA_LINE_HEIGHT),egui::Sense::hover());
-                                crate::table::worksheet_money_amount(cell,rect,value,theme::TextState::Normal);
-                            }
-                        });
-                    });
+                    let total=dialog.money_preview(&recipients,quote.as_deref(),confirmed.is_some()).summary();
+                    crate::table::registry_summary_footer(ui,Some(detail_table),["공급가액","부가세","청구금액"],total);
+                    ui.add_space(theme::SPACE_8);
                     let error=dialog.error.as_deref();
-                    let status=error.or(note);
-                    let status_width=ui.available_width();
-                    let ink=if error.is_some(){theme::message_ink(theme::MessageInkRole::Danger)}
-                        else{theme::text_ink(theme::TextRole::Label,theme::TextState::Normal)};
-                    crate::ui_layout::fixed_status_slot(
-                        ui,status_width,typography::METADATA_LINE_HEIGHT,status,status,ink
-                    );
+                    crate::ui_layout::fixed_status_slot(ui,width,Self::VAT_ERROR_HEIGHT,error,error,
+                        theme::message_ink(theme::MessageInkRole::Danger));
+                });
             });
             workspace.footer(
                 |buttons|footer_cancel=crate::button::action(buttons,"취소",ButtonRole::Standard,!busy).clicked(),
@@ -5485,6 +5509,8 @@ fn vat_recipient_list_height(count:usize,work_area_height:f32)->f32{
                     buttons,"적용",ButtonRole::Primary,!busy&&dialog.menu_changed()
                 ).clicked(),
             );
+            });
+            cancel=closed;
         });
         let cancel=cancel||footer_cancel;
         if cancel && !busy{self.vat_dialog=None;if confirmed.is_some(){self.confirmed_modal_target=None;}return;}
@@ -12919,7 +12945,7 @@ mod vat_settings_ui_tests {
         assert_eq!(BandoEgui::vat_recipient_list_height(11,900.0),header+10.0*row);
         assert_eq!(BandoEgui::vat_recipient_list_height(25,900.0),header+10.0*row);
         // Compact windows must still leave room for header and action row.
-        let compact_height=460.0-theme::RECEPTION_VAT_LIST_SCREEN_RESERVE;
+        let compact_height=(crate::popup::modal_editor_body_max_height(460.0)-BandoEgui::vat_body_chrome_height()).floor();
         assert_eq!(BandoEgui::vat_recipient_list_height(2,460.0),compact_height);
         assert_eq!(BandoEgui::vat_recipient_list_height(25,460.0),compact_height);
     }
@@ -12965,11 +12991,11 @@ mod vat_settings_ui_tests {
     #[test]
     fn vat_management_keeps_window_and_actions_fixed_when_choices_are_clicked(){
         use crate::ui_test_support::{test_context,painted_text_rects};
-        for (w,h) in [(1920.0,1080.0),(680.0,460.0)]{
+        for (w,h,item_count) in [(1920.0,1080.0,3),(1920.0,1080.0,8),(1920.0,1080.0,15),(680.0,460.0,15)]{
             let ctx=test_context();
             let screen=Rect::from_min_size(egui::Pos2::ZERO,egui::vec2(w,h));
             let area=screen.shrink(12.0);
-            let items=(0..15).map(|i|serde_json::json!({"id":format!("item-{i}"),"name":format!("품목 {i}")})).collect::<Vec<_>>();
+            let items=(0..item_count).map(|i|serde_json::json!({"id":format!("item-{i}"),"name":format!("품목 {i}")})).collect::<Vec<_>>();
             let analysis=serde_json::json!({"recipients":[{"id":"r","name":"테스트 수취인","vatOverride":true,"items":items}]});
             let mut app=BandoEgui::default();
             app.active_id=Some("order".into());
@@ -12980,12 +13006,34 @@ mod vat_settings_ui_tests {
                 client_match:serde_json::Value::Null,client_candidates:Vec::new(),
                 matched_client_name:None,chosen_client_name:None,directory_count:0,linked_spans:Vec::new(),
             });
-            app.vat_dialog.as_mut().unwrap().menu_scope=VatScope::All;
-            let mut frame=|events|ctx.run(egui::RawInput{screen_rect:Some(screen),events,..Default::default()},|ctx|
-                app.show_vat_settings(ctx,area));
+            let line_prices=(0..item_count).map(|i|serde_json::json!({
+                "itemId":format!("item-{i}"),"amount":10_000,
+                "supplyAmount":10_000,"displayVatAmount":1_000,"chargeAmount":11_000,
+                "vatPreviewRate":1_000,"vatPreviewInputIncluded":false
+            })).collect::<Vec<_>>();
+            app.drafts.push(WorkingReception{
+                id:"order".into(),raw:"raw".into(),order_type:"AGENCY".into(),
+                source_input_method:None,last_input_method:None,analysis_raw:None,
+                analysis_evidence:None,analysis_view:None,client_match:None,chat_handle:None,chat_title:None,
+                client_id:None,client_selection:None,business_id:None,sales_channel_id:None,
+                pricing_preview:Some(serde_json::json!({"sourceRaw":"raw","linePrices":line_prices,"freightLines":[]})),
+                working_version:None,working_synced:false,manual_model:None,folder_image_key:None,edit_history:Vec::new(),
+            });
+            let rows=reception_service::recipients(&app.analysis.as_ref().unwrap().recognition).to_vec();
+            let mut frame=|events|{
+                let output=ctx.run(egui::RawInput{screen_rect:Some(screen),events,..Default::default()},|ctx|
+                    app.show_vat_settings(ctx,area));
+                let dialog=app.vat_dialog.as_ref().unwrap();
+                (output,dialog.displayed_scope(&rows),dialog.menu_changed())
+            };
             let _=frame(vec![]);
             let _=frame(vec![]);
-            let initial=frame(vec![]);
+            let (initial,initial_scope,initial_changed)=frame(vec![]);
+            assert_eq!((initial_scope,initial_changed),(VatScope::All,false));
+            if item_count==3{
+                assert!(!painted_text_rects(&initial,"33,000").is_empty(),
+                    "show the priced items while freight is still pending");
+            }
             let geometry=|out:&egui::FullOutput|{
                 let panel=ctx.memory(|mem|mem.area_rect(egui::Id::new("egui-order-vat-settings"))).unwrap();
                 let rect=|label|painted_text_rects(out,label).first().expect(label).0;
@@ -12994,23 +13042,60 @@ mod vat_settings_ui_tests {
             let expected=geometry(&initial);
             assert!(area.contains_rect(expected[0]),"{expected:?} in {area:?}");
             let mut previous=initial;
-            for (label,table) in [("일부만 청구합니다",true),("청구하지 않습니다",false),("전부 청구합니다",false)]{
+            let mut list_position=None;
+            let buttons=[("일부만 청구합니다",VatScope::Partial,false),
+                ("청구하지 않습니다",VatScope::None,true),("전부 청구합니다",VatScope::All,false)];
+            for (label,wanted,changes) in buttons{
                 let at=painted_text_rects(&previous,label).first().expect(label).0.center();
                 let click=|pressed|egui::Event::PointerButton{pos:at,button:egui::PointerButton::Primary,
                     pressed,modifiers:egui::Modifiers::NONE};
                 let _=frame(vec![egui::Event::PointerMoved(at),click(true)]);
                 crate::ui_test_support::begin_component_geometry();
-                previous=frame(vec![click(false)]);
+                let (output,scope,changed)=frame(vec![click(false)]);
+                previous=output;
                 let components=crate::ui_test_support::finish_component_geometry(screen);
+                assert_eq!((scope,changed),(wanted,changes),"{label}");
                 assert_eq!(geometry(&previous),expected,"{label} moved the popup or the money summary");
-                assert_eq!(!painted_text_rects(&previous,"수취인 및 품목").is_empty(),table);
-                if table{
+                let position=painted_text_rects(&previous,"수취인 및 품목")[0].0;
+                assert_eq!(*list_position.get_or_insert(position),position);
+                assert!(!components.iter().any(|entry|entry.role=="stable form viewport"),
+                    "only the detail table may own a scroll viewport");
+                assert!(painted_text_rects(&previous,"운임 미확정: 품목 소계").is_empty());
+                {
                     let viewport=components.iter().find(|entry|entry.role=="reserved registry viewport").expect("VAT detail table");
                     let footer=components.iter().find(|entry|entry.role=="registry summary footer").expect("integrated VAT summary footer");
-                    assert_eq!(viewport.rect.bottom(),footer.rect.top(),"footer must begin at the table bottom");
-                    assert_eq!((viewport.rect.left(),viewport.rect.right()),(footer.rect.left(),footer.rect.right()));
-                    assert!(expected[4].top()-footer.rect.top()>=theme::SPACE_12-1.0,
-                        "the merged footer retains internal padding");
+                    let detail_frame=components.iter().find(|entry|entry.role=="reserved registry frame").expect("VAT detail table frame");
+                    assert_eq!(detail_frame.rect.bottom(),footer.rect.top(),"footer must begin at the table bottom");
+                    assert_eq!((detail_frame.rect.left(),detail_frame.rect.right()),(footer.rect.left(),footer.rect.right()));
+                    assert!(footer.clip.contains_rect(footer.rect),"summary clipped below table");
+                    if h==1080.0 && item_count<=8{
+                        let freight=painted_text_rects(&previous,"운임").first().expect("freight visible without scrolling").0;
+                        assert!(viewport.rect.contains_rect(freight),"freight row clipped: {freight:?} vs {:?}",viewport.rect);
+                    }
+                    assert_eq!(footer.rect.height(),crate::table::registry_summary_footer_height());
+                    let header_bottom=footer.rect.top()+theme::MANAGEMENT_TABLE_HEADER_HEIGHT;
+                    assert!(expected[4].top()>footer.rect.top() && expected[4].bottom()<header_bottom,
+                        "summary headings must be inside their own row");
+                    let columns=components.iter().filter(|entry|entry.role=="table column divider" &&
+                        entry.rect.top()>=footer.rect.top() && entry.rect.bottom()<=footer.rect.bottom()).count();
+                    assert_eq!(columns,4,"two matching dividers in each summary row");
+                }
+            }
+            if item_count==3{
+                crate::ui_test_support::begin_component_geometry();
+                let _=frame(vec![]);
+                let components=crate::ui_test_support::finish_component_geometry(screen);
+                let at=components.iter().filter(|entry|entry.role=="checkbox").nth(1)
+                    .unwrap().control_hit_rect().unwrap().center();
+                let clear=painted_text_rects(&previous,"청구하지 않습니다")[0].0.center();
+                for (target,scope,changed) in [(at,VatScope::Partial,true),(at,VatScope::All,false),
+                    (clear,VatScope::None,true),(at,VatScope::Partial,true),(at,VatScope::None,true)]{
+                    let click=|pressed|egui::Event::PointerButton{pos:target,button:egui::PointerButton::Primary,
+                        pressed,modifiers:egui::Modifiers::NONE};
+                    let _=frame(vec![egui::Event::PointerMoved(target),click(true)]);
+                    let (output,actual_scope,actual_changed)=frame(vec![click(false)]);
+                    assert_eq!((actual_scope,actual_changed),(scope,changed));
+                    assert_eq!(geometry(&output),expected);
                 }
             }
         }
@@ -13023,10 +13108,9 @@ mod vat_settings_ui_tests {
         totals.add_line("r",Some("c"),Some((1_180_000,118_000,1_298_000)),Some(118_000));
         totals.add_line("r",None,None,None);
         assert_eq!(totals.total,[None;3]);
-        assert_eq!(totals.summary(),([Some(3_765_000),Some(376_500),Some(4_141_500)],Some("운임 미확정: 품목 소계")));
+        assert_eq!(totals.summary(),[Some(3_765_000),Some(376_500),Some(4_141_500)]);
         totals.add_line("r",Some("d"),None,Some(0));
-        assert_eq!(totals.summary().0,[Some(3_765_000),Some(376_500),Some(4_141_500)]);
-        assert_eq!(totals.summary().1,Some("품목과 운임 미확정: 금액이 확인된 품목 소계"));
+        assert_eq!(totals.summary(),[Some(3_765_000),Some(376_500),Some(4_141_500)]);
     }
     #[test]
     fn vat_money_unit_keeps_its_anchor_for_long_zero_and_pending_amounts(){
@@ -13054,19 +13138,25 @@ mod vat_settings_ui_tests {
             "_freightVatSelected":true}]);
         let rows=rows.as_array().unwrap();
         let mut dialog=VatDialog::new("order".into(),"raw".into(),rows);
-        assert_eq!(dialog.menu_scope,VatScope::All);
+        assert_eq!(dialog.displayed_scope(rows),VatScope::All);
         assert!(!dialog.menu_changed());
-        dialog.menu_scope=VatScope::None;
+        dialog.choose_scope(VatScope::None,rows);
         let none=dialog.menu_request(rows).unwrap().value;
         assert_eq!(none["recipientEdits"][0]["included"],false);
         assert_eq!(none["lineEdits"][0]["items"],serde_json::json!({}));
-        dialog.menu_scope=VatScope::Partial;
+        dialog.choose_scope(VatScope::Partial,rows);
+        assert_eq!(dialog.displayed_scope(rows),VatScope::Partial);
         let choices=dialog.choices.get_mut("recipient").unwrap();
-        choices.items.remove("stand");
+        choices.items.insert("speaker".into());
+        choices.freight=true;
+        dialog.checkbox_changed();
+        assert_eq!(dialog.displayed_scope(rows),VatScope::Partial);
         let partial=dialog.menu_request(rows).unwrap().value;
         assert_eq!(partial["recipientEdits"][0]["included"],true);
         assert_eq!(partial["lineEdits"][0]["items"],serde_json::json!({"stand":false}));
-        dialog.menu_scope=VatScope::All;
+        dialog.choose_scope(VatScope::All,rows);
+        assert_eq!(dialog.displayed_scope(rows),VatScope::All);
+        assert!(!dialog.menu_changed());
         let all=dialog.menu_request(rows).unwrap().value;
         assert_eq!(all["recipientEdits"][0]["included"],true);
         assert_eq!(all["lineEdits"][0]["items"],serde_json::json!({}));
@@ -15360,7 +15450,7 @@ mod reception_workflow_admission_integration_tests {
             let run=|app:&mut BandoEgui|ctx.run(egui::RawInput{screen_rect:Some(screen),..Default::default()},
                 |ctx|app.reception(ctx));
             let geo=|out:&egui::FullOutput|{
-                ["품목 및 운임","공급가액","청구금액","운임","운임 결제","출고지"].map(|label|{
+                ["품목 및 운임","공급가액","청구금액","운임","운임 구분","출고지"].map(|label|{
                     let painted=painted_text_rects(out,label);
                     if width<1920.0&&label=="청구금액"&&painted.is_empty(){return None;}
                     assert_eq!(painted.len(),1,"{width}: exactly one visible {label}");

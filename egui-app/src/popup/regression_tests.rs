@@ -478,7 +478,6 @@ mod modal_editor_workspace_geometry_tests {
     fn actual_nested_surface_roles_keep_symmetric_approved_insets(){
         for (role,x,y) in [
             (crate::popup::ModalNestedRole::Standard,8.0,8.0),
-            (crate::popup::ModalNestedRole::RecipientChecklist,12.0,8.0),
             (crate::popup::ModalNestedRole::CompactTag,8.0,2.0),
         ]{
             for width in [180.0,320.0]{

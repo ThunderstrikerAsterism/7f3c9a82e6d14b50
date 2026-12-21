@@ -1600,8 +1600,8 @@ const compositeContracts = {
   "category_manager.rs:show_overlays":reviewedComposition({"popup::bounded_modal_window":1,"popup::modal_flow_workspace":1,".body_region":1, "ui_layout::fixed_result_viewport":1,"popup::show_delete_confirmation":1},"modal"),
   "order_history_manager.rs:show_memo_modal":reviewedComposition({"popup::bounded_modal_window":1,"popup::modal_flow_workspace":1,".fixed_form_region":1},"modal"),
   "main.rs:show_vat_settings":reviewedComposition({
-    "popup::fixed_form_editor_window":1,".fixed_form_region":1,".footer":1,
-    "table::registry_table_reserved_rows_with_budget":1
+    "popup::bounded_modal_window":1,"popup::modal_editor_workspace":1,".body_region":1,".footer":1,
+    "table::registry_table_reserved_rows_with_budget":1,"table::registry_summary_footer":1
   },"modal"),
   "main.rs:show_edit_history":reviewedComposition({"popup::bounded_modal_window":1,"popup::modal_flow_workspace":1,".fixed_form_region":1},"modal"),
   "notification_center.rs:show":reviewedComposition({"popup::bounded_modal_window":1,"popup::modal_flow_workspace":1,".header_with_status_actions":1,".toolbar_list_region":1},"modal"),
@@ -2092,11 +2092,11 @@ function compositeSelfTest(){
   // alongside the unrelated message/source snippets. Production admission
   // must still reject removal of the whole registered history function.
   const historyFixture='fn show_edit_history(){crate::popup::bounded_modal_window(ctx,"최초 분석 및 수정 이력","reception-correction-history",work_area,860.0).show(ctx,|ui|{crate::popup::modal_flow_workspace(ui,|workspace|{workspace.fixed_form_region(id,height,draw);});});}';
-  const vatFixture='fn show_vat_settings(){popup::fixed_form_editor_window(ctx,title,id,area,width,height,true,|workspace|{workspace.fixed_form_region(id,height,|ui|{table::registry_table_reserved_rows_with_budget(ui);});workspace.footer(a,b);});}';
+  const vatFixture='fn show_vat_settings(){popup::bounded_modal_window(ctx);popup::modal_editor_workspace(modal,title,close,true,|workspace|{workspace.body_region(|ui|{table::registry_table_reserved_rows_with_budget(ui);table::registry_summary_footer(ui,detail,labels,total);});workspace.footer(a,b);});}';
   const mainHits=source=>auditComposite(source,"main.rs").filter(hit=>!hit.rule.startsWith("workflow native geometry: main.rs:details_and_freight "));
   assert.ok(mainHits("fn message_section(){}").some(hit=>hit.rule==="composition admission main.rs:show_edit_history: registered function missing"));
   assert.deepEqual(mainHits(historyFixture+" "+vatFixture),[]);
-  assert.ok(mainHits(historyFixture+" "+vatFixture.replace(".fixed_form_region(",".body_region("))
+  assert.ok(mainHits(historyFixture+" "+vatFixture.replace(".body_region(",".fixed_form_region("))
     .some(hit=>hit.rule.includes("composition admission main.rs:show_vat_settings:")));
   assert.ok(mainHits(historyFixture).some(hit=>hit.rule==="composition admission main.rs:show_vat_settings: registered function missing"));
   assert.ok(mainHits(historyFixture.replace("workspace.fixed_form_region(id,height,draw);","")).some(hit=>hit.rule.includes("composition admission main.rs:show_edit_history:")));
@@ -2513,7 +2513,7 @@ export function designTokenViolations(source,file){
       "BUTTON_HOVER_TINT : Color32 = accent_with_alpha ( BLUE_RGB , 66 )",
       "BUTTON_HOVER_LIGHT_BG : Color32 = Color32 :: from_rgb ( 143 , 197 , 255 )",
       "BUTTON_HOVER_BORDER_WIDTH : f32 = 2.0",
-      "RECIPIENT_PHONE_COLUMN_GAP : f32 = SPACE_8",
+      "RECIPIENT_PHONE_COLUMN_GAP : f32 = SPACE_4",
       "ACTION_EMPHASIZED_HEIGHT : f32 = ACTION_STANDARD_HEIGHT",
       "FREIGHT_SUMMARY_PADDING_Y : f32 = SPACE_12",
       "PANEL_GAP : f32 = SPACE_6",
@@ -3204,7 +3204,7 @@ function auditSettingsSectionContracts(source,file,partial=false){
       expect(code,"let right_chrome_reserve=theme::MODAL_PANEL_PADDING_X-FIXED_FORM_FRAME_RIGHT;");
       expect(code,"let content_width=width+right_chrome_reserve;");
       expect(code,"let right=if self.right_chrome_reserve>0.0{0.0}else{theme::MODAL_MASTER_CONTENT_INSET};");
-      expect(code,"line.spacing_mut().item_spacing.x=if owner_width.is_some(){theme::MODAL_FORM_GRID_GAP}else{theme::SPACE_12};line.spacing_mut().interact_size.y=theme::INPUT_HEIGHT;");
+      expect(code,"line.spacing_mut().item_spacing.x=grid.as_ref().map_or(theme::SPACE_12,|grid|grid.gap);line.spacing_mut().interact_size.y=theme::INPUT_HEIGHT;");
       expect(code,"let label_rect=form_field_label_sized(line,label,width).rect;line.spacing_mut().item_spacing.x=theme::SPACE_8;let result=control(line);(result,label_rect,line.clip_rect())");
       if(!partial){
       expect(code,'const MODAL_LABEL_GRID_TAG:&str="asterism.modal.label_grid";');
@@ -3609,7 +3609,7 @@ function settingsSectionSelfTest(){
       modal_plain_body_region(self.ui,right,contents);
     }
     fn measured_labeled_row(){
-      line.spacing_mut().item_spacing.x=if owner_width.is_some(){theme::MODAL_FORM_GRID_GAP}else{theme::SPACE_12};
+      line.spacing_mut().item_spacing.x=grid.as_ref().map_or(theme::SPACE_12,|grid|grid.gap);
       line.spacing_mut().interact_size.y=theme::INPUT_HEIGHT;
       let label_rect=form_field_label_sized(line,label,width).rect;
       line.spacing_mut().item_spacing.x=theme::SPACE_8;
@@ -3623,7 +3623,7 @@ function settingsSectionSelfTest(){
   assert.ok(ownerAudit(owner.replace("self.form.ui.add_space(MODAL_NAVIGATION_TAB_BODY_GAP);","self.form.ui.add_space(theme::SPACE_8);")).length>0);
   assert.ok(ownerAudit(owner.replace("tabs.inner","None")).length>0);
   assert.ok(ownerAudit(owner.replace("frame.inner_margin.right=FIXED_FORM_FRAME_RIGHT as i8;","")).length>0);
-  assert.ok(ownerAudit(owner.replace("theme::MODAL_FORM_GRID_GAP}else{theme::SPACE_12}","theme::SPACE_8}else{theme::SPACE_12}")).length>0);
+  assert.ok(ownerAudit(owner.replace("grid.as_ref().map_or(theme::SPACE_12,|grid|grid.gap)","theme::SPACE_8")).length>0);
   assert.ok(ownerAudit(owner.replace("let content_width=(bounds.right().min(right)-bounds.left()).max(1.0);","let content_width=999.0;")).length>0);
   assert.ok(ownerAudit(owner.replace("let content_width=(bounds.right().min(right)-bounds.left()).max(1.0);","let content_width=bounds.width();")).length>0);
   assert.ok(ownerAudit(owner.replace("Fixed,content_width);","Fixed,divider.available_width());")).length>0);
@@ -3760,12 +3760,13 @@ function auditMaximumFormHeight(source,file){
     expect(scope("worksheet_inline_labeled_control"),"line.spacing_mut().item_spacing.x=theme::RECIPIENT_LABEL_GAP;");
     expect(scope("worksheet_inline_labeled_control"),"paint_modal_grid_dividers(line,&[ModalGridRun{bounds,clip:line.clip_rect(),next_y:rect.bottom()}],theme::RECIPIENT_LABEL_GAP);");
     expect(scope("measured_form_grid"),'paint_modal_grid_dividers(form,&grid.runs.lock().expect("measured form runs"),theme::MODAL_FORM_GRID_GAP);');
-    expect(scope("worksheet_labeled_grid"),'paint_modal_grid_dividers(form,&grid.runs.lock().expect("worksheet form runs"),theme::MODAL_FORM_GRID_GAP);');
+    expect(scope("worksheet_labeled_grid"),"worksheet_labeled_grid_with_gap(ui,label_width,theme::MODAL_FORM_GRID_GAP,contents)");
+    expect(scope("worksheet_labeled_grid_with_gap"),'paint_modal_grid_dividers(form,&grid.runs.lock().expect("worksheet form runs"),grid.gap);');
     exact("paint_modal_grid_dividers","{ for run in runs { let x = run . bounds . left ( ) + gap * 0.5 - theme :: SOFT_DIVIDER_WIDTH ; let rect = crate :: ui_layout :: geometry :: aligned_rect ( Rect :: from_min_size ( egui :: pos2 ( x , run . bounds . top ( ) ) , Vec2 :: new ( theme :: SOFT_DIVIDER_WIDTH , run . bounds . height ( ) ) ) ) ; let clip = run . clip . intersect ( ui . clip_rect ( ) ) ; if rect . intersect ( clip ) . is_positive ( ) { theme :: paint_form_grid_divider ( & ui . painter ( ) . with_shared_clip ( clip ) , rect ) ; # [ cfg ( test ) ] crate :: ui_test_support :: record_component_geometry ( \"editor grid divider\" , rect , clip , None ) ; } } }");
     exact("modal_section_stack",  '{let grid=modal_label_grid(ui).expect("modal section stack requires a measured form");ui.scope(|form|{modal_master_controlled_spacing(form);let bounds=form.available_rect_before_wrap();let right=grid.right;let content_width=(bounds.right().min(right)-bounds.left()).max(1.0);let result=contents(&mut ModalSectionStack{form:ModalFormStack{ui:form},flow:ModalSectionFlow::default(),content_width,animate_new_question:false});#[cfg(test)] crate::ui_test_support::record_component_geometry("editor section stack",Rect::from_min_max(bounds.min,egui::pos2(bounds.right(),form.min_rect().bottom())),form.clip_rect(),None);result}).inner}' );
     exact("modal_grid_row","{ let grid = modal_label_grid ( ui ) . expect ( \"modal grid row requires section stack\" ) ; let width = grid . label_width ; render_modal_labeled_row ( ui , label , width , Some ( grid ) , control ) }");
     exact("measured_labeled_row",'{let label=label.into();let grid=modal_label_grid(ui);let label_width=if grid.is_none(){measured_form_label_width(ui.ctx(),[label.caption()],label.has_required_gutter()).min((ui.available_width()-theme::SPACE_12-minimum_control_width).max(1.0))}else{0.0};render_modal_labeled_row(ui,label,label_width,grid,control)}');
-    exact("render_modal_labeled_row","{ let start_y = ui . cursor ( ) . top ( ) ; let owner_width = grid . as_ref ( ) . map ( | grid | grid . label_width ) ; let control_right = grid . as_ref ( ) . map ( | grid | grid . right . min ( ui . available_rect_before_wrap ( ) . right ( ) ) . min ( ui . clip_rect ( ) . right ( ) ) ) ; let row = ui . horizontal ( | line | { if let Some ( right ) = control_right { let bounds = line . available_rect_before_wrap ( ) ; if bounds . right ( ) > right { line . apply_shared_width ( crate :: ui_layout :: geometry :: CardWidthPolicy :: UpperLimit , ( right - bounds . left ( ) ) . max ( 1.0 ) ) ; } } line . spacing_mut ( ) . item_spacing . x = if owner_width . is_some ( ) { theme :: MODAL_FORM_GRID_GAP } else { theme :: SPACE_12 } ; line . spacing_mut ( ) . interact_size . y = theme :: INPUT_HEIGHT ; let width = owner_width . unwrap_or_else ( || label_width . min ( ( line . available_width ( ) - theme :: SPACE_12 - 60.0 ) . max ( 1.0 ) ) ) ; let label_rect = form_field_label_sized ( line , label , width ) . rect ; line . spacing_mut ( ) . item_spacing . x = theme :: SPACE_8 ; let result = control ( line ) ; ( result , label_rect , line . clip_rect ( ) ) } ) ; let ( result , label_rect , clip ) = row . inner ; if let Some ( grid ) = grid { let x = label_rect . right ( ) ; let bounds = Rect :: from_min_max ( egui :: pos2 ( x , row . response . rect . top ( ) ) , egui :: pos2 ( x , row . response . rect . bottom ( ) ) ) ; record_modal_grid_run ( & grid , bounds , clip , start_y , ui . cursor ( ) . top ( ) ) ; } result }");
+    exact("render_modal_labeled_row","{ let start_y = ui . cursor ( ) . top ( ) ; let owner_width = grid . as_ref ( ) . map ( | grid | grid . label_width ) ; let control_right = grid . as_ref ( ) . map ( | grid | grid . right . min ( ui . available_rect_before_wrap ( ) . right ( ) ) . min ( ui . clip_rect ( ) . right ( ) ) ) ; let row = ui . horizontal ( | line | { if let Some ( right ) = control_right { let bounds = line . available_rect_before_wrap ( ) ; if bounds . right ( ) > right { line . apply_shared_width ( crate :: ui_layout :: geometry :: CardWidthPolicy :: UpperLimit , ( right - bounds . left ( ) ) . max ( 1.0 ) ) ; } } line . spacing_mut ( ) . item_spacing . x = grid . as_ref ( ) . map_or ( theme :: SPACE_12 , | grid | grid . gap ) ; line . spacing_mut ( ) . interact_size . y = theme :: INPUT_HEIGHT ; let width = owner_width . unwrap_or_else ( || label_width . min ( ( line . available_width ( ) - theme :: SPACE_12 - 60.0 ) . max ( 1.0 ) ) ) ; let label_rect = form_field_label_sized ( line , label , width ) . rect ; line . spacing_mut ( ) . item_spacing . x = theme :: SPACE_8 ; let result = control ( line ) ; ( result , label_rect , line . clip_rect ( ) ) } ) ; let ( result , label_rect , clip ) = row . inner ; if let Some ( grid ) = grid { let x = label_rect . right ( ) ; let bounds = Rect :: from_min_max ( egui :: pos2 ( x , row . response . rect . top ( ) ) , egui :: pos2 ( x , row . response . rect . bottom ( ) ) ) ; record_modal_grid_run ( & grid , bounds , clip , start_y , ui . cursor ( ) . top ( ) ) ; } result }");
     expect(code,"paint_form_grid_divider",1);
     expect(code,"maximum_fixed_form_body_height",1);
     exact("modal_available_body_height","{let fixed=2.0*theme::MODAL_PANEL_PADDING_Y+2.0*theme::FRAME_STROKE_WIDTH+theme::MODAL_HEADER_HEIGHT+theme::MODAL_MASTER_WORKSPACE_GAP+if has_footer{modal_workspace_footer_reserve()}else{0.0};(work_area_height-fixed).max(1.0)}");
@@ -4487,8 +4488,8 @@ function auditMigratedSourceContracts(sources,ids=["B","C","D"],contexts=new Map
     }
     required(intake,["reception_item_money_row(","reception_freight_money_row("]);
     required(owner,[
-      "reception_item_row_inner(ui,name,quantity,amount,active,editable,remove_slot,vat,None)",
-      "reception_item_row_inner(ui,name,quantity,&supply,active,editable,remove_slot,None,Some(values))"
+      "reception_item_row_inner(ui,name,Some(quantity),amount,active,editable,remove_slot,vat,None)",
+      "reception_item_row_inner(ui,name,Some(quantity),&supply,active,editable,remove_slot,None,Some(values))"
     ]);
     for(const v of [render,activeIntake]){
       expect(v,"let (responses,search_clicked,base_hovered)=crate::composite_reception::reception_recipient_fields_with_search(fields,&mut name,&mut address,&mut mobile,&mut phone,&mut note,",1);
@@ -4662,19 +4663,19 @@ function auditRegistryInputContracts(sources,onlyFile=null){
   check("freight_manager.rs","rate_worksheet",[
     ['let row_clip=row.clip_rect();crate::table::worksheet_money_cell(row,("freight-rate-edit",id),cells[1],row_clip,enabled,|input|{',1],
     ["crate::table::registry_actions(",0],
-    ["navigation.before(input.ctx(),id,amount);let response=crate::input::money_field(input,amount,true);navigation.record(id,response,amount);",1]
+    ['navigation.before(input.ctx(),id,amount);let response=crate::input::money_field_with_unit(input,amount,true,"",theme::SPACE_8,typography::DataValueContext::Table);navigation.record(id,response,amount);',1]
   ]);
   check("table/mod.rs","worksheet_money_cell",[
     ["let (rect,clip)=money_editor_rects(cell,row_clip);",1],
     ["control_cell(ui,id,rect,clip,egui::Layout::left_to_right(Align::Center),enabled,true,draw)",1]
   ]);
   check("table/mod.rs","money_editor_rects",[
-    ["let width=(cell.width()-2.0*WORKSHEET_MONEY_EDITOR_INSET).min(crate::input::FieldKind::Money.preferred_width()).max(1.0);",1],
+    ["let width=(cell.width()-2.0*WORKSHEET_MONEY_EDITOR_INSET).min(theme::WORKSHEET_MONEY_EDITOR_WIDTH).max(1.0);",1],
     ["let rect=crate::ui_layout::geometry::aligned_rect(Rect::from_center_size(cell.center(),Vec2::new(width,theme::INPUT_HEIGHT)));",1],
     ["(rect,cell.intersect(scroll_clip))",1]
   ]);
   check("table/mod.rs","worksheet_money_field",[
-    ['crate::input::money_field_with_unit(ui,value,true,"원",WORKSHEET_MONEY_TRAILING_INSET-WORKSHEET_MONEY_EDITOR_INSET)',1]
+    ['crate::input::money_field_with_unit(ui,value,true,"원",WORKSHEET_MONEY_TRAILING_INSET-WORKSHEET_MONEY_EDITOR_INSET,typography::DataValueContext::Table)',1]
   ]);
   check("input/mod.rs","allocate_singleline_field",[
     ["let place=|slot:&mut Ui|crate::highlight_native::fixed_text_edit_geometry(slot,|slot|slot.shared_add_sized(size,edit));",1]
@@ -4859,7 +4860,7 @@ function auditRegistryInputContracts(sources,onlyFile=null){
     ['contact_label("휴대폰")',1],['contact_label("전화")',1]
   ]);
   check("composite_reception.rs","reception_recipient_fields_with_search",[
-    ["recipient_read_field(",3],["crate::input::reception_party_text_field(line,&mut base,width,false,false)",1],["delivery_contact_row(",1],["worksheet_labeled_grid(",1],
+    ["recipient_read_field(",3],["crate::input::reception_party_text_field(line,&mut base,width,false,false)",1],["delivery_contact_row(",1],["worksheet_labeled_grid_with_gap(ui,label_width,theme::RECIPIENT_LABEL_GAP",1],
     ["active.role(",0],["active.editor_owns(",0]
   ]);
   check("main.rs","details_and_freight",[

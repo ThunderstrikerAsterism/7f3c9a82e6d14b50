@@ -628,11 +628,14 @@ pub(crate) fn registry_table_reserved_rows_with_budget<const N:usize>(
     let height=target.min((budget-chrome).floor().max(1.0));
     // Native minimum scrolled height is the inner height. Include the
     // horizontal rail in the outer footprint, not the row budget.
-    let (_,viewport)=crate::ui_layout::geometry::fixed_detached_row(
+    let (_frame,viewport)=crate::ui_layout::geometry::fixed_detached_row(
         ui,Vec2::new(width,chrome+height),egui::Layout::top_down(Align::Min),|body|
             registry_table_inner(body,id,labels,columns,height,true,true,count,count,reveal,tone,draw));
     #[cfg(test)]
-    crate::ui_test_support::record_component_geometry("reserved registry viewport",viewport,ui.clip_rect(),None);
+    {
+        crate::ui_test_support::record_component_geometry("reserved registry frame",_frame,ui.clip_rect(),None);
+        crate::ui_test_support::record_component_geometry("reserved registry viewport",viewport,ui.clip_rect(),None);
+    }
     viewport
 }
 
@@ -655,32 +658,48 @@ pub(crate) fn received_file_table<'a>(
     chosen
 }
 
-/// An optional detail table and its totals form one frame. Only the body
-/// scrolls; the reserved summary remains in the same place without detail.
-pub(crate) fn registry_summary_footer(ui:&mut Ui,table:Option<Rect>,draw:impl FnOnce(&mut Ui)){
+/// The totals are a fixed one-row money table. With details visible its
+/// frame starts at their bottom edge; it never owns a scroll viewport.
+pub(crate) const fn registry_summary_footer_height()->f32{
+    theme::MANAGEMENT_TABLE_HEADER_HEIGHT+theme::MANAGEMENT_COMPACT_ROW_HEIGHT
+}
+pub(crate) fn registry_summary_footer<const N:usize>(
+    ui:&mut Ui,table:Option<Rect>,labels:[&str;N],amounts:[Option<i64>;N],
+){
     let width=ui.available_width().floor();
-    let height=typography::METADATA_LINE_HEIGHT*2.0+theme::SPACE_12*2.0;
+    let height=registry_summary_footer_height();
     crate::ui_layout::geometry::fixed_detached_row(
         ui,egui::vec2(width,height),egui::Layout::top_down(Align::Min),|summary|{
             let slot=summary.max_rect();
-            if let Some(table)=table{
-                let rect=Rect::from_min_max(egui::pos2(table.left(),table.bottom()),
-                    egui::pos2(table.right(),slot.bottom()));
-                let painter=summary.painter();
-                painter.rect_filled(rect,0.0,theme::management_table_row_fill(1));
-                let edge=theme::SOFT_DIVIDER_WIDTH;
-                for x in [rect.left(),rect.right()-edge]{
-                    theme::paint_management_table_rule(painter,Rect::from_min_size(
-                        egui::pos2(x,rect.top()),egui::vec2(edge,rect.height())),theme::TableRule::Column);
+            let frame=table.map_or(slot,|detail|Rect::from_min_max(
+                egui::pos2(detail.left(),detail.bottom()),egui::pos2(detail.right(),slot.bottom())));
+            let header=Rect::from_min_size(frame.min,egui::vec2(frame.width(),theme::MANAGEMENT_TABLE_HEADER_HEIGHT));
+            let row=Rect::from_min_max(egui::pos2(frame.left(),header.bottom()),frame.max);
+            let gap=theme::SPACE_8;
+            let widths=[((frame.width()-gap*(N.saturating_sub(1) as f32))/N.max(1) as f32).max(1.0);N];
+            let cells=management_table_cells(header.min,&widths,header.height(),gap);
+            header_columns(summary,header,header,&cells,gap,|ui,area|{
+                for (cell,label) in cells.into_iter().zip(labels){
+                    heading(ui,cell,area,cell.intersect(area),HeadingAlign::Left(theme::SPACE_8),
+                        typography::management_table_header_galley(ui,label),None);
                 }
-                paint_management_table_row_rule(painter,rect);
-                #[cfg(test)]
-                crate::ui_test_support::record_component_geometry("registry summary footer",rect,summary.clip_rect(),None);
+            });
+            fixed_row(summary,"registry-summary-values",row,0,&widths,gap,RowTone::Alternating,|ui,cells|{
+                for (cell,amount) in cells.into_iter().zip(amounts){
+                    worksheet_money_amount(ui,cell,amount,theme::TextState::Normal);
+                }
+            });
+            let edge=theme::SOFT_DIVIDER_WIDTH;
+            for x in [frame.left(),frame.right()-edge]{
+                theme::paint_management_table_rule(summary.painter(),Rect::from_min_size(
+                    egui::pos2(x,frame.top()),egui::vec2(edge,frame.height())),theme::TableRule::Column);
             }
-            let padding=egui::vec2(theme::SPACE_8,theme::SPACE_12);
-            let inner=slot.shrink2(padding);
-            let mut body=summary.new_child(egui::UiBuilder::new().aligned_max_rect(inner));
-            draw(&mut body);
+            if table.is_none(){
+                let top=Rect::from_min_size(frame.min,egui::vec2(frame.width(),edge));
+                theme::paint_management_table_rule(summary.painter(),top,theme::TableRule::Row);
+            }
+            #[cfg(test)]
+            crate::ui_test_support::record_component_geometry("registry summary footer",frame,summary.clip_rect(),None);
         });
 }
 
@@ -1954,12 +1973,16 @@ fn paint_reception_money_value(ui:&Ui,cell:Rect,clip:Rect,label:&str,ink:Color32
     paint_editable_cell_text(ui,clip,label,label,font,ink,true,dy)
 }
 
-pub(crate) fn reception_charge_value(ui:&Ui,cell:Rect,amount:Option<i64>){
+pub(crate) fn reception_charge_value(ui:&Ui,cell:Rect,amount:Option<i64>,review:bool){
     let clip=cell.shrink2(egui::vec2(theme::SPACE_8,0.0));
     let label=amount.map(crate::display_format::display_won)
         .unwrap_or_else(||crate::input::RECEPTION_MONEY_PENDING.to_owned());
-    let ink=theme::text_ink(theme::TextRole::Value,theme::TextState::Normal);
+    let ink=if review{theme::one_touch_palette().text}
+        else{theme::text_ink(theme::TextRole::Value,theme::TextState::Normal)};
+    let frame=crate::highlight::item_cell_rect(cell);
+    if review{crate::one_touch::background(ui,frame);}
     paint_reception_money_value(ui,cell,clip,&label,ink);
+    if review{crate::one_touch::outline(ui,frame);}
     #[cfg(test)]
     crate::ui_test_support::record_component_geometry("reception charge value",clip,ui.clip_rect(),None);
 }
@@ -2275,15 +2298,15 @@ pub(crate) fn worksheet_money_amount(ui:&Ui,rect:Rect,value:Option<i64>,state:th
 }
 pub(crate) fn worksheet_money_field(ui:&mut Ui,value:&mut String)->egui::Response{
     crate::input::money_field_with_unit(ui,value,true,"원",
-        WORKSHEET_MONEY_TRAILING_INSET-WORKSHEET_MONEY_EDITOR_INSET)
+        WORKSHEET_MONEY_TRAILING_INSET-WORKSHEET_MONEY_EDITOR_INSET,typography::DataValueContext::Table)
 }
-/// Both money worksheets own one centered 112×36pt field, independent of
+/// Both money worksheets own one centered field, up to 132×36pt, independent of
 /// the table column width and native text measurement. Retain the approved
 /// product price column and trailing guide; wider freight columns add equal
 /// free space on both sides. The viewport may clip only the visible cell.
 pub(crate) fn money_editor_rects(cell:Rect,scroll_clip:Rect)->(Rect,Rect){
     let width=(cell.width()-2.0*WORKSHEET_MONEY_EDITOR_INSET)
-        .min(crate::input::FieldKind::Money.preferred_width()).max(1.0);
+        .min(theme::WORKSHEET_MONEY_EDITOR_WIDTH).max(1.0);
     let rect=crate::ui_layout::geometry::aligned_rect(Rect::from_center_size(
         cell.center(),Vec2::new(width,theme::INPUT_HEIGHT)));
     (rect,cell.intersect(scroll_clip))

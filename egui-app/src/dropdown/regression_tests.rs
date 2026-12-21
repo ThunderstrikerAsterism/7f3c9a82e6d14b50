@@ -239,7 +239,7 @@ mod management_dropdown_unification_tests {
         let mut amount="26000".to_owned();
         let _=ctx.run(egui::RawInput::default(),|ctx|{
             egui::CentralPanel::default().show(ctx,|ui|{
-                response_rect=money_field_with_unit(ui,&mut amount,true,"원",6.0).rect;
+                response_rect=money_field_with_unit(ui,&mut amount,true,"원",6.0,typography::DataValueContext::Form).rect;
             });
         });
         assert_eq!(response_rect.height(),theme::INPUT_HEIGHT);
@@ -247,7 +247,7 @@ mod management_dropdown_unification_tests {
         assert_eq!(amount,"26,000");
         assert!(!amount.contains('원'));
         assert_eq!(typography::data_value_font(typography::DataValueKind::Money,typography::DataValueContext::Form),
-            typography::management_table_money_font());
+            egui::FontId::monospace(14.0));
     }
 
     #[test]

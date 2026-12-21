@@ -685,21 +685,23 @@ fn money_text_edit_with_unit<'a>(
 }
 
 /// Price-table variant of the same shared money editor. The won unit is
-/// a non-editable suffix inside the 112pt field, never part of the stored
+/// a non-editable suffix inside the context-sized field, never part of the stored
 /// number. Reserve its actual rendered width in the TextEdit's right margin:
 /// the caret and selection cannot cover the suffix. Numeric glyphs retain
-/// the same 14pt font and live comma formatting as money_field().
+/// the size of their presentation context and live comma formatting.
 ///
 /// `unit_right_inset` is relative to the field's right edge (6pt in the
 /// product grid, whose field ends 2pt before the 8pt read-only money anchor).
 pub(crate) fn money_field_with_unit(
     ui:&mut Ui,value:&mut String,enabled:bool,
-    unit:&str,unit_right_inset:f32
+    unit:&str,unit_right_inset:f32,context:typography::DataValueContext
 )->Response{
     let before=value.clone();
-    let width=form_field_width(ui,FieldKind::Money.preferred_width());
+    let preferred=if context==typography::DataValueContext::Table{theme::WORKSHEET_MONEY_EDITOR_WIDTH}
+        else{FieldKind::Money.preferred_width()};
+    let width=form_field_width(ui,preferred);
     let (edit,unit_galley)=money_text_edit_with_unit(
-        ui,value,typography::data_value_font(typography::DataValueKind::Money,typography::DataValueContext::Form),width,unit,unit_right_inset,
+        ui,value,typography::data_value_font(typography::DataValueKind::Money,context),width,unit,unit_right_inset,
         0.0,typography::form_input_text_margin()
     );
     let response=allocate_singleline_field(ui,Vec2::new(width,theme::INPUT_HEIGHT),edit,Some(enabled));

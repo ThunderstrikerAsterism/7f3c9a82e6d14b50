@@ -231,7 +231,7 @@ fn text<'a>(row: &'a Value, key: &str) -> &'a str {
 /// exact column rectangle; no intrinsic egui Grid sizing can shift a column.
 
 
-/// These table cells use the shared 14pt semantic regular-data roles.
+/// These table cells use the shared 16pt semantic regular-data roles.
 /// Only headings and explicit final results retain strong emphasis.
 
 fn rows(value: &Value) -> &[Value] {
@@ -364,7 +364,7 @@ fn rate_editor_members(
 /// Fit as many actual product names as possible on the unwrapped table row.
 /// Any remainder is explicitly counted. Hover shows the COMPLETE membership
 /// list rather than a truncated cell string. The estimate uses egui's exact
-/// 14pt management-cell glyph metrics, never character counts.
+/// 16pt management-cell glyph metrics, never character counts.
 struct RateEditor {
     id: String,
     name: String,
@@ -2294,7 +2294,7 @@ impl FreightManager {
                     let row_clip=row.clip_rect();
                     crate::table::worksheet_money_cell(row,("freight-rate-edit",id),cells[1],row_clip,enabled,|input|{
                         navigation.before(input.ctx(),id,amount);
-                        let response=crate::input::money_field(input,amount,true);
+                        let response=crate::input::money_field_with_unit(input,amount,true,"",theme::SPACE_8,typography::DataValueContext::Table);
                         navigation.record(id,response,amount);
                     });
                 }

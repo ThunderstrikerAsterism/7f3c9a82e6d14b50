@@ -7,7 +7,7 @@ use crate::ui_layout::geometry::UiWidthPolicyExt;
 use crate::{theme,typography};
 use crate::theme::{
     role_surface_frame, SurfaceRole, VisualState, CONTROL_RADIUS, MODAL_PANEL_PADDING_X,
-    MODAL_PANEL_PADDING_Y, PANEL_RADIUS, SPACE_12, SPACE_2, SPACE_8,
+    MODAL_PANEL_PADDING_Y, PANEL_RADIUS, SPACE_2, SPACE_8,
 };
 use crate::ui_primitives::{truncated_label,form_field_label_sized};
 use crate::scrollbar::{scroll_area,ScrollAxes};
@@ -35,14 +35,12 @@ pub(crate) fn modal_frame() -> Frame {
 #[derive(Clone,Copy,Debug,Eq,PartialEq)]
 pub(crate) enum ModalNestedRole {
     Standard,
-    RecipientChecklist,
     CompactTag,
 }
 
 pub(crate) fn modal_nested_role_frame(role:ModalNestedRole)->Frame{
     let margin=match role{
         ModalNestedRole::Standard=>egui::Margin::same(SPACE_8 as i8),
-        ModalNestedRole::RecipientChecklist=>egui::Margin::symmetric(SPACE_12 as i8,SPACE_8 as i8),
         ModalNestedRole::CompactTag=>egui::Margin::symmetric(SPACE_8 as i8,SPACE_2 as i8),
     };
     role_surface_frame(SurfaceRole::Inset,VisualState::Normal,CONTROL_RADIUS).inner_margin(margin)
@@ -57,7 +55,6 @@ mod modal_nested_role_tests{
         let standard=modal_nested_role_frame(ModalNestedRole::Standard);
         for (role,x,y) in [
             (ModalNestedRole::Standard,8,8),
-            (ModalNestedRole::RecipientChecklist,12,8),
             (ModalNestedRole::CompactTag,8,2),
         ]{
             let frame=modal_nested_role_frame(role);
@@ -1221,6 +1218,7 @@ struct ModalGridRun{
 }
 struct ModalGridContext{
     label_width:f32,
+    gap:f32,
     // Capture the finite vertical form edge before any native row grows.
     right:f32,
     runs:std::sync::Mutex<Vec<ModalGridRun>>,
@@ -1255,7 +1253,7 @@ pub(crate) fn measured_form_grid<R>(
     let viewport=ui.available_rect_before_wrap();
     let right=viewport.right().min(ui.clip_rect().right());
     let (label_width,_)=measured_form_grid_geometry(right-viewport.left(),minimum_control_width,preferred);
-    let grid=std::sync::Arc::new(ModalGridContext{label_width,right,runs:std::sync::Mutex::new(Vec::new())});
+    let grid=std::sync::Arc::new(ModalGridContext{label_width,gap:theme::MODAL_FORM_GRID_GAP,right,runs:std::sync::Mutex::new(Vec::new())});
     let builder=egui::UiBuilder::new().ui_stack_info(
         egui::UiStackInfo::default().with_tag_value(MODAL_LABEL_GRID_TAG,grid.clone())
     );
@@ -1854,15 +1852,21 @@ pub(crate) fn compact_worksheet_label_width<'a>(
 pub(crate) fn worksheet_labeled_grid<R>(
     ui:&mut Ui,label_width:f32,contents:impl FnOnce(&mut Ui)->R
 )->R{
+    worksheet_labeled_grid_with_gap(ui,label_width,theme::MODAL_FORM_GRID_GAP,contents)
+}
+/// Contact worksheets share one compact gap for the main and inline dividers.
+pub(crate) fn worksheet_labeled_grid_with_gap<R>(
+    ui:&mut Ui,label_width:f32,gap:f32,contents:impl FnOnce(&mut Ui)->R
+)->R{
     let right=ui.available_rect_before_wrap().right().min(ui.clip_rect().right());
-    let grid=std::sync::Arc::new(ModalGridContext{label_width,right,runs:std::sync::Mutex::new(Vec::new())});
+    let grid=std::sync::Arc::new(ModalGridContext{label_width,gap,right,runs:std::sync::Mutex::new(Vec::new())});
     let builder=egui::UiBuilder::new().ui_stack_info(
         egui::UiStackInfo::default().with_tag_value(WORKSHEET_LABEL_GRID_TAG,grid.clone())
     );
     ui.scope_builder(builder,|form|{
         modal_form_row_spacing(form);
         let result=contents(form);
-        paint_modal_grid_dividers(form,&grid.runs.lock().expect("worksheet form runs"),theme::MODAL_FORM_GRID_GAP);
+        paint_modal_grid_dividers(form,&grid.runs.lock().expect("worksheet form runs"),grid.gap);
         result
     }).inner
 }
@@ -1923,7 +1927,7 @@ fn render_modal_labeled_row<'a,R>(ui:&mut Ui,label:impl Into<crate::ui_primitive
                     (right-bounds.left()).max(1.0));
             }
         }
-        line.spacing_mut().item_spacing.x=if owner_width.is_some(){theme::MODAL_FORM_GRID_GAP}else{theme::SPACE_12};
+        line.spacing_mut().item_spacing.x=grid.as_ref().map_or(theme::SPACE_12,|grid|grid.gap);
         line.spacing_mut().interact_size.y=theme::INPUT_HEIGHT;
         let width=owner_width.unwrap_or_else(||label_width.min((line.available_width()-theme::SPACE_12-60.0).max(1.0)));
         let label_rect=form_field_label_sized(line,label,width).rect;

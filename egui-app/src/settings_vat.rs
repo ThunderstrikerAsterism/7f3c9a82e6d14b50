@@ -261,11 +261,21 @@ impl VatExample {
     fn show_table(&mut self,ui:&mut Ui){self.show_table_scope(ui,ExampleScope::Both);}
     fn show_table_scope(&mut self, ui: &mut Ui,scope:ExampleScope) {
         let indices=scope.indices();
-        use typography::ManagementTableCellRole::Text;
+        use typography::ManagementTableCellRole::{Money,Text};
         let trade_labels = ["별도", "포함"];
-        let mode_width = table::joined_choice_cell_min_width(ui, trade_labels).max(108.0);
-        let columns = table::RegistryColumns::balanced_text([40.0, 100.0, mode_width, 109.0, 100.0, 116.0], 1)
-            .left_text_headings();
+        let mode_width = table::joined_choice_cell_min_width(ui, trade_labels);
+        let amount_width = |amount:i64|
+            typography::management_table_cell_galley(ui,&won(amount),Money).size().x.ceil()+theme::SPACE_8;
+        let nine_digits=amount_width(MAX_EXAMPLE_INPUT);
+        let total_width=amount_width(4*MAX_EXAMPLE_INPUT);
+        let wide=[40.0,theme::PRODUCT_TABLE_PRICE_WIDTH,mode_width,nine_digits,nine_digits,total_width];
+        let available=ui.available_rect_before_wrap().intersect(ui.clip_rect()).width();
+        // Reserve from the viewport, not the live amount. Six columns fit at the
+        // ordinary width by using the actual minimum of the joined choice.
+        // In a wider viewport also reserve the longest amount in every column.
+        let widths=if available>=wide.iter().sum::<f32>()+7.0*theme::SPACE_8{wide}
+            else{[40.0,100.0,mode_width,109.0,100.0,nine_digits]};
+        let columns = table::RegistryColumns::balanced_text(widths,1).left_text_headings();
         let mut gross_column = egui::Rect::NOTHING;
         let tax_heading=format!("부가세({}%)",self.rate as f64/100.0);
         table::registry_table_reserved_rows(ui, "channel-vat-example-rows",
@@ -305,7 +315,8 @@ impl VatExample {
             egui::Layout::left_to_right(egui::Align::Center), |line| {
                 if !gross_column.is_positive() { return; }
                 let bounds = line.max_rect();
-                let amount_cell = egui::Rect::from_x_y_ranges(gross_column.x_range(), bounds.y_range());
+                let total_left=(gross_column.right()-total_width).max(bounds.left());
+                let amount_cell = egui::Rect::from_x_y_ranges(total_left..=gross_column.right(), bounds.y_range());
                 let label_width = (amount_cell.left() - bounds.left() - theme::SPACE_8).max(0.0);
                 crate::ui_layout::fixed_row(line, egui::vec2(label_width, height),
                     egui::Layout::right_to_left(egui::Align::Center), |label_slot| {

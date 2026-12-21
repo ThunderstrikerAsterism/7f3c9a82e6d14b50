@@ -30,6 +30,8 @@ const FONT_MODAL_TITLE: f32 = 18.0;
 const FONT_SECTION_HEADING: f32 = 16.0;
 const FONT_SUBSECTION_HEADING: f32 = 14.0;
 pub const FONT_BODY: f32 = 14.0;
+// Repeating table titles, values and inline editors share one size.
+const FONT_TABLE: f32 = 16.0;
 pub const FONT_METADATA: f32 = 12.0;
 pub const FONT_MAIN_NAV: f32 = 18.0;
 /// Second-level management tabs remain full-size controls, visually
@@ -69,8 +71,8 @@ pub const DATA_NUMERIC_GLYPH_OFFSET_Y: f32 = 2.5;
 
 pub fn data_value_font(kind:DataValueKind,context:DataValueContext)->FontId {
     let size=match context {
-        DataValueContext::Table|DataValueContext::Form
-        |DataValueContext::CompactCard=>FONT_BODY,
+        DataValueContext::Table=>FONT_TABLE,
+        DataValueContext::Form|DataValueContext::CompactCard=>FONT_BODY,
         DataValueContext::Reception=>FONT_RECEPTION_ITEM_TEXT,
         DataValueContext::Summary=>FONT_SECTION_HEADING,
         #[cfg(test)]
@@ -470,7 +472,7 @@ fn measured_role_format(role:Role,font_id:FontId,color:Color32)->egui::TextForma
 pub(crate) fn registry_input_galley(
     ui:&egui::Ui,text:&dyn egui::TextBuffer,_wrap_width:f32
 )->std::sync::Arc<egui::Galley>{
-    let format=measured_role_format(Role::Body,FontId::proportional(FONT_BODY),Color32::PLACEHOLDER);
+    let format=measured_role_format(Role::Body,FontId::proportional(FONT_TABLE),Color32::PLACEHOLDER);
     let mut job=egui::text::LayoutJob::single_section(text.as_str().to_owned(),format);
     job.break_on_newline=false;
     ui.fonts_mut(|fonts|fonts.layout_job(job))
@@ -482,19 +484,23 @@ pub(crate) fn registry_input_galley(
 fn client_table_galley(
     ui: &egui::Ui, text: &str, role: Role, emphasis: bool, color: Color32,
 ) -> std::sync::Arc<egui::Galley> {
-    let style=spec(role);
+    measured_text_galley(ui,text,role,spec(role).size,emphasis,color)
+}
+fn measured_text_galley(
+    ui:&egui::Ui,text:&str,role:Role,size:f32,emphasis:bool,color:Color32
+)->std::sync::Arc<egui::Galley>{
     let font_family=if emphasis {
         FontFamily::Name(EMPHASIS_FAMILY.into())
     } else {
         FontFamily::Proportional
     };
-    let format=measured_role_format(role,FontId::new(style.size,font_family),color);
+    let format=measured_role_format(role,FontId::new(size,font_family),color);
     ui.fonts_mut(|fonts|fonts.layout_job(
         egui::text::LayoutJob::single_section(text.to_owned(),format)
     ))
 }
-/// Controls and temporary notices which share the 14pt management-table
-/// text size, but may need their own enabled/disabled colors. Always Regular.
+/// Controls and temporary notices keep the regular 14pt body style,
+/// independent of the 16pt size for actual table text.
 pub fn management_control_text_galley(
     ui:&egui::Ui,text:&str,color:Color32
 )->std::sync::Arc<egui::Galley>{
@@ -510,18 +516,18 @@ pub fn client_table_metadata_galley(
 }
 
 /// Freight Assignment and other approved management tables share
-/// a 14pt emphasized header. Header width and baseline are measured from
+/// a 16pt emphasized header. Header width and baseline are measured from
 /// the same typography role, not screen-local font overrides.
 pub fn management_table_header_galley(
     ui: &egui::Ui, text: &str
 ) -> std::sync::Arc<egui::Galley> {
-    client_table_galley(ui,text,Role::Body,true,text_ink(TextRole::Label,TextState::Normal))
+    measured_text_galley(ui,text,Role::Body,FONT_TABLE,true,text_ink(TextRole::Label,TextState::Normal))
 }
 
 /// Semantic contrast for cells of *repeating management-table rows*.
 ///
 /// Every data cell, INCLUDING billed row totals and other row-level totals,
-/// uses the same 14pt Regular face. "Total" is not a reason for bold inside
+/// uses the same 16pt Regular face. "Total" is not a reason for bold inside
 /// a repeated table. Table headers and standalone KPI/summary cards own
 /// their separate emphasis roles and are not rendered by this function.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -590,14 +596,11 @@ pub fn management_table_cell_galley_with_state(
             egui::text::LayoutJob::single_section(text.to_owned(),format)
         ))
     }else{
-        client_table_galley(
-            ui,text,Role::Body,role.emphasized(),
-            ink
-        )
+        measured_text_galley(ui,text,Role::Body,FONT_TABLE,role.emphasized(),ink)
     }
 }
 
-/// Repeated money cells use the same 14pt family as other business data.
+/// Repeated money cells use the same 16pt size as other table data.
 /// Numeric content never inherits KPI bold styling.
 pub fn management_table_money_font()->FontId {
     data_value_font(DataValueKind::Money,DataValueContext::Table)
@@ -607,9 +610,7 @@ pub fn management_table_money_font()->FontId {
 pub fn freight_table_wrapped_galley_with_color(
     ui:&egui::Ui,text:&str,max_width:f32,color:Color32,
 )->std::sync::Arc<egui::Galley>{
-    let style=spec(Role::Body);
-    let format=measured_role_format(Role::Body,
-        FontId::new(style.size,FontFamily::Proportional),color);
+    let format=measured_role_format(Role::Body,FontId::proportional(FONT_TABLE),color);
     let mut job=egui::text::LayoutJob::single_section(text.to_owned(),format);
     job.wrap.max_width=max_width.max(1.0);
     job.wrap.break_anywhere=true;
@@ -983,8 +984,8 @@ mod management_table_type_roles_tests {
             DataValueContext::ReceptionTotal
         ] {
             let size=match context {
-                DataValueContext::Table|DataValueContext::Form
-                |DataValueContext::CompactCard=>FONT_BODY,
+                DataValueContext::Table=>16.0,
+                DataValueContext::Form|DataValueContext::CompactCard=>FONT_BODY,
                 DataValueContext::Reception=>FONT_RECEPTION_RECIPIENT_TEXT,
                 DataValueContext::Summary=>FONT_SECTION_HEADING,
                 DataValueContext::CompactCaption=>FONT_FIELD_LABEL,
@@ -1098,9 +1099,59 @@ mod management_table_type_roles_tests {
         }
         assert_eq!(
             data_value_font(DataValueKind::Money,DataValueContext::Table),
-            FontId::monospace(FONT_BODY)
+            FontId::monospace(16.0)
         );
-        assert_eq!(management_table_money_font(),FontId::monospace(FONT_BODY));
+        assert_eq!(management_table_money_font(),FontId::monospace(16.0));
+    }
+
+    #[test]
+    fn actual_table_galleys_use_sixteen_without_enlarging_form_controls(){
+        let ctx=crate::ui_test_support::test_context();
+        let _=ctx.run(Default::default(),|ctx|{
+            egui::CentralPanel::default().show(ctx,|ui|{
+                let row=management_table_cell_galley(ui,"팔렬고등학교",ManagementTableCellRole::Text);
+                let money=management_table_cell_galley(ui,"999,999,999원",ManagementTableCellRole::Money);
+                let quantity=management_table_cell_galley(ui,"30개",ManagementTableCellRole::Quantity);
+                let header=management_table_header_galley(ui,"청구금액");
+                let wrapped=freight_table_wrapped_galley_with_color(ui,"품목",150.0,Color32::WHITE);
+                let edit="팔렬고등학교".to_owned();
+                let inline=registry_input_galley(ui,&edit,160.0);
+                for (galley,expected) in [
+                    (row,FontId::proportional(16.0)),(money,FontId::monospace(16.0)),
+                    (quantity,FontId::monospace(16.0)),(header,FontId::new(16.0,FontFamily::Name(EMPHASIS_FAMILY.into()))),
+                    (wrapped,FontId::proportional(16.0)),(inline,FontId::proportional(16.0)),
+                ]{
+                    assert!(galley.job.sections.iter().all(|section|section.format.font_id==expected),"{:?}",galley.job);
+                }
+                let form=management_control_text_galley(ui,"폼",Color32::WHITE);
+                assert_eq!(form.job.sections[0].format.font_id,FontId::proportional(14.0));
+            });
+        });
+    }
+    #[test]
+    fn largest_nine_digit_amount_fits_the_product_table_at_sixteen(){
+        let ctx=crate::ui_test_support::test_context();
+        let shown="999,999,999";
+        let out=ctx.run(Default::default(),|ctx|{
+            egui::CentralPanel::default().show(ctx,|ui|{
+                let width=crate::theme::PRODUCT_TABLE_PRICE_WIDTH;
+                let (read,_)=ui.allocate_exact_size(egui::vec2(width,42.0),egui::Sense::hover());
+                let (edit,_)=ui.allocate_exact_size(egui::vec2(width,42.0),egui::Sense::hover());
+                let clip=ui.clip_rect();
+                crate::table::worksheet_money_text(ui,read,"999,999,999원",TextState::Normal);
+                let mut amount=shown.to_owned();
+                crate::table::worksheet_money_cell(ui,"largest-price",edit,clip,true,|editor|{
+                    crate::table::worksheet_money_field(editor,&mut amount)
+                });
+                assert_eq!(amount,shown);
+            });
+        });
+        for caption in ["999,999,999원",shown,"원"]{
+            let galleys=crate::ui_test_support::painted_text_rects(&out,caption);
+            assert!(!galleys.is_empty(),"missing {caption}");
+            assert!(galleys.iter().any(|(bounds,clip)|bounds.left()>=clip.left()-0.5&&bounds.right()<=clip.right()+0.5),
+                "clipped {caption}: {galleys:?}");
+        }
     }
 
     #[test]
@@ -1171,7 +1222,8 @@ mod management_table_type_roles_tests {
         assert_eq!(management_table_cell_color(ManagementTableCellRole::Quantity),text_ink(TextRole::Value,TextState::Normal));
         assert_eq!(management_table_cell_color(ManagementTableCellRole::RowTotal),text_ink(TextRole::Value,TextState::Normal));
         assert_eq!(management_table_cell_color(ManagementTableCellRole::Category),text_ink(TextRole::Label,TextState::Normal));
-        assert_eq!(management_table_money_font(),data_value_font(DataValueKind::Money,DataValueContext::Form));
+        assert_eq!(management_table_money_font(),data_value_font(DataValueKind::Money,DataValueContext::Table));
+        assert_eq!(data_value_font(DataValueKind::Money,DataValueContext::Form),FontId::monospace(14.0));
     }
 }
 

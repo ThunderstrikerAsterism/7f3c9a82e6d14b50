@@ -1917,7 +1917,7 @@ impl ProductManager {
                                                             }
                                                             crate::floating_notice::sized_text_caret(
                                                                 inputs,"products.price",&response,
-                                                                &entry.input,typography::data_value_font(typography::DataValueKind::Money,typography::DataValueContext::Form),
+                                                                &entry.input,typography::management_table_money_font(),
                                                                 false,8.0
                                                             );
                                                             // Excel-style cell editing: blur commits
@@ -3874,7 +3874,7 @@ mod tests {
             egui::pos2(0.0,0.0),egui::pos2(900.0,900.0)
         );
         let (editor,clip)=crate::table::money_editor_rects(cell,viewport);
-        assert_eq!(editor.width(),crate::input::FieldKind::Money.preferred_width());
+        assert_eq!(editor.width(),theme::WORKSHEET_MONEY_EDITOR_WIDTH);
         assert_eq!(editor.left()-cell.left(),2.0);
         assert_eq!(cell.right()-editor.right(),2.0);
         assert_eq!(editor.height(),36.0);
@@ -4027,7 +4027,7 @@ mod tests {
             "normal and edit mode won units must share the exact x coordinate");
         assert_eq!(editor.center().y,cell.center().y,
             "editable numbers and read-only amounts must share vertical center");
-        assert_eq!(typography::data_value_font(typography::DataValueKind::Money,typography::DataValueContext::Form),
+        assert_eq!(typography::data_value_font(typography::DataValueKind::Money,typography::DataValueContext::Table),
             typography::management_table_money_font());
         let source=include_str!("product_manager.rs");
         let table=source.split("let selected_variant=variants.iter().find(")

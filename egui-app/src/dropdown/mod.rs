@@ -81,6 +81,17 @@ pub(crate) fn management_dropdown<'a>(
     let label=label.into();
     management_dropdown_inner(ui,label.label,label.label,width,enabled,false,None,None,label.placeholder,(None,false),options)
 }
+/// A review accent changes the shared trigger's persistent surface only.
+pub(crate) fn management_dropdown_with_emphasis(
+    ui:&mut Ui,label:&str,width:f32,enabled:bool,emphasis:Option<crate::highlight::Role>,
+    options:impl FnOnce(&mut Ui),
+)->Response{
+    ui.scope(|ui|{
+        // Keep the selected review cue visible even when this menu is read-only.
+        if emphasis.is_some(){ui.visuals_mut().disabled_alpha=1.0;}
+        management_dropdown_inner(ui,label,label,width,enabled,false,None,None,false,(emphasis,false),options)
+    }).inner
+}
 /// Same management dropdown master, with an optional colored status mark.
 /// This only changes the glyph painting; popup placement, hover and row
 /// selection remain owned by the shared management dropdown.

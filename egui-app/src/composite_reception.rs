@@ -96,9 +96,8 @@ pub(crate) fn delivery_contact_row<'a,R>(
     worksheet_labeled_grid_row(ui,label,theme::RECIPIENT_LABEL_WIDTH,|line|{
         let number_width=theme::RECIPIENT_CONTACT_NUMBER_WIDTH;
         // Draft, confirmed and one-touch preview keep the same contact columns.
-        let required_gutter=theme::SPACE_12;
-        let mobile_width=theme::RECIPIENT_MOBILE_LABEL_WIDTH+required_gutter;
-        let phone_width=theme::RECIPIENT_PHONE_LABEL_WIDTH+required_gutter;
+        let [mobile_width,phone_width]=["휴대폰","전화"].map(|caption|
+            crate::popup::measured_form_label_width(line.ctx(),[caption],true));
         let contacts=worksheet_inline_labeled_width(mobile_width,number_width)
             +worksheet_inline_labeled_width(phone_width,number_width)
             +2.0*theme::RECIPIENT_PHONE_COLUMN_GAP;
@@ -128,7 +127,7 @@ use serde_json::Value as Party;
 pub(crate) fn sender_fields(ui:&mut Ui,value:&mut Party,base:&mut String,parts:&mut Option<String>,
     source:&str,editing:bool,editable:bool,parcel:bool,available:bool,custom:bool)
     ->(Option<Party>,bool,bool,bool){
-        use crate::popup::{worksheet_labeled_grid,worksheet_labeled_grid_row};
+        use crate::popup::{worksheet_labeled_grid_with_gap,worksheet_labeled_grid_row};
         let mut search=false;
         let mut save=None;
         let enabled=editing&&editable;
@@ -138,7 +137,7 @@ pub(crate) fn sender_fields(ui:&mut Ui,value:&mut Party,base:&mut String,parts:&
         let gap=theme::RECIPIENT_LABEL_GAP;
         let contact_missing=||crate::input::contact_pair_missing(value["phone"].as_str().unwrap_or_default(),value["mobile"].as_str().unwrap_or_default());
         let required=parcel.then(||contact_missing()).filter(|_|enabled);
-        worksheet_labeled_grid(ui,w,|body|{
+        worksheet_labeled_grid_with_gap(ui,w,theme::RECIPIENT_LABEL_GAP,|body|{
             delivery_contact_row(body,"sender-contact-row","이름",required,|line,index,width|{
                 let key=match index{0=>"name",2=>"mobile",_=>"phone"};
                 let mut text=value[key].as_str().unwrap_or_default().to_owned();
@@ -207,7 +206,7 @@ pub(crate) fn reception_recipient_fields_with_search(
     ui:&mut Ui,name:&mut String,address:&mut String,mobile:&mut String,phone:&mut String,note:&mut String,
     active:impl Into<crate::highlight::FieldHighlights<5>>,binding:Option<(Option<(String,String)>,bool)>,
 )->([Response;5],bool,bool){
-    use crate::popup::{worksheet_labeled_grid,worksheet_labeled_grid_row};
+    use crate::popup::{worksheet_labeled_grid_with_gap,worksheet_labeled_grid_row};
     let (parts,enabled)=binding.unwrap_or_default();
     let (mut base,mut detail)=parts.unwrap_or_else(||(address.clone(),String::new()));
     let active=active.into();
@@ -215,7 +214,7 @@ pub(crate) fn reception_recipient_fields_with_search(
     let mut search_clicked=false;
     let mut base_hovered=false;
     let label_width=delivery_party_label_width(ui);
-    let responses=worksheet_labeled_grid(ui,label_width,|fields|{
+    let responses=worksheet_labeled_grid_with_gap(ui,label_width,theme::RECIPIENT_LABEL_GAP,|fields|{
         let [name,mobile,phone]=delivery_contact_row(fields,"recipient-contact-row","이름",contact_required,|line,index,width|{
             let value=match index{0=>&mut *name,2=>&mut *mobile,_=>&mut *phone};
             let active=if matches!(index,2|3)&&contact_required==Some(true){active.without_required(index)}else{active};
@@ -224,10 +223,17 @@ pub(crate) fn reception_recipient_fields_with_search(
         worksheet_labeled_grid_row(fields,"기본주소",label_width,|line|{
             let button_width=theme::SETTINGS_DISPATCH_ADDRESS_SEARCH_WIDTH;
             let width=(line.available_width()-button_width-theme::RECIPIENT_LABEL_GAP).max(1.0);
-            let base_field=crate::input::reception_party_text_field(line,&mut base,width,false,false);
+            let review=crate::one_touch::recipient(line,1);
+            let role=active.states(1,review).resolve();
+            let base_field=if review{
+                let edit=reception_recipient_emphasis(line,&mut base,width,false,role,false);
+                allocate_singleline_field(line,Vec2::new(width,theme::INPUT_HEIGHT),edit.interactive(false),None)
+            }else{
+                crate::input::reception_party_text_field(line,&mut base,width,false,false)
+            };
             // The base text is read-only, but still owns the source link.
             base_hovered=!base.trim().is_empty()&&base_field.contains_pointer();
-            if let Some(role)=active.states(1,false).resolve(){
+            if let Some(role)=role{
                 crate::highlight::field_outline(line,base_field.rect,role);
             }
             search_clicked=crate::button::action_with_min_width(line,"주소 검색",theme::ButtonRole::Standard,enabled,button_width).clicked();
@@ -315,7 +321,7 @@ pub(crate) fn reception_item_row_with_vat(
     active: impl Into<crate::highlight::FieldHighlights<3>>,editable:bool,remove_slot:bool,
     vat:Option<ReceptionLineVat<'_>>,
 ) -> ReceptionItemCells {
-    reception_item_row_inner(ui,name,quantity,amount,active,editable,remove_slot,vat,None)
+    reception_item_row_inner(ui,name,Some(quantity),amount,active,editable,remove_slot,vat,None)
 }
 
 #[derive(Clone,Copy,Default)]
@@ -334,10 +340,10 @@ pub(crate) fn reception_item_money_row(
 )->ReceptionItemCells{
     let supply=values.supply.map(crate::display_format::display_won)
         .unwrap_or_else(||RECEPTION_MONEY_PENDING.to_owned());
-    reception_item_row_inner(ui,name,quantity,&supply,active,editable,remove_slot,None,Some(values))
+    reception_item_row_inner(ui,name,Some(quantity),&supply,active,editable,remove_slot,None,Some(values))
 }
 fn reception_item_row_inner(
-    ui:&mut Ui,name:&str,quantity:&str,amount:&str,
+    ui:&mut Ui,name:&str,quantity:Option<&str>,amount:&str,
     active:impl Into<crate::highlight::FieldHighlights<3>>,editable:bool,remove_slot:bool,
     vat:Option<ReceptionLineVat<'_>>,money:Option<ReceptionLineMoney>,
 )->ReceptionItemCells{
@@ -346,13 +352,16 @@ fn reception_item_row_inner(
     let rect=geometry.rect;
     let cells=geometry.cells;
     let mut item_overflow=[false;3];
+    let stage=crate::one_touch::stage(ui);
+    let freight=quantity.is_none();
     let roles: [Option<crate::highlight::Role>;3]=std::array::from_fn(|index|{
-        active.role(index,crate::one_touch::stage(ui).item(index)).or_else(||
+        if freight && index==1{return None;}
+        active.role(index,if freight{stage.freight()}else{stage.item(index)}).or_else(||
             (editable && ui.is_enabled() && !active.editor_owns(index)
                 && ui.rect_contains_pointer(cells[index]))
                 .then_some(crate::highlight::Role::Hover))
     });
-    for (index,text) in [name,quantity,amount].into_iter().enumerate(){
+    for (index,text) in [name,quantity.unwrap_or_default(),amount].into_iter().enumerate(){
         let role=roles[index];
         if let Some(role)=role{crate::highlight::field_background(ui,cells[index],role,false);}
         let ink=role.and_then(|role|crate::highlight::palette(role).ink);
@@ -368,7 +377,7 @@ fn reception_item_row_inner(
         egui::CursorIcon::PointingHand,item_overflow[0],name);
     let quantity=crate::table::editable_cell_hit(ui,cells[1],
         ui.make_persistent_id(("item-cell",row_id,1)),editable,
-        egui::CursorIcon::Text,item_overflow[1],quantity);
+        egui::CursorIcon::Text,item_overflow[1],quantity.unwrap_or_default());
     let amount=crate::table::editable_cell_hit(ui,cells[2],
         ui.make_persistent_id(("item-cell",row_id,2)),editable,
         egui::CursorIcon::Text,item_overflow[2],amount);
@@ -390,11 +399,12 @@ fn reception_item_row_inner(
     for (name,response) in [("item product",&product),("item quantity",&quantity),("item amount",&amount)]{
         crate::ui_test_support::record(name,response.rect);
     }
+    let mark_freight_amount=freight&&stage.freight();
     if let Some(cell)=geometry.charge{
-        crate::table::reception_charge_value(ui,cell,money.and_then(|line|line.charge).or_else(||vat.and_then(|line|line.charge)));
+        crate::table::reception_charge_value(ui,cell,money.and_then(|line|line.charge).or_else(||vat.and_then(|line|line.charge)),mark_freight_amount);
     }
     if let (Some(values),Some(cell))=(money,geometry.vat){
-        crate::table::reception_charge_value(ui,cell,values.vat);
+        crate::table::reception_charge_value(ui,cell,values.vat,mark_freight_amount);
     }
     let vat_changed=vat.zip(geometry.vat).and_then(|(vat,cell)|{
         let mut included=vat.included?;
@@ -413,7 +423,7 @@ pub(crate) fn reception_freight_table_row(
     let amount=amount.map(crate::display_format::display_won)
         .unwrap_or_else(||RECEPTION_MONEY_PENDING.to_owned());
     let active=crate::highlight::FieldHighlights::new([false;3],[false;3],[false,false,editing]);
-    let cells=reception_item_row_with_vat(ui,"운임","",&amount,active,false,remove_slot,Some(vat));
+    let cells=reception_item_row_inner(ui,"운임",None,&amount,active,false,remove_slot,Some(vat),None);
     let hit=crate::table::editable_cell_hit(ui,cells.amount.rect,
         ui.make_persistent_id(("reception-freight-table-edit",vat.id)),editable,
         egui::CursorIcon::Text,false,&amount);
@@ -435,9 +445,9 @@ pub(crate) fn reception_freight_money_row_with_requirement(
     ui:&mut Ui,id:&str,values:ReceptionLineMoney,editable:bool,editing:bool,remove_slot:bool,required:bool,
 )->Response{
     let active=crate::highlight::FieldHighlights::new([false;3],[false,false,required],[false,false,editing]);
-    let cells=reception_item_money_row(ui,"운임","",values,active,false,remove_slot);
     let text=values.supply.map(crate::display_format::display_won)
         .unwrap_or_else(||RECEPTION_MONEY_PENDING.to_owned());
+    let cells=reception_item_row_inner(ui,"운임",None,&text,active,false,remove_slot,None,Some(values));
     let hit=crate::table::editable_cell_hit(ui,cells.amount.rect,
         ui.make_persistent_id(("reception-freight-table-edit",id)),editable,egui::CursorIcon::Text,false,&text);
     crate::one_touch::reveal_target(ui,crate::one_touch::Stage::Freight,hit.rect);
@@ -449,7 +459,7 @@ pub(crate) fn reception_freight_money_row_with_requirement(
     hit
 }
 
-const RECEPTION_CARRIER_LABEL:&str="운임 결제";
+const RECEPTION_CARRIER_LABEL:&str="운임 구분";
 pub(crate) fn reception_carrier_grid<R>(ui:&mut Ui,contents:impl FnOnce(&mut Ui)->R)->R{
     reception_delivery_grid_with_freight_labels(ui,[RECEPTION_CARRIER_LABEL],contents)
 }
@@ -739,15 +749,24 @@ pub fn reception_item_origin_action_editable(ui:&mut Ui,dispatch_origin:Option<&
             crate::ui_test_support::record("dispatch button",response.rect);
             response
         };
+        let read_origin=|ui:&mut Ui,label:&str,selected:bool|{
+            let emphasis=crate::highlight::freight_role(false,selected&&crate::one_touch::stage(ui).freight());
+            let response=ui.label(typography::caption(label));
+            if let Some(role)=emphasis{
+                let bounds=crate::one_touch::value_rect(response.rect,ui.clip_rect());
+                crate::highlight::field_outline(ui,bounds,role);
+            }
+            response
+        };
         if choices.is_empty()||(!editable&&historical){
-            let response=row.label(typography::caption(caption.as_deref().unwrap_or("등록된 출고지 없음")));
+            let response=read_origin(row,caption.as_deref().unwrap_or("등록된 출고지 없음"),caption.is_some());
             #[cfg(test)]
             crate::ui_test_support::record("dispatch value",response.rect);
             let _=response;
         }else if choices.len()==1&&!historical{
             let (id,label)=&choices[0];
             if selected_is_available{
-                let response=row.label(typography::caption(label));
+                let response=read_origin(row,label,true);
                 #[cfg(test)]
                 crate::ui_test_support::record("dispatch value",response.rect);
                 let _=response;
@@ -764,7 +783,8 @@ pub fn reception_item_origin_action_editable(ui:&mut Ui,dispatch_origin:Option<&
         }else{
             let mut next=known.unwrap_or_default().to_owned();
             let width=row.available_width().min(160.0).max(1.0);
-            let response=crate::dropdown::management_dropdown(row,caption.as_deref().unwrap_or("출고지 선택"),width,editable,|menu|{
+            let emphasis=crate::highlight::freight_role(false,caption.is_some()&&crate::one_touch::stage(row).freight());
+            let response=crate::dropdown::management_dropdown_with_emphasis(row,caption.as_deref().unwrap_or("출고지 선택"),width,editable,emphasis,|menu|{
                 for (id,name) in &choices{
                     crate::dropdown::management_dropdown_option(menu,&mut next,id.clone(),name);
                 }
@@ -844,6 +864,70 @@ mod delivery_layout_tests{
         }
     }
     #[test]
+    fn review_marks_base_address_selected_origin_and_freight_amounts_but_not_quantity(){
+        use crate::one_touch::Stage;
+        use crate::highlight::Role;
+        let ctx=test_context();
+        let screen=Rect::from_min_size(egui::Pos2::ZERO,Vec2::new(1000.0,680.0));
+        let locations=json!([
+            {"id":"FACTORY","name":"공장","mode":"REQUEST"},
+            {"id":"STORE","name":"매장","mode":"DIRECT"},
+            {"id":"EAST","name":"동부 창고","mode":"DIRECT"}
+        ]);
+        let render=|stage:Stage,count:usize|{
+            crate::display_format::publish_dispatch_labels(&ctx,&json!({"dispatchLocations":&locations.as_array().unwrap()[..count]}));
+            let mut quantities=Vec::new();
+            let output=ctx.run(RawInput{screen_rect:Some(screen),..Default::default()},|ctx|{
+                crate::one_touch::set(ctx,stage,true);
+                CentralPanel::default().show(ctx,|ui|{
+                    TRACE.with(|t|*t.borrow_mut()=Some(Vec::new()));
+                    reception_recipient_fields_with_search(ui,&mut "수취인".into(),&mut "가상로 12".into(),
+                        &mut "010-1111-2222".into(),&mut "010-3333-4444".into(),&mut String::new(),[false;5],
+                        Some((Some(("가상로 12".into(),"2층".into())),false)));
+                    reception_item_origin_action_editable(ui,Some("FACTORY"),false,None);
+                    reception_item_money_row(ui,"품목 테스트","2개",
+                        ReceptionLineMoney{supply:Some(31_001),vat:Some(3_100),charge:Some(34_101)},[false;3],false,false);
+                    reception_freight_money_row(ui,"recipient",ReceptionLineMoney{
+                        supply:Some(12_001),vat:Some(1_200),charge:Some(13_201)
+                    },false,false,false);
+                    quantities=TRACE.with(|t|t.borrow_mut().take().unwrap()).into_iter()
+                        .filter_map(|(name,rect)|(name=="item quantity").then_some(rect)).collect();
+                });
+            });
+            (output,quantities)
+        };
+        fn collect_review_frames(shape:&egui::Shape,color:egui::Color32,clip:Rect,frames:&mut Vec<Rect>){
+            match shape{
+                egui::Shape::Rect(rect) if rect.stroke.width>0.0
+                    && rect.stroke.color==color=>{
+                    if rect.rect.intersects(clip){frames.push(rect.rect);}
+                }
+                egui::Shape::Vec(shapes)=>for shape in shapes{collect_review_frames(shape,color,clip,frames);},
+                _=>{}
+            }
+        }
+        let stroke=crate::highlight::palette(Role::RequiredReview).stroke.unwrap().color;
+        for (stage,count) in [(Stage::Review,1),(Stage::Review,2),(Stage::Review,3),(Stage::Freight,2),(Stage::None,2)]{
+            let (output,qty)=render(stage,count);
+            let mut frames=Vec::new();
+            for shape in &output.shapes{collect_review_frames(&shape.shape,stroke,shape.clip_rect,&mut frames);}
+            let marked=|label:&str|{
+                let pos=painted_text_rects(&output,label)[0].0.center();
+                frames.iter().any(|frame|frame.contains(pos))
+            };
+            assert_eq!(qty.len(),2);
+            assert_eq!(marked("가상로 12"),stage!=Stage::None,"{stage:?}");
+            assert_eq!(marked("공장"),stage!=Stage::None,"selected origin, {stage:?}, {count} choices: {frames:?}");
+            if count==2{assert!(!marked("매장"));}
+            assert!(!frames.iter().any(|frame|frame.contains(qty[1].center())),"freight has no quantity");
+            for label in ["12,001","1,200","13,201"]{
+                assert_eq!(marked(label),stage!=Stage::None,"freight amount {label} in {stage:?}");
+            }
+            assert!(!marked("3,100")&&!marked("34,101"),"product cells keep their own review rules");
+        }
+    }
+
+    #[test]
     fn reception_item_and_freight_money_use_identical_pending_glyphs(){
         use crate::ui_test_support::{painted_text_rects,test_context};
         let ctx=test_context();
@@ -913,8 +997,17 @@ mod delivery_layout_tests{
                     let rule=rules.iter().filter(|rule|(rule.height()-theme::INPUT_HEIGHT).abs()<1.0
                         &&rule.center().x<input.center().x)
                         .max_by(|a,b|a.center().x.total_cmp(&b.center().x)).expect("contact divider");
-                    assert!(input.left()-rule.right()>=theme::SOFT_DIVIDER_WIDTH,
-                        "{width} sender={sender}, {text}: divider {rule:?}, input {input:?}");
+                    let contact_label=labels.iter().filter(|label|label.right()<=rule.left())
+                        .max_by(|a,b|a.right().total_cmp(&b.right())).expect("contact caption");
+                    let right_gap=input.left()-rule.right();
+                    let left_gap=rule.left()-contact_label.right();
+                    assert!(right_gap>=theme::SOFT_DIVIDER_WIDTH&&(right_gap-left_gap).abs()<=1.0,
+                        "{width} sender={sender}, {text}: divider {rule:?}, input {input:?}, label {contact_label:?}");
+                    let name_ink=painted_text_rects(&drawn,"팔렬고등학교")[0].0.center();
+                    let name_input=traced.iter().filter(|entry|entry.role=="input"&&entry.rect.contains(name_ink))
+                        .min_by(|a,b|a.rect.area().total_cmp(&b.rect.area())).expect("name input").rect;
+                    assert!((name_input.left()-main.right()-right_gap).abs()<=1.0,
+                        "{width} sender={sender}, name and phone divider gaps disagree");
                 }
                 for text in ["팔렬고등학교","010-1111-2222","010-3333-4444","휴대폰","전화","기본주소","상세주소",if sender{"적용 기준"}else{"메시지"}]{
                     let rects=painted_text_rects(&drawn,text);

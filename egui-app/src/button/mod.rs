@@ -701,7 +701,13 @@ fn bordered_choice(
          .small().min_size(Vec2::new(min_width,theme::JOINED_SELECTOR_OUTER_HEIGHT))
          .corner_radius(corners);
         if effective_enabled{crate::highlight::action_widget(ui,fill,stroke,(false,emphasis));}
-        else{button=button.fill(fill).stroke(stroke);}
+        else{
+            let (fill,stroke)=crate::highlight::persistent_surface(fill,stroke,emphasis);
+            button=button.fill(fill).stroke(stroke);
+            // A read-only selection still carries the active review signal.
+            // Disable input, not the review frame's contrast.
+            if emphasis.is_some(){ui.visuals_mut().disabled_alpha=1.0;}
+        }
         ui.add_enabled(editable,button)
     }).inner;
     #[cfg(test)]

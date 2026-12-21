@@ -4684,9 +4684,9 @@ mod shared_composite_layout_contract_tests{
                 let (first,second)=crate::navigation::compact_date_range_rows(ui,390.0,350.0);
                 assert!((first.right()-second.right()).abs()<0.5);
                 assert!((second.top()-first.bottom()-theme::SPACE_8).abs()<0.5);
-                let cell=Rect::from_min_size(egui::pos2(20.0,100.0),Vec2::new(116.0,42.0));
+                let cell=Rect::from_min_size(egui::pos2(20.0,100.0),Vec2::new(theme::PRODUCT_TABLE_PRICE_WIDTH,42.0));
                 let (editor,clip)=crate::table::money_editor_rects(cell,ui.clip_rect());
-                assert_eq!(editor.width(),112.0);
+                assert_eq!(editor.width(),theme::WORKSHEET_MONEY_EDITOR_WIDTH);
                 assert_eq!(editor.height(),36.0);
                 assert_eq!(editor.center(),cell.center());
                 assert_eq!(clip,cell.intersect(ui.clip_rect()));
@@ -4694,8 +4694,8 @@ mod shared_composite_layout_contract_tests{
                 let (fee,fee_clip)=crate::table::money_editor_rects(freight,ui.clip_rect());
                 assert_eq!(fee.size(),editor.size());
                 assert_eq!(fee.center(),freight.center());
-                assert_eq!(fee.left()-freight.left(),14.0);
-                assert_eq!(freight.right()-fee.right(),14.0);
+                assert_eq!(fee.left()-freight.left(),4.0);
+                assert_eq!(freight.right()-fee.right(),4.0);
                 assert_eq!(fee_clip,freight.intersect(ui.clip_rect()));
             });
         });
