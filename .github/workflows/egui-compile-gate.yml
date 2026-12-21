@@ -624,7 +624,8 @@ jobs:
         env:
           CARGO_TARGET_DIR: ${{ env.LCI_EGUI_TARGET || format('{0}/egui-app/target', github.workspace) }}
         with:
-          full: 'true'
+          # Routine pushes keep workbook regressions; measure large datasets only at explicit checkpoints.
+          full: ${{ (github.event.forced != true && (contains(github.event.head_commit.message, '[ci checkpoint]') || contains(github.event.head_commit.message, '[release checkpoint]'))) && 'true' || 'false' }}
       - name: Test real app Rust / SQLite persistence on Windows
         if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' && (steps.compile_source.outcome == 'success' || steps.compile_source.outcome == 'failure') }}
         id: native_sqlite
