@@ -380,7 +380,6 @@ pub(crate) fn workflow_details<R>(
         row.vertical(|details|{
             details.apply_shared_width(crate::ui_layout::geometry::CardWidthPolicy::Fixed,width);
             crate::ui_layout::apply_spacing_role(details,crate::ui_layout::SpacingRole::WorkflowDetail);
-            details.label(typography::caption("수취인 및 품목"));
             body(details)
         }).inner
     }).inner;
@@ -559,6 +558,25 @@ fn workflow_shipment_hover(ui:&Ui,response:&Response,chosen:bool,previewed:bool)
 #[cfg(test)]
 mod compact_card_rendering_tests{
     use super::*;
+
+    #[test]
+    fn workflow_details_start_with_the_shipment_not_a_spacer_or_caption(){
+        use crate::ui_test_support::{painted_text_rects,test_context};
+        let ctx=test_context();
+        let mut inset=0.0;
+        let output=ctx.run(egui::RawInput::default(),|ctx|{
+            egui::CentralPanel::default().show(ctx,|ui|{
+                let top=ui.cursor().top();
+                workflow_details(ui,|details|{
+                    inset=details.cursor().top()-top;
+                    details.label(typography::table_cell("합성 수취인"));
+                });
+            });
+        });
+        assert!(painted_text_rects(&output,"수취인 및 품목").is_empty());
+        assert_eq!(painted_text_rects(&output,"합성 수취인").len(),1);
+        assert!((inset-theme::WORKFLOW_CARD_PADDING_Y).abs()<=0.5,"unexpected title slot: {inset}");
+    }
     #[test]
     fn dealer_unconfirmed_is_empty_and_order_review_activates_first_lamp(){
         let empty=(egui::Color32::TRANSPARENT,egui::Color32::from_gray(124));

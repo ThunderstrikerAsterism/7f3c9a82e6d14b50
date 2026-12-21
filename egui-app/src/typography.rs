@@ -792,19 +792,15 @@ pub fn floating_notice_text(text:&str)->RichText{
 }
 
 pub fn review_title(text:&str,tone:crate::theme::ReviewTone)->RichText{
-    use crate::theme::ReviewTone;
-    let title = body(text).strong().color(tone.review_card_palette().2);
-    match tone {
-        ReviewTone::Action | ReviewTone::Info => title.size(FONT_FLOATING_NOTICE),
-        _ => title,
-    }
+    form_control_label(text).strong().color(tone.review_card_palette().2)
 }
 pub fn review_detail(text:&str,tone:crate::theme::ReviewTone)->RichText{
     use crate::theme::ReviewTone;
-    match tone {
-        ReviewTone::Action | ReviewTone::Info => body(text).color(tone.review_card_palette().3),
-        _ => caption(text).color(tone.detail_color()),
-    }
+    let ink=match tone{
+        ReviewTone::Action|ReviewTone::Info=>tone.review_card_palette().3,
+        _=>tone.detail_color(),
+    };
+    form_control_label(text).color(ink)
 }
 
 #[cfg(test)]

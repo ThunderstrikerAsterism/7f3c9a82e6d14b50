@@ -247,7 +247,7 @@ pub(crate) fn review_address_candidate(ui: &mut Ui, postcode:&str, title: &str, 
 }
 
 pub(crate) fn review_address_lead(ui: &mut Ui, tone: ReviewTone, title: &str, reason: &str) {
-    ui.add(egui::Label::new(typography::review_title(title,tone).size(20.0)).wrap());
+    ui.add(egui::Label::new(typography::review_title(title,tone)).wrap());
     review_detail_line(ui,tone,reason);
 }
 

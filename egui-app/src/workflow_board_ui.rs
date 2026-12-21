@@ -384,13 +384,9 @@ fn group_frame(
             BundleAction::Manage=>Event::ManageGroup(group.id.clone()),
             BundleAction::Delete=>Event::DeleteGroup(group.id.clone()),
         });
-        let vat=if group.vat_included>0 && group.vat_excluded>0{
-            "부가세 일부 포함"
-        }else if group.vat_included>0{
-            "부가세 포함"
-        }else{"부가세 별도"};
+        let vat=crate::workflow_board::shipment_vat_label(&group.shipments);
         crate::composite_workflow::workflow_summary(ui,summary,&group.id,group.shipments.len(),
-            group.total,(group.vat_included>0).then_some(vat),in_preview,stage_emphasis && group.step>=3);
+            group.total,(vat!="부가세 별도").then_some(vat),in_preview,stage_emphasis && group.step>=3);
         let (advance_clicked,stage_hovered,undo_clicked)=crate::composite_workflow::workflow_action_line(
             ui,bottom,&group.id,Some(group.stage_validity),
             Some(if group.is_direct_shipment() && group.step>=2{"처리완료"}
@@ -1019,12 +1015,15 @@ mod shipment_list_tests {
         let group=GroupRow{
             id:"group-synthetic".into(),created_at:String::new(),dealer_name:"합성 거래처".into(),
             source_id:String::new(),source_number:None,dealer_id:String::new(),transferred:false,
-            step:0,stage_validity:[false;4],needs_notice:false,total:None,vat_included:0,vat_excluded:0,
+            step:0,stage_validity:[false;4],needs_notice:false,total:Some(4_161_500),
             shipments:vec![ShipmentRow{
                 id:"shipment-synthetic".into(),order_id:"order-synthetic".into(),recipient_id:"recipient-synthetic".into(),
                 transferred:false,recipient_name:"합성 수취인".into(),completed_step:Some(0),paid:None,
                 products:vec!["합성 상품 × 1".into()],source_raw:"합성 주문".into(),
-                recipient:json!({"id":"recipient-synthetic"}),remote:None,display_charges:HashMap::new(),
+                // Mixed line-level treatment can exist even for one shipment
+                // whose recipient-level VAT flag is false.
+                recipient:json!({"id":"recipient-synthetic","_vatCoverage":"MIXED","vatOverride":false}),
+                remote:None,display_charges:HashMap::new(),
                 freight_editing_blocked:false,freight_exempt:false,collect:false,shipment_count:1,order_total:None,
             }],
             automatic_text:None,copy_greeting:None,automatic_text_with_links:None,automatic_error:None,
@@ -1102,6 +1101,11 @@ mod shipment_list_tests {
                         };
                     });
                 });
+                if case<2{
+                    let vat=crate::ui_test_support::painted_text_rects(&output,"부가세 일부 포함");
+                    assert_eq!(vat.len(),1,"single mixed shipment must show its VAT label");
+                    assert!(vat[0].1.expand(0.5).contains_rect(vat[0].0),"mixed VAT label clipped");
+                }
                 let expected=match case{
                     2|4|5=>Some("분석 결과 대기"),
                     3=>Some("합성 수취인"),

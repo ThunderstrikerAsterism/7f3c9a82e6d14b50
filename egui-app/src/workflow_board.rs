@@ -36,6 +36,28 @@ impl ShipmentRow{
         self.recipient["_editPermissions"][kind].as_bool().unwrap_or(false)
     }
 }
+/// Use the native line-level coverage for both cards and the order footer.
+pub(crate) fn shipment_vat_label<'a>(shipments:impl IntoIterator<Item=&'a ShipmentRow>)->&'static str{
+    let (mut included,mut excluded)=(false,false);
+    for row in shipments{
+        match row.recipient["_vatCoverage"].as_str(){
+            Some("MIXED")=>{included=true;excluded=true;}
+            Some("ALL")=>included=true,
+            Some("NONE")=>excluded=true,
+            _=>if crate::gateway::rules::vat_applies(&Value::Null,&row.recipient){
+                included=true;
+            }else{
+                excluded=true;
+            },
+        }
+    }
+    match (included,excluded){
+        (true,true)=>"부가세 일부 포함",
+        (true,false)=>"부가세 포함",
+        _=>"부가세 별도",
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct GroupRow {
     pub id: String,
@@ -49,8 +71,6 @@ pub struct GroupRow {
     pub stage_validity: [bool;4],
     pub needs_notice: bool,
     pub total: Option<i64>,
-    pub vat_included: usize,
-    pub vat_excluded: usize,
     pub shipments: Vec<ShipmentRow>,
     pub automatic_text: Option<String>,
     pub copy_greeting: Option<String>,
@@ -482,9 +502,6 @@ fn project_state(gateway:&dyn BandoGateway,state:&Value,scope:Option<&HashSet<St
                 order_total,
             });
         }
-        let vat_included=rows(field(native,"shipments")).iter()
-            .filter(|ship|field(ship,"vatIncluded")==&Value::Bool(true)).count();
-        let vat_excluded=rows(field(native,"shipments")).len()-vat_included;
         let step=field(native,"step").as_u64().unwrap_or(0).min(4) as usize;
         let wire=rows(field(field(&state,"settings"),"accounts")).iter()
             .map(|account|Ok(json!({
@@ -557,7 +574,6 @@ fn project_state(gateway:&dyn BandoGateway,state:&Value,scope:Option<&HashSet<St
                 native["stageValidity"].get(i).and_then(Value::as_bool).unwrap_or(i<step)),
             needs_notice:field(native,"needsNotice")==&Value::Bool(true),
             total:field(field(native,"totals"),"total").as_i64(),
-            vat_included,vat_excluded,
             shipments:display_shipments,
             automatic_text,automatic_text_with_links,automatic_error,automatic_phase,copy_greeting,
             automatic_payment_issues,automatic_signature,payment_copied,issues,
@@ -645,7 +661,7 @@ mod linked_recipient_selection_tests{
         GroupRow{
             id:id.into(),created_at:String::new(),dealer_name:String::new(),
             source_id:String::new(),source_number:None,dealer_id:String::new(),transferred:false,
-            step:0,stage_validity:[false;4],needs_notice:false,total:None,vat_included:0,vat_excluded:0,
+            step:0,stage_validity:[false;4],needs_notice:false,total:None,
             shipments,automatic_text:None,automatic_text_with_links:None,automatic_error:None,copy_greeting:None,
             automatic_phase:None,automatic_signature:None,payment_copied:false,
             automatic_payment_issues:vec![],issues:vec![],

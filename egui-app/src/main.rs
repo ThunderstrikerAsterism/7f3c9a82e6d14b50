@@ -9933,19 +9933,10 @@ fn vat_recipient_list_height(count:usize,work_area_height:f32)->f32{
                         pane,"발주서 합계",summary_rect.height(),
                         |_|{},
                         |body|{
-                            let mut included=false;
-                            let mut excluded=false;
-                            for row in board.groups.iter().flat_map(|g|g.shipments.iter())
-                                .filter(|row|row.order_id==ship.order_id){
-                                match row.recipient["_vatCoverage"].as_str(){
-                                    Some("MIXED")=>{included=true;excluded=true;}
-                                    Some("ALL")=>included=true,
-                                    Some("NONE")=>excluded=true,
-                                    _=>if gateway::rules::vat_applies(&serde_json::Value::Null,&row.recipient){included=true;}else{excluded=true;},
-                                }
-                            }
-                            let vat=if included && excluded{"부가세 일부 포함"}
-                            else if included{"부가세 포함"}else{"부가세 별도"};
+                            let vat=crate::workflow_board::shipment_vat_label(
+                                board.groups.iter().flat_map(|group|group.shipments.iter())
+                                    .filter(|row|row.order_id==ship.order_id)
+                            );
                             crate::composite_reception::reception_total_footer(
                                 body,ship.order_total,Some(ship.shipment_count),vat
                             );
@@ -15093,7 +15084,7 @@ mod reception_workflow_admission_integration_tests {
         workflow_board::BoardSnapshot{revision:Some(8),groups:vec![workflow_board::GroupRow{
             id:"group:draft-1".into(),created_at:String::new(),dealer_name:String::new(),
             source_id:String::new(),source_number:None,dealer_id:String::new(),transferred:false,step:1,
-            stage_validity:[true,false,false,false],needs_notice:false,total:None,vat_included:0,vat_excluded:0,shipments:vec![ship],
+            stage_validity:[true,false,false,false],needs_notice:false,total:None,shipments:vec![ship],
             automatic_text:None,automatic_text_with_links:None,automatic_error:None,automatic_phase:None,automatic_signature:None,copy_greeting:None,
             payment_copied:false,automatic_payment_issues:vec![],issues:vec![]
         }],..Default::default()}

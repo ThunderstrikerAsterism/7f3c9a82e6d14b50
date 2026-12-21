@@ -3555,7 +3555,7 @@ impl SettingsView{
                         let value=field(&self.draft,key);
                         let saved_path=field(settings(&self.source),key);
                         let draw_path=|slot:&mut Ui|{
-                            let text=if value.is_empty(){typography::caption(empty)}else{typography::body(&value)};
+                            let text=if value.is_empty(){typography::interview_hint(empty)}else{typography::form_control_label(&value)};
                             slot.add(crate::ui_primitives::truncated_label(text));
                         };
                         let mut draw_actions=|buttons:&mut Ui|{
@@ -3654,8 +3654,8 @@ impl SettingsView{
                 let status=crate::address_service::display_status();
                 let action=if updating{"업데이트 확인 중"}else{"설치 및 업데이트"};
                 let clicked=settings_layout::card_header(area,"주소 데이터 관리",None,Some((action,enabled)));
-                area.label(typography::body(&status));
-                area.label(typography::caption("설치 후 매일 첫 실행 시 업데이트를 확인합니다."));
+                area.label(typography::form_control_label(&status));
+                area.label(typography::interview_hint("설치 후 매일 첫 실행 시 업데이트를 확인합니다."));
                 if updating{area.ctx().request_repaint_after(std::time::Duration::from_millis(500));}
                 if clicked{
                     crate::floating_notice::dispatch_pointer(area.ctx(),"settings.action");
@@ -3663,18 +3663,13 @@ impl SettingsView{
                 }
             });
             card(stack.next(),"프로그램 정보",|area|{
-                let version=typography::body(concat!("v",env!("CARGO_PKG_VERSION")));
-                let build=match option_env!("BANDO_BUILD_ID"){
-                    Some(id)=>typography::body(id),
-                    None=>typography::caption("미지정"),
-                };
+                let version=concat!("v",env!("CARGO_PKG_VERSION"));
+                let build=option_env!("BANDO_BUILD_ID").unwrap_or("미지정");
                 let items=[("현재 버전",version),("빌드 ID",build)];
                 let preferred=crate::popup::measured_form_label_width(area.ctx(),items.iter().map(|(label,_)|*label),false);
                 crate::popup::measured_form_grid(area,preferred,60.0,|area|{
                     for (label,value) in items{
-                        crate::popup::modal_grid_row(area,label,|line|{
-                            line.add(crate::ui_primitives::truncated_label(value));
-                        });
+                        settings_layout::readonly_row(area,label,value);
                     }
                 });
             });

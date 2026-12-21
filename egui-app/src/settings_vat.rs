@@ -320,7 +320,7 @@ impl VatExample {
                 let label_width = (amount_cell.left() - bounds.left() - theme::SPACE_8).max(0.0);
                 crate::ui_layout::fixed_row(line, egui::vec2(label_width, height),
                     egui::Layout::right_to_left(egui::Align::Center), |label_slot| {
-                        label_slot.label(typography::body("고객에게 청구하는 총 금액"));
+                        label_slot.label(typography::form_control_label("고객에게 청구하는 총 금액"));
                     });
                 table::worksheet_money_text(line, amount_cell, &total, theme::TextState::Normal);
             });
@@ -548,7 +548,11 @@ mod tests {
                     assert_eq!(painted.len(), 1, "total must be painted once: {expected}");
                     let (text, clip) = painted[0];
                     assert!(clip.expand(0.5).contains_rect(text), "total was clipped: {text:?} in {clip:?}");
-                    let label = painted_text_rects(&output, "고객에게 청구하는 총 금액")[0].0;
+                    let labels=crate::ui_test_support::painted_labels(&output,screen);
+                    let heading=labels.iter().find(|item|item.text=="고객에게 청구하는 총 금액").expect("total caption");
+                    assert_eq!(heading.font.as_ref().map(|font|font.size),Some(16.0));
+                    let label=heading.ink;
+                    assert!(painted_text_rects(&output,&heading.text)[0].1.expand(0.5).contains_rect(label));
                     assert!(label.right() + theme::SPACE_8 <= text.left());
                     assert!((label.center().y - text.center().y).abs() <= 3.0,
                         "total must sit on the same line as its label: {label:?}, {text:?}");

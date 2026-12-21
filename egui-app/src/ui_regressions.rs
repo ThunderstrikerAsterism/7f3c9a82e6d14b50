@@ -3841,6 +3841,49 @@ pub(crate) mod general_screen_geometry_tests {
     }
 
     #[test]
+    fn system_information_and_review_cards_render_complete_16pt_values(){
+        use crate::ui_test_support::{painted_labels,painted_text_rects};
+        for scale in [1.0_f32,1.25,1.5]{
+            let ctx=test_context();
+            ctx.set_pixels_per_point(scale);
+            let screen=Rect::from_min_size(egui::Pos2::ZERO,Vec2::new(1920.0/scale,1080.0/scale));
+            let gateway:Arc<dyn BandoGateway>=Arc::new(GeometryGateway);
+            let mut page=crate::settings_view::SettingsView::geometry_fixture(Arc::clone(&gateway),ctx.clone(),6,true);
+            let status=crate::address_service::display_status();
+            let mut result=egui::FullOutput::default();
+            for _ in 0..4{
+                result=ctx.run(egui::RawInput{screen_rect:Some(screen),..Default::default()},|ctx|{
+                    egui::CentralPanel::default().show(ctx,|ui|page.show_page(ui,Arc::clone(&gateway)));
+                });
+            }
+            let assert_font=|out:&egui::FullOutput,value:&str|{
+                let labels=painted_labels(out,screen);
+                let glyph=labels.iter().find(|item|item.text==value).unwrap_or_else(||panic!("missing text at {scale}: {value}"));
+                assert_eq!(glyph.font.as_ref().map(|font|font.size),Some(16.0),"{value}");
+                assert!(painted_text_rects(out,value).iter().any(|(_,clip)|
+                    clip.expand(1.0/scale).contains_rect(glyph.ink)),"clipped text at {scale}: {value}");
+            };
+            for value in [status.as_str(),"설치 후 매일 첫 실행 시 업데이트를 확인합니다.",
+                concat!("v",env!("CARGO_PKG_VERSION")),option_env!("BANDO_BUILD_ID").unwrap_or("미지정")]{
+                assert_font(&result,value);
+            }
+            let out=ctx.run(egui::RawInput{screen_rect:Some(screen),..Default::default()},|ctx|{
+                egui::CentralPanel::default().show(ctx,|ui|{
+                    crate::card::review_message(ui,theme::ReviewTone::Info,"대리발송 송하인",
+                        ["합성 거래처 / 02-0000-0003 / 서울특별시 중구 세종대로 3"]);
+                    crate::card::review_message(ui,theme::ReviewTone::Action,"주소 확인",
+                        ["받는 사람의 배송 주소를 확인해 주세요."]);
+                    crate::card::review_address_lead(ui,theme::ReviewTone::Error,"주소 오류","주소를 다시 검색하세요.");
+                });
+            });
+            for value in ["대리발송 송하인","합성 거래처 / 02-0000-0003 / 서울특별시 중구 세종대로 3",
+                "주소 확인","받는 사람의 배송 주소를 확인해 주세요.","주소 오류","주소를 다시 검색하세요."]{
+                assert_font(&out,value);
+            }
+        }
+    }
+
+    #[test]
     fn production_form_controls_paint_full_16pt_text_and_clear_dividers(){
         use crate::ui_test_support::{begin_component_geometry,finish_component_geometry};
         fn paint(shape:&egui::Shape,clip:Rect,label:&str)->Option<(Rect,Rect,f32)>{
