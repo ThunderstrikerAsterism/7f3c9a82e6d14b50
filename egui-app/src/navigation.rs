@@ -716,6 +716,9 @@ pub(crate) fn date_range_separator(ui:&mut Ui){
 }
 
 const MANAGEMENT_RANGE_DATE_FIELD_WIDTH:f32=106.0;
+const MANAGEMENT_RANGE_DATE_GROUP_WIDTH:f32=2.0*theme::MANAGEMENT_DATE_NAV_BUTTON_WIDTH
+    +MANAGEMENT_RANGE_DATE_FIELD_WIDTH+theme::MANAGEMENT_DATE_CALENDAR_BUTTON_WIDTH
+    +2.0*theme::FRAME_STROKE_WIDTH;
 fn range_seoul_today()->String{
     chrono::Utc::now().with_timezone(&chrono::FixedOffset::east_opt(9*3600).expect("Seoul offset"))
         .format("%Y-%m-%d").to_string()
@@ -741,11 +744,9 @@ pub(crate) fn range_date_picker_with_notice(
     const PREV:f32=theme::MANAGEMENT_DATE_NAV_BUTTON_WIDTH;
     const NEXT:f32=theme::MANAGEMENT_DATE_NAV_BUTTON_WIDTH;
     const CALENDAR:f32=theme::MANAGEMENT_DATE_CALENDAR_BUTTON_WIDTH;
-    const GROUP_WIDTH:f32=PREV+MANAGEMENT_RANGE_DATE_FIELD_WIDTH+NEXT
-        +CALENDAR+2.0*theme::FRAME_STROKE_WIDTH;
     const INNER_HEIGHT:f32=theme::ACTION_STANDARD_HEIGHT;
     let mut changed=false;
-    crate::navigation::management_date_group(ui,id,GROUP_WIDTH,|row,inner|{
+    crate::navigation::management_date_group(ui,id,MANAGEMENT_RANGE_DATE_GROUP_WIDTH,|row,inner|{
             let prev=crate::button::management_date_segment(
                 row,"‹",PREV,crate::button::ManagementDateSegmentEdge::Leading
             )
@@ -807,7 +808,12 @@ pub(crate) fn range_date_picker_with_notice(
 /// Excel export history reuses the approved Order History calendar,
 /// date field, chevrons, date separator and all-dates action. Unlike order
 /// history it has only one date basis: the Excel file's creation date.
-pub(crate) const EXCEL_EXPORT_DATE_CONTROLS_WIDTH:f32=536.0;
+pub(crate) fn excel_export_date_controls_width(ui:&Ui)->f32{
+    2.0*MANAGEMENT_RANGE_DATE_GROUP_WIDTH+theme::MANAGEMENT_DATE_RANGE_SEPARATOR_WIDTH
+        +3.0*theme::MANAGEMENT_DATE_CONTROL_GAP
+        +crate::button::navigation_intrinsic_width(ui,"기간 전체",theme::ButtonRole::Standard)
+        +theme::SPACE_2
+}
 
 pub(crate) fn excel_export_date_controls(
     ui:&mut Ui,from:&mut String,to:&mut String,

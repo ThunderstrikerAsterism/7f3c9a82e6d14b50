@@ -28,8 +28,8 @@ const SHOW_ORDER_DETAIL_ACTION:bool=false;
 // Give the actions a fixed slot and allocate ALL remaining width to products.
 // A native action's minimum width is not a maximum: the label, padding,
 // atoms and frame must fit before the shared clipped boundary.
-const HISTORY_ORDER_ACTION_WIDTH:f32=92.0;
-const HISTORY_ORDER_COPY_WIDTH:f32=128.0;
+const HISTORY_ORDER_ACTION_WIDTH:f32=104.0;
+const HISTORY_ORDER_COPY_WIDTH:f32=144.0;
 const DELIVERY_COPY_VISIBLE_ROWS:f32=5.0;
 const EXCEL_ITEM_MARKER: &str = "◆ ";
 const HEADER_HEIGHT: f32 = theme::MANAGEMENT_TABLE_HEADER_HEIGHT;
@@ -1610,7 +1610,7 @@ mod tests{
             let mut pending_copy=None;
             time+=0.1;
             crate::ui_test_support::TRACE.with(|trace|*trace.borrow_mut()=Some(Vec::new()));
-            let _=ctx.run(egui::RawInput{screen_rect:Some(screen),time:Some(time),events,..Default::default()},|ctx|{
+            let output=ctx.run(egui::RawInput{screen_rect:Some(screen),time:Some(time),events,..Default::default()},|ctx|{
                 egui::CentralPanel::default().show(ctx,|ui|{
                     crate::table::history_row(ui,"synthetic-history-row",rect,0,&COLS,COL_GAP,None,|row|{
                         draw_line(row,rect,HistoryLine::Order(0),&snapshot,&expanded,&COLS,
@@ -1620,14 +1620,19 @@ mod tests{
             });
             if let Some(id)=toggle.as_deref(){toggle_history_expansion(&mut expanded,id);}
             let trace=crate::ui_test_support::TRACE.with(|trace|trace.borrow_mut().take().unwrap());
-            (toggle,detail,trace,expanded.contains("o1"))
+            (toggle,detail,trace,expanded.contains("o1"),output)
         };
-        let initial=draw(vec![]).2;
+        let (_,_,initial,_,output)=draw(vec![]);
         let detail=initial.iter().find(|(role,_)|*role=="history order management action").unwrap().1;
         let copy=initial.iter().find(|(role,_)|*role=="history order copy action").unwrap().1;
         let columns=crate::table::management_table_cells(rect.min,&COLS,ROW_HEIGHT,COL_GAP);
         assert!(columns[6].contains_rect(detail)&&columns[6].contains_rect(copy));
         assert!(detail.right()<=copy.left());
+        for (label,button) in [("주문 상세",detail),("배송 정보 복사",copy)]{
+            assert!(crate::ui_test_support::painted_text_rects(&output,label).iter()
+                .any(|(ink,clip)|button.contains_rect(*ink)&&clip.contains_rect(*ink)),
+                "{label} caption is clipped in {button:?}");
+        }
         assert!(detail.width()<copy.width());
         assert!((detail.width()-HISTORY_ORDER_ACTION_WIDTH).abs()<=1.0);
         assert!((copy.width()-HISTORY_ORDER_COPY_WIDTH).abs()<=1.0);
@@ -1704,11 +1709,11 @@ mod tests{
         assert_eq!(approval_label(&json!({"date":"2026-11-27"})),"2026-11-27");
         assert_eq!(approval_label(&Value::Null),"미확인");
         // Reserve both native action widths, inter-button gap, cell
-        // insets and 4pt trailing paint clearance. Preserve total width.
-        assert_eq!(COLS[2]+COLS[5]+COLS[6],676.0);
+        // insets so the longest action is visible at the shared 16pt size.
+        assert_eq!(COLS[2]+COLS[5]+COLS[6],704.0);
         assert_eq!(COLS[2],204.0);
         assert_eq!(COLS[5],224.0);
-        assert_eq!(COLS[6],248.0);
+        assert_eq!(COLS[6],276.0);
         let ctx=crate::ui_test_support::test_context();
         let _=ctx.run(egui::RawInput::default(),|ctx|{
             egui::CentralPanel::default().show(ctx,|ui|{

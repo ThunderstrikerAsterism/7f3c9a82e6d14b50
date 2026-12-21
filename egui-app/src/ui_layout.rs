@@ -986,7 +986,16 @@ struct ToolbarPair{
 }
 pub(crate) fn management_toolbar_pair(ui:&mut Ui,role:ToolbarRole,
     mut draw:impl FnMut(&mut Ui,ToolbarPart)){
-    let focus_action_width=theme::INPUT_HEIGHT*3.0+theme::SPACE_12;
+    let focus_action_width=if matches!(role,ToolbarRole::Category){
+        let standard=theme::ButtonRole::Standard;
+        let primary=theme::ButtonRole::Primary;
+        let action_width=crate::button::navigation_intrinsic_width(ui,"+ 하위 분류 추가",primary)
+            +crate::button::navigation_intrinsic_width(ui,"선택 분류 편집",standard)
+            +crate::checkbox::checkbox_inline_width(ui,"집중 탐색")
+            +3.0*theme::SPACE_8;
+        (action_width-theme::CATALOG_MAP_TOOLBAR_ACTIONS_WIDTH)
+            .max(theme::INPUT_HEIGHT*3.0+theme::SPACE_12+theme::SPACE_16)
+    }else{0.0};
     let policy=match role{
         ToolbarRole::Client=>ToolbarPair{
             search_id:"client-master-search-toolbar",actions_id:"client-master-actions-toolbar",

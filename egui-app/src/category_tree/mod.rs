@@ -297,27 +297,32 @@ fn tree_row(ui:&mut Ui,item:CategoryTreeRow<'_>,product:bool,enabled:bool,dragga
     // No full-width row dividers: hierarchy rails own the grouping.
     let right=(rect.right()-CATALOG_TREE_INSET).max(rect.left());
     let name_x=geo.name_x.min(right);
-    let summary_galley=typography::client_table_metadata_galley(ui,item.summary,theme::text_ink(theme::TextRole::Label,theme::TextState::Normal));
-    let summary_reserve=if item.summary.is_empty(){0.0}else{CATALOG_TREE_GAP+summary_galley.size().x};
+    let summary_width=((right-name_x)*0.60-CATALOG_TREE_GAP).max(0.0);
+    let summary=typography::fit_category_path(ui,item.summary,summary_width,typography::CategoryPathFont::Tree(false));
+    let summary_galley=typography::management_control_text_galley(ui,&summary,
+        theme::text_ink(theme::TextRole::Label,theme::TextState::Normal));
+    let summary_reserve=if summary.is_empty(){0.0}else{CATALOG_TREE_GAP+summary_galley.size().x};
     let name_width=(right-name_x-summary_reserve).max(0.0);
-    let font=if item.root{typography::CategoryPathFont::Subsection}else{typography::CategoryPathFont::Body};
+    let font=typography::CategoryPathFont::Tree(item.root);
     let visible=typography::fit_category_path(ui,item.name,name_width,font);
     let name_galley=typography::category_tree_name_galley(ui,&visible,item.root);
     let name_end=name_x+name_galley.size().x.min(name_width);
     if name_end>name_x{
         painter.with_shared_clip(Rect::from_min_max(egui::pos2(name_x,rect.top()),
             egui::pos2(name_end,rect.bottom()))).galley(
-            egui::pos2(name_x,rect.center().y-name_galley.size().y/2.0),
+            egui::pos2(name_x,rect.center().y-name_galley.mesh_bounds.center().y),
             name_galley,theme::text_ink(theme::TextRole::Value,theme::TextState::Normal));
     }
     let summary_x=(name_end+CATALOG_TREE_GAP).min(right);
     if !item.summary.is_empty()&&right>summary_x{
         painter.with_shared_clip(Rect::from_min_max(egui::pos2(summary_x,rect.top()),
             egui::pos2(right,rect.bottom()))).galley(
-            egui::pos2(summary_x,rect.center().y-summary_galley.size().y/2.0),
+            egui::pos2(summary_x,rect.center().y-summary_galley.mesh_bounds.center().y),
             summary_galley,theme::text_ink(theme::TextRole::Label,theme::TextState::Normal));
     }
-    overflow_tooltip(response,visible!=item.name,item.name)
+    if summary!=item.summary{
+        overflow_tooltip(response,true,&format!("{} {}",item.name,item.summary))
+    }else{overflow_tooltip(response,visible!=item.name,item.name)}
 }
 
 pub(crate) fn empty_search_row(ui:&mut Ui,message:&str){

@@ -50,9 +50,10 @@ mod shared_multiline_field_contract_tests {
     #[test]
     fn automatic_message_and_history_memo_use_shared_multiline_editor(){
         let messages=include_str!("../automatic_message_manager.rs");
-        assert_eq!(messages.matches("crate::input::multiline_text_field(").count(),2);
+        assert_eq!(messages.matches("crate::input::multiline_text_field_sized_with_hint(").count(),1);
+        assert_eq!(messages.matches("crate::input::template_editor_surface(").count(),1);
         assert!(!messages.contains("TextEdit::multiline("));
-        assert_eq!(messages.matches("crate::card::preview_surface_frame()").count(),2);
+        assert_eq!(messages.matches("crate::card::preview_surface_frame()").count(),3);
         assert!(!messages.contains("egui::Frame::new()"));
         let history=include_str!("../order_history_manager.rs");
         let memo=history.split("pub fn show_memo_modal(").nth(1).unwrap()
@@ -111,7 +112,8 @@ mod management_search_caret_tests {
             ("model groups",include_str!("../model_group_manager.rs"),1),
             ("aliases",include_str!("../alias_manager.rs"),1),
             ("automatic messages",include_str!("../automatic_message_manager.rs"),1),
-            ("audit archive",include_str!("../settings_view.rs"),1),
+            ("brands",include_str!("../brand_manager.rs"),1),
+            ("category picker",include_str!("../category_dropdown.rs"),1),
             ("client chooser",include_str!("../client_chooser.rs"),1),
         ];
         for (screen,source,expected) in surfaces {
@@ -136,7 +138,8 @@ mod management_search_caret_tests {
         let layout=include_str!("../ui_layout.rs");
         assert!(clients.contains("crate::ui_layout::tag_block_editor("));
         assert!(layout.contains("flexible_text_field("));
-        assert!(clients.contains("crate::input::flexible_text_field("));
+        assert!(clients.contains("crate::input::compact_text_field(line,&mut value,"));
+        assert!(clients.contains("crate::input::phone_field(line,&mut value,"));
     }
 
     #[test]
@@ -339,9 +342,9 @@ mod shared_input_rendering_tests{
             assert!(hovered.0.hovered(),"native form hover not exercised");
             check_native_perimeter(&hovered);
             check_stable(&normal,&hovered);
-            let expected=role.map_or(egui::FontId::proportional(14.0),
+            let expected=role.map_or(egui::FontId::proportional(16.0),
                 |role|typography::data_value_font(role,DataValueContext::Form));
-            assert_eq!(expected.size,14.0);
+            assert_eq!(expected.size,16.0);
             check_font(&normal.1,&expected);
             assert_eq!(normal.0.rect.height(),theme::INPUT_HEIGHT);
             let margin=typography::form_input_text_margin();

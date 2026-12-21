@@ -3840,6 +3840,69 @@ pub(crate) mod general_screen_geometry_tests {
         assert!(failures.is_empty(),"production toolbar caption regressions:\n{}",failures.join("\n"));
     }
 
+    #[test]
+    fn production_form_controls_paint_full_16pt_text_and_clear_dividers(){
+        use crate::ui_test_support::{begin_component_geometry,finish_component_geometry};
+        fn paint(shape:&egui::Shape,clip:Rect,label:&str)->Option<(Rect,Rect,f32)>{
+            match shape{
+                egui::Shape::Text(text) if text.galley.text()==label&&!text.galley.elided=>
+                    Some((text.galley.mesh_bounds.translate(text.pos.to_vec2()),clip,
+                        text.galley.job.sections[0].format.font_id.size)),
+                egui::Shape::Vec(shapes)=>shapes.iter().find_map(|s|paint(s,clip,label)),
+                _=>None,
+            }
+        }
+        for scale in [1.0_f32,1.25,1.5]{
+            let ctx=test_context();
+            ctx.set_pixels_per_point(scale);
+            let screen=Rect::from_min_size(egui::Pos2::ZERO,Vec2::new(1920.0/scale,1080.0/scale));
+            let mut search=String::new();
+            let mut checked=false;
+            let mut name=String::new();
+            let mut output=egui::FullOutput::default();
+            let mut controls=Vec::new();
+            for _ in 0..4{
+                begin_component_geometry();
+                output=ctx.run(egui::RawInput{screen_rect:Some(screen),..Default::default()},|ctx|{
+                    egui::CentralPanel::default().show(ctx,|ui|{
+                        crate::input::management_search_field(ui,&mut search,240.0,"거래처 / 주문 내용 검색");
+                        crate::popup::interview_multi_title(ui,"어떤 방법으로 주문을 받나요?");
+                        crate::checkbox::checkbox(ui,&mut checked,"카카오톡으로 받습니다.",true);
+                        let width=crate::popup::measured_form_label_width(ui.ctx(),["출고지 명칭"],true);
+                        crate::popup::worksheet_contact_labeled_grid(ui,width,|form|{
+                            crate::popup::worksheet_labeled_grid_row(form,
+                                crate::ui_primitives::FormLabel::required("출고지 명칭",true),width,|field|{
+                                    crate::input::flexible_text_field(field,&mut name,428.0,"예: 매장1, 공장2, 창고");
+                                });
+                        });
+                    });
+                });
+                controls=finish_component_geometry(screen);
+            }
+            let tolerance=1.0/scale+0.01;
+            for (label,role) in [("거래처 / 주문 내용 검색",Some("input")),
+                ("어떤 방법으로 주문을 받나요?",None),("여러 개 선택 가능",None),
+                ("카카오톡으로 받습니다.",Some("checkbox")),("출고지 명칭",Some("form label")),
+                ("예: 매장1, 공장2, 창고",Some("input"))]{
+                let (glyph,clip,size)=output.shapes.iter().find_map(|s|paint(&s.shape,s.clip_rect,label))
+                    .unwrap_or_else(||panic!("{scale}: missing or shortened {label}"));
+                assert_eq!(size,16.0,"{scale}: {label}");
+                assert!(clip.expand(tolerance).contains_rect(glyph),"{scale}: {label}: {glyph:?} / {clip:?}");
+                if let Some(role)=role{
+                    assert!(controls.iter().any(|c| c.role==role&&c.rect.expand(tolerance).contains_rect(glyph)),
+                        "{scale}: {label} extends outside the native {role}");
+                }
+            }
+            let divider=controls.iter().find(|c|c.role=="editor grid divider").unwrap().rect;
+            let heading=controls.iter().find(|c|c.role=="form label").unwrap().rect;
+            let field=controls.iter().find(|c|c.role=="input"&&c.rect.center().y>divider.top()).unwrap().rect;
+            let left=divider.left()-heading.right();
+            let right=field.left()-divider.right();
+            assert!(left>=5.0&&right>=5.0&&(left-right).abs()<=tolerance,
+                "{scale}: delivery rule gaps differ: {left} / {right}");
+        }
+    }
+
     fn data_geometry_dimensions()->[(Vec2,f32);3]{
         [(Vec2::new(1920.0,1080.0),380.0),
          (Vec2::new(1366.0,768.0),320.0),(Vec2::new(1280.0,720.0),380.0)]

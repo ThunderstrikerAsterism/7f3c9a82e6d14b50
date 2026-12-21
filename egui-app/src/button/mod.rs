@@ -957,9 +957,13 @@ impl From<(bool,bool)> for HeaderActionState{
 }
 pub(crate) fn reception_item_header_action(ui:&mut Ui,rollback:bool,state:impl Into<HeaderActionState>)->Response{
     let HeaderActionState{enabled,required}=state.into();
+    let role=theme::ButtonRole::Standard;
+    let add="＋ 상품 추가";
+    let cancel="선택 취소";
+    let width=registry_action_width(ui,add,role,112.0).max(registry_action_width(ui,cancel,role,112.0));
     action_with_palette(
-        ui,if rollback{"선택 취소"}else{"＋ 상품 추가"},
-        theme::ButtonRole::Standard,enabled,112.0,false,
+        ui,if rollback{cancel}else{add},
+        role,enabled,width,false,
         required.then_some(crate::highlight::Role::RequiredInput),None,None
     )
 }

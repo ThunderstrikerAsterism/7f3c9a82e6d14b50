@@ -991,10 +991,10 @@ impl ModalFormStack<'_>{
     pub(crate) fn section<R>(&mut self,title:&str,contents:impl FnOnce(&mut Ui)->R)->R{
         modal_master_body_section(self.ui,title,contents)
     }
-    pub(crate) fn named_text_field(
+    pub(crate) fn named_memo_field(
         &mut self,label:&str,value:&mut String,hint:&str,enabled:bool
     )->Response{
-        modal_named_text_field(self.ui,label,value,hint,enabled)
+        modal_named_memo_field(self.ui,label,value,hint,enabled)
     }
 }
 pub(crate) fn modal_form_stack<R>(
@@ -1027,14 +1027,14 @@ impl ModalSectionFlow{
 /// Continuous editor groups reuse the compact form owner. Their rule
 /// belongs between actual groups, not below every heading.
 pub(crate) fn interview_title(ui:&mut Ui,title:&str){
-    ui.label(typography::subsection_heading(title));
+    ui.label(typography::interview_heading(title));
 }
 
 pub(crate) fn interview_multi_title(ui:&mut Ui,title:&str){
     ui.add_space(theme::SPACE_8);
     ui.horizontal_wrapped(|ui|{
-        ui.label(typography::subsection_heading(title));
-        ui.label(typography::caption("여러 개 선택 가능"));
+        interview_title(ui,title);
+        ui.label(typography::interview_hint("여러 개 선택 가능"));
     });
 }
 #[derive(Clone,Copy)]
@@ -1350,6 +1350,15 @@ pub(crate) fn modal_named_text_field(
             crate::input::flexible_text_field(input,value,width,hint)
         }).inner
     })
+}
+
+/// Long reference notes use the full shared form slot; names stay compact.
+pub(crate) fn modal_named_memo_field(
+    ui:&mut Ui,label:&str,value:&mut String,hint:&str,enabled:bool
+)->Response{
+    modal_labeled_row(ui,label,|field|field.add_enabled_ui(enabled,|input|{
+        crate::input::flexible_text_field(input,value,input.available_width(),hint)
+    }).inner)
 }
 
 /// A management menu exposes content roles, not its raw UI or style.

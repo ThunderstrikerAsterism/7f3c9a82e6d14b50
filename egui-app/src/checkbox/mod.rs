@@ -63,7 +63,7 @@ pub(crate) fn checkbox(
     if *checked&&enabled&&ui.is_enabled(){
         crate::highlight::checked_checkbox(ui);
     }
-    let response=ui.add_enabled(enabled,egui::Checkbox::new(checked,label));
+    let response=ui.add_enabled(enabled,egui::Checkbox::new(checked,crate::typography::form_control_label(label)));
     ui.set_style(original_style);
     if response.changed(){ui.ctx().request_repaint();}
     #[cfg(test)]
@@ -96,7 +96,7 @@ const COMPACT_CHOICE_COLUMN_GAP:f32=theme::SPACE_8;
 /// Width of the native single-line checkbox used by responsive option groups.
 pub(crate) fn checkbox_inline_width(ui:&Ui,label:&str)->f32{
     let spacing=ui.spacing();
-    let text=egui::WidgetText::from(label).into_galley_impl(ui.ctx(),ui.style(),
+    let text=egui::WidgetText::from(crate::typography::form_control_label(label)).into_galley_impl(ui.ctx(),ui.style(),
         egui::text::TextWrapping::no_max_width(),egui::FontSelection::default(),Align::Min);
     (text.size().x+spacing.icon_width+spacing.icon_spacing).max(spacing.interact_size.y).ceil()
 }
@@ -108,7 +108,7 @@ fn compact_choice_column_metrics(ctx:&egui::Context,style:&egui::Style,labels:&[
     let mut column=COMPACT_CHOICE_COLUMN_MIN_WIDTH;
     let mut single_line=spacing.icon_width<=COMPACT_CHOICE_ROW_HEIGHT;
     for label in labels{
-        let galley=egui::WidgetText::from(*label).into_galley_impl(ctx,style,
+        let galley=egui::WidgetText::from(crate::typography::form_control_label(label)).into_galley_impl(ctx,style,
             egui::text::TextWrapping::no_max_width(),egui::FontSelection::default(),Align::Min);
         column=column.max((galley.size().x+spacing.icon_width+spacing.icon_spacing
             +2.0*spacing.button_padding.x).max(spacing.interact_size.x).ceil());
@@ -122,7 +122,7 @@ fn compact_choice_column_metrics(ctx:&egui::Context,style:&egui::Style,labels:&[
 fn compact_choice_wrapped_row_height(ctx:&egui::Context,style:&egui::Style,width:f32,label:&str)->f32{
     let spacing=&style.spacing;
     let text_width=(width-spacing.icon_width-spacing.icon_spacing).max(0.0);
-    let galley=egui::WidgetText::from(label).into_galley_impl(ctx,style,
+    let galley=egui::WidgetText::from(crate::typography::form_control_label(label)).into_galley_impl(ctx,style,
         egui::text::TextWrapping::from_wrap_mode_and_width(egui::TextWrapMode::Wrap,text_width),
         egui::FontSelection::default(),Align::Min);
     galley.size().y.max(COMPACT_CHOICE_ROW_HEIGHT).max(spacing.icon_width)

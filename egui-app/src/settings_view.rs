@@ -1569,7 +1569,7 @@ fn show_channel_free_parcel_minimum(ui:&mut Ui,row:&mut Value,confirmed:&mut boo
         let value=freight["minimum"].as_i64();
         let mut amount=value.map(crate::input::money_edit_text).unwrap_or_default();
         let response=settings_layout::form_money_sentence_controls(line,FormLabel::required(label,amount.is_empty()),
-            &mut amount,typography::body("이상이면 고객에게 택배비를 청구하지 않습니다."));
+            &mut amount,typography::form_control_label("이상이면 고객에게 택배비를 청구하지 않습니다."));
         if response.changed(){
             *confirmed=false;
             freight["minimum"]=json!(crate::input::parse_money_input(&amount).filter(|amount|*amount>0));

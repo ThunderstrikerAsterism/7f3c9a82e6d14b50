@@ -676,12 +676,12 @@ const fn management_columns_min_width<const N:usize>(base:[f32;N],gap:f32)->f32{
     while i<N{sum+=base[i];i+=1;}
     sum+N.saturating_sub(1) as f32*gap
 }
-const FREIGHT_ASSIGNMENT_BASE_COLUMNS:[f32;6]=[44.0,202.0,104.0,258.0,150.0,144.0];
-const ORDER_HISTORY_BASE_COLUMNS:[f32;7]=[112.0,156.0,204.0,126.0,124.0,224.0,248.0];
+const FREIGHT_ASSIGNMENT_BASE_COLUMNS:[f32;6]=[44.0,202.0,104.0,258.0,150.0,164.0];
+const ORDER_HISTORY_BASE_COLUMNS:[f32;7]=[112.0,156.0,204.0,126.0,124.0,224.0,276.0];
 
 // Freight > Shipping Group Assignment: selection, product, color/option,
 // category, shipping group, settings. Fixed 42pt rows; 6 columns + 5 gaps.
-// CONFLICT-002: keep the currently approved 202pt product / 144pt settings.
+// Preserve the product slot and reserve both insets for the 16pt settings action.
 pub const FREIGHT_ASSIGNMENT_MASTER_TABLE: ManagementMasterTableSpec<6> =
     ManagementMasterTableSpec {
         base_columns: FREIGHT_ASSIGNMENT_BASE_COLUMNS,
@@ -1462,8 +1462,8 @@ mod management_primary_card_geometry_tests {
     fn approved_master_table_specs_preserve_columns_and_spare_space() {
         let freight = FREIGHT_ASSIGNMENT_MASTER_TABLE;
         let history = ORDER_HISTORY_MASTER_TABLE;
-        assert_eq!(freight.min_width,942.0);
-        assert_eq!(history.min_width,1242.0);
+        assert_eq!(freight.min_width,962.0);
+        assert_eq!(history.min_width,1270.0);
         assert_eq!(FREIGHT_RATE_TABLE_MIN_WIDTH,1265.0);
         // Column minima include N-1 of the standard 8pt gaps.
         let freight_min: f32 = freight.base_columns.iter().sum::<f32>()
@@ -1478,11 +1478,11 @@ mod management_primary_card_geometry_tests {
         assert!((freight_wide[1] - 266.0).abs() < 0.01);
         assert!((freight_wide[3] - 294.0).abs() < 0.01);
         let history_wide = history.widths_for(history.min_width + 100.0);
-        // Preserve the 16pt moved to the action column for the full copy button.
+        // Keep the widened action column and preserve the table’s growth policy.
         assert!((history_wide[2] - 304.0).abs() < 0.01);
         assert_eq!(history.base_columns[2]+history.base_columns[5],428.0);
         assert_eq!(history_wide[5],224.0);
-        assert_eq!(history_wide[6],248.0);
+        assert_eq!(history_wide[6],276.0);
         assert_eq!(freight.row_policy, ManagementMasterRowPolicy::Fixed);
         assert_eq!(history.row_policy, ManagementMasterRowPolicy::ExpandableDetails);
         assert_eq!(freight.toolbar_policy, ManagementMasterToolbarPolicy::SingleLine);

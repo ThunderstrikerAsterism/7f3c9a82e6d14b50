@@ -172,6 +172,14 @@ fn categories(catalog:&Value)->Vec<Category>{
     }).collect()
 }
 fn is_root(id:&str)->bool{id.starts_with("catalog-root:")}
+
+/// Same display name is not the same catalog owner. Preserve every identity
+/// and distinguish an unlinked historical root from a newly registered one.
+fn root_origin_label(cats:&[Category],item:&Category)->Option<&'static str>{
+    if !is_root(&item.id)||!item.parent.is_empty()||!cats.iter().any(|other|
+        other.id!=item.id&&other.parent.is_empty()&&is_root(&other.id)&&other.name==item.name){return None;}
+    Some(if ROOTS.iter().any(|(id,_)|*id==item.id){"기존 상품군"}else{"등록 상품군"})
+}
 fn first_root(cats:&[Category])->String{
     cats.iter().find(|c|is_root(&c.id)&&c.parent.is_empty()).map(|c|c.id.clone()).unwrap_or_default()
 }
@@ -681,10 +689,11 @@ impl CategoryManager {
         let motion=self.tree_motion.clone().filter(|m|m.id==item.id);
         let locked=self.tree_motion.is_some()||self.nav_motion.is_some()||self.mode_motion.is_some();
         let count=index.total(&item.id);
+        let origin=match root_origin_label(cats,item){Some(label)=>format!("{label} · "),None=>String::new()};
         let summary=if branches.is_empty(){
-            format!("(상품 {count})")
+            format!("({origin}상품 {count})")
         }else{
-            format!("(상품 {count} / 하위 분류 {})",branches.len())
+            format!("({origin}상품 {count} / 하위 분류 {})",branches.len())
         };
         let folder_enabled=product_enabled&&!locked;
         let response=ui.push_id(("category-folder",&item.id),|row|
@@ -1450,6 +1459,17 @@ mod modal_layout_contract_tests{
         manager.clear_for_leave();
         assert!(!manager.has_overlay());
     }
+    #[test]
+    fn duplicate_root_names_keep_legacy_and_registered_catalogs_distinct(){
+        let data=json!({"categories":[{"id":ROOTS[0].0,"name":ROOTS[0].1}],
+            "settings":{"businessProfiles":[{"id":"legacy-bandostand","name":ROOTS[0].1}]}});
+        let cats=categories(&data);
+        assert_eq!(cats.len(),2);
+        assert_eq!(root_origin_label(&cats,&cats[0]),Some("기존 상품군"));
+        assert_eq!(root_origin_label(&cats,&cats[1]),Some("등록 상품군"));
+        assert_eq!(data["categories"].as_array().unwrap().len(),1);
+    }
+
     #[test]
     fn category_map_index_counts_each_product_once_per_ancestor(){
         let cats=categories(&json!({"categories":[

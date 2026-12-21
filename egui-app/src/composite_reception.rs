@@ -145,7 +145,8 @@ pub(crate) fn sender_fields(ui:&mut Ui,value:&mut Party,base:&mut String,parts:&
                 if response.changed(){value[key]=Party::String(text);}
             });
             worksheet_labeled_grid_row(body,"기본주소",w,|line|{
-                let bw=theme::SETTINGS_DISPATCH_ADDRESS_SEARCH_WIDTH;
+                let bw=crate::button::registry_action_width(line,"주소 검색",theme::ButtonRole::Standard,
+                    theme::SETTINGS_DISPATCH_ADDRESS_SEARCH_WIDTH);
                 crate::input::reception_party_text_field(line,base,(line.available_width()-gap-bw).max(1.0),false,false);
                 if crate::button::action_with_min_width(line,"주소 검색",theme::ButtonRole::Standard,enabled&&cfg!(windows),bw).clicked(){
                     search=true;
@@ -221,7 +222,8 @@ pub(crate) fn reception_recipient_fields_with_search(
             recipient_read_field(line,value,width,index,active)
         });
         worksheet_labeled_grid_row(fields,"기본주소",label_width,|line|{
-            let button_width=theme::SETTINGS_DISPATCH_ADDRESS_SEARCH_WIDTH;
+            let button_width=crate::button::registry_action_width(line,"주소 검색",theme::ButtonRole::Standard,
+                theme::SETTINGS_DISPATCH_ADDRESS_SEARCH_WIDTH);
             let width=(line.available_width()-button_width-theme::RECIPIENT_LABEL_GAP).max(1.0);
             let review=crate::one_touch::recipient(line,1);
             let role=active.states(1,review).resolve();

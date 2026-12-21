@@ -91,7 +91,7 @@ pub(crate) fn compact_text_field(
     ui:&mut Ui,value:&mut String,width:f32,enabled:bool
 )->Response{
     let width=width.min(ui.available_width().max(1.0)).max(1.0);
-    let edit=singleline_editor(value,egui::TextStyle::Body,width,Align::LEFT,
+    let edit=singleline_editor(value,typography::input_control_font(),width,Align::LEFT,
         typography::form_input_text_margin());
     allocate_singleline_field(ui,Vec2::new(width,theme::INPUT_HEIGHT),edit,Some(enabled))
 }
@@ -523,7 +523,7 @@ fn field_with_width(ui:&mut Ui,value:&mut String,kind:FieldKind,enabled:bool,pre
         _=>None,
     };
     let editor_font=semantic.map_or(
-        egui::FontSelection::Style(egui::TextStyle::Body),
+        egui::FontSelection::FontId(typography::input_control_font()),
         |role|egui::FontSelection::FontId(
             typography::data_value_font(role,typography::DataValueContext::Form)
         )
@@ -726,7 +726,7 @@ pub(crate) fn flexible_text_field_with_required(
 )->Response{
     let width=form_field_width(ui,width);
     let mutable=value.is_mutable();
-    let edit=singleline_editor(value,egui::TextStyle::Body,width,Align::LEFT,
+    let edit=singleline_editor(value,typography::input_control_font(),width,Align::LEFT,
         typography::form_input_text_margin()).hint_text(input_placeholder(placeholder));
     let size=Vec2::new(width,theme::INPUT_HEIGHT);
     if mutable{allocate_singleline_field_with_required(ui,size,edit,required)}
@@ -849,7 +849,7 @@ fn suggestion_text_field_inner(ui:&mut Ui,value:&mut String,width:f32,registry_m
     let height=if inline{ui.max_rect().height()}else{theme::INPUT_HEIGHT};
     let width=if inline{width}else{form_field_width(ui,width)};
     let margin=registry_margin.unwrap_or_else(typography::form_input_text_margin);
-    let mut edit=singleline_editor(value,egui::TextStyle::Body,width,Align::LEFT,
+    let mut edit=singleline_editor(value,typography::input_control_font(),width,Align::LEFT,
         margin).frame(!inline).id(id);
     let mut layouter=typography::registry_input_galley;
     if inline{edit=edit.layouter(&mut layouter);}

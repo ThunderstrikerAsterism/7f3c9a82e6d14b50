@@ -1110,7 +1110,7 @@ impl ExcelManager{
             let toolbar_width=section.available_width().max(1.0);
             let has_actions=self.tab!=Tab::History;
             let history_tab=self.tab==Tab::History;
-            let history_range_width=crate::navigation::EXCEL_EXPORT_DATE_CONTROLS_WIDTH;
+            let history_range_width=crate::navigation::excel_export_date_controls_width(section);
             let history_one_row=history_tab&&toolbar_width>=
                 theme::MANAGEMENT_SEARCH_MIN_WIDTH+theme::SPACE_12
                     +history_range_width;

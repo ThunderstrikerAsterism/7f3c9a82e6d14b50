@@ -1375,7 +1375,9 @@ fn freight_modal_content_uses_shared_layout_and_controls(){
     assert!(rate.contains("crate::popup::modal_form_stack("));
     assert!(rate.contains("form.section("));
     assert!(rate.contains("form.compact_group("));
-    assert!(rate.contains("form.named_text_field("));
+    assert!(rate.contains("crate::popup::modal_named_memo_field("));
+    assert!(group.contains("form.named_memo_field("));
+    assert!(include_str!("mod.rs").contains("modal_named_memo_field(self.ui,"));
     assert!(!rate.contains("spacing_mut("));
     assert!(rate.contains("crate::table::registry_table_min_rows("));
     assert!(rate.contains("10,count,"));

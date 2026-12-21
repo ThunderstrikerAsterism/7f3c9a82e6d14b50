@@ -247,7 +247,7 @@ mod management_dropdown_unification_tests {
         assert_eq!(amount,"26,000");
         assert!(!amount.contains('원'));
         assert_eq!(typography::data_value_font(typography::DataValueKind::Money,typography::DataValueContext::Form),
-            egui::FontId::monospace(14.0));
+            egui::FontId::monospace(16.0));
     }
 
     #[test]

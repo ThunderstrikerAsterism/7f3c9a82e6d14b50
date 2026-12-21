@@ -2877,7 +2877,8 @@ mod tests {
         assert!(!list.contains(concat!("self.", "adding")));
         assert!(!list.contains(concat!("직접", " 등록")));
         assert!(!list.contains("components::management_list_table_header("));
-        let add=list.split("crate::button::action(actions,\"상품 추가\"").nth(1).unwrap()
+        assert!(list.contains("const ADD_CAPTION:&str=\"상품 추가\";"));
+        let add=list.split("crate::button::action(actions,ADD_CAPTION").nth(1).unwrap()
             .split("if crate::button::action(actions,").next().unwrap();
         assert!(add.contains("can_edit&&!saving&&!self.has_pending_prices()"));
         assert!(add.contains("begin_new=true;"));

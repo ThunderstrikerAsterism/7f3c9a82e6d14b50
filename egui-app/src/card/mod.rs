@@ -577,7 +577,18 @@ pub(crate) fn reception_section_with_delivery_state(
                 crate::ui_layout::geometry::reserve_min_height(header,theme::SECTION_HEADER_HEIGHT);
                 header.spacing_mut().item_spacing.x=theme::SPACE_8;
                 reception_header_title(header,title);
-                if show_delivery_switch{delivery_tabs(header);}
+                if show_delivery_switch{
+                    // The header’s own horizontal spacing supplies the same 8pt
+                    // on both sides of the rule. The rule does not add a gap
+                    // above or below the header, or affect other cards.
+                    let (rule,_)=header.shared_allocate_exact_size(
+                        Vec2::new(theme::FRAME_STROKE_WIDTH,theme::SECTION_HEADER_HEIGHT-2.0*theme::SPACE_4),
+                        egui::Sense::hover());
+                    header.painter().rect_filled(rule,0.0,theme::border_ink(theme::BorderRole::Divider));
+                    #[cfg(test)]
+                    crate::ui_test_support::record("delivery header title separator",rule);
+                    delivery_tabs(header);
+                }
                 header.with_layout(Layout::right_to_left(Align::Center),header_right);
             }
         );

@@ -22,7 +22,7 @@ pub const FONT_RECEPTION_SOURCE_TEXT: f32 = FONT_OCR_REVIEW_TEXT;
 /// Explicit source-document row pitch, independent of glyph/fallback metrics.
 pub const RECEPTION_SOURCE_LINE_HEIGHT: f32 = 22.0;
 // Recipient detail INPUT values share the 16pt reception source/OCR size.
-// Field labels and other 14pt body content retain their existing hierarchy.
+// Form controls and labels share 16pt; prose retains its own role.
 pub const FONT_RECEPTION_RECIPIENT_TEXT: f32 = FONT_OCR_REVIEW_TEXT;
 // The source-linked item/quantity/amount and freight values share 16pt.
 pub const FONT_RECEPTION_ITEM_TEXT: f32 = FONT_OCR_REVIEW_TEXT;
@@ -74,7 +74,8 @@ pub fn data_value_font(kind:DataValueKind,context:DataValueContext)->FontId {
         DataValueContext::Table=>FONT_TABLE,
         DataValueContext::Control=>FONT_CONTROL,
         DataValueContext::CompactCard if kind==DataValueKind::Quantity=>FONT_TABLE,
-        DataValueContext::Form|DataValueContext::CompactCard=>FONT_BODY,
+        DataValueContext::Form=>FONT_CONTROL,
+        DataValueContext::CompactCard=>FONT_BODY,
         DataValueContext::Reception=>FONT_RECEPTION_ITEM_TEXT,
         DataValueContext::Summary=>FONT_SECTION_HEADING,
         #[cfg(test)]
@@ -327,7 +328,7 @@ fn spec(role: Role) -> TypeSpec {
             ink_role: TextRole::Value, weight: Weight::Regular,
         },
         Role::FieldLabel => TypeSpec {
-            size: FONT_FIELD_LABEL, line: 19.0, tracking: 0.0,
+            size: FONT_CONTROL, line: 22.0, tracking: 0.0,
             ink_role: TextRole::Label, weight: Weight::Emphasis,
         },
         Role::Metadata => TypeSpec {
@@ -396,6 +397,18 @@ pub fn workflow_dealer_galley(
     ui.fonts_mut(|fonts|fonts.layout_job(
         egui::text::LayoutJob::single_section(text.to_owned(),format)
     ))
+}
+
+pub(crate) fn input_control_font()->FontId{FontId::proportional(FONT_CONTROL)}
+
+pub(crate) fn form_control_label(text:&str)->RichText{RichText::new(text).size(FONT_CONTROL)}
+
+pub(crate) fn interview_heading(text:&str)->RichText{
+    render(text,Role::Subsection).size(FONT_CONTROL)
+}
+
+pub(crate) fn interview_hint(text:&str)->RichText{
+    render(text,Role::Metadata).size(FONT_CONTROL).line_height(Some(22.0))
 }
 
 pub(crate) fn input_placeholder_ink(text:&str,ink:Color32)->RichText{
@@ -629,15 +642,12 @@ pub fn freight_table_wrapped_galley_with_color(
 
 /// Exact left-anchored category tree name glyphs. Do not place a Label in
 /// a full-width allocation: egui may center its text inside that rectangle.
-/// Both root and non-root names retain their existing typography role.
+/// Tree text uses table-size type; group weight remains the hierarchy cue.
 pub fn category_tree_name_galley(
     ui:&egui::Ui,text:&str,root:bool
 )->std::sync::Arc<egui::Galley>{
-    if root {
-        client_table_galley(ui,text,Role::Subsection,true,text_ink(TextRole::Value,TextState::Normal))
-    }else{
-        client_table_galley(ui,text,Role::Body,false,text_ink(TextRole::Value,TextState::Normal))
-    }
+    let role=if root{Role::Subsection}else{Role::Body};
+    measured_text_galley(ui,text,role,FONT_TABLE,root,text_ink(TextRole::Value,TextState::Normal))
 }
 
 /// Visual-only breadcrumb shortening. The underlying category path and ID
@@ -645,7 +655,7 @@ pub fn category_tree_name_galley(
 /// Prefer keeping whole trailing category names and the final leaf intact.
 /// If the leaf alone is wider than the cell, keep its trailing glyphs.
 #[derive(Clone,Copy)]
-pub enum CategoryPathFont { Body, Metadata, FreightTableCell, Subsection }
+pub enum CategoryPathFont { Body, Metadata, FreightTableCell, Subsection, Tree(bool) }
 
 fn category_path_text_width(ui:&egui::Ui,text:&str,font:CategoryPathFont)->f32{
     // Freight paints muted ancestors and a regular secondary leaf.
@@ -663,10 +673,11 @@ fn category_path_text_width(ui:&egui::Ui,text:&str,font:CategoryPathFont)->f32{
             ui,leaf,ManagementTableCellRole::Category
         ).size().x;
     }
+    if let CategoryPathFont::Tree(root)=font{return category_tree_name_galley(ui,text,root).size().x;}
     let (role,emphasized,color)=match font{
         CategoryPathFont::Body=>(Role::Body,false,text_ink(TextRole::Value,TextState::Normal)),
         CategoryPathFont::Metadata=>(Role::Metadata,false,text_ink(TextRole::Metadata,TextState::Normal)),
-        CategoryPathFont::FreightTableCell=>unreachable!(),
+        CategoryPathFont::FreightTableCell|CategoryPathFont::Tree(_)=>unreachable!(),
         CategoryPathFont::Subsection=>(Role::Subsection,true,text_ink(TextRole::Value,TextState::Normal)),
     };
     client_table_galley(ui,text,role,emphasized,color).size().x
@@ -986,7 +997,8 @@ mod management_table_type_roles_tests {
         ] {
             let size=match context {
                 DataValueContext::Table|DataValueContext::Control=>16.0,
-                DataValueContext::Form|DataValueContext::CompactCard=>FONT_BODY,
+                DataValueContext::Form=>FONT_CONTROL,
+                DataValueContext::CompactCard=>FONT_BODY,
                 DataValueContext::Reception=>FONT_RECEPTION_RECIPIENT_TEXT,
                 DataValueContext::Summary=>FONT_SECTION_HEADING,
                 DataValueContext::CompactCaption=>FONT_FIELD_LABEL,
@@ -1024,7 +1036,7 @@ mod management_table_type_roles_tests {
         ),FontId::proportional(FONT_RECEPTION_RECIPIENT_TEXT));
         assert_eq!(data_value_font(
             DataValueKind::Date,DataValueContext::Form
-        ),FontId::proportional(FONT_BODY));
+        ),FontId::proportional(FONT_CONTROL));
     }
 
     #[test]
@@ -1226,7 +1238,7 @@ mod management_table_type_roles_tests {
         assert_eq!(management_table_cell_color(ManagementTableCellRole::RowTotal),text_ink(TextRole::Value,TextState::Normal));
         assert_eq!(management_table_cell_color(ManagementTableCellRole::Category),text_ink(TextRole::Label,TextState::Normal));
         assert_eq!(management_table_money_font(),data_value_font(DataValueKind::Money,DataValueContext::Table));
-        assert_eq!(data_value_font(DataValueKind::Money,DataValueContext::Form),FontId::monospace(14.0));
+        assert_eq!(data_value_font(DataValueKind::Money,DataValueContext::Form),FontId::monospace(16.0));
     }
 }
 

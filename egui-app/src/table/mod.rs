@@ -2225,12 +2225,11 @@ pub(crate) fn freight_selector_cell<R>(ui:&mut Ui,cell:Rect,id:impl std::hash::H
         |control|draw(control,rect.width()))
 }
 /// Preserve the inset action slot and its legacy two-button alignment.
-pub(crate) fn freight_settings_cell<R>(ui:&mut Ui,cell:Rect,id:impl std::hash::Hash,has_rule:bool,
+pub(crate) fn freight_settings_cell<R>(ui:&mut Ui,cell:Rect,id:impl std::hash::Hash,
     draw:impl FnOnce(&mut Ui)->R)->R{
     let rect=crate::ui_layout::geometry::aligned_rect(cell.shrink2(Vec2::new(theme::SPACE_12,0.0)));
     let clip=rect.intersect(ui.clip_rect());
-    let layout=if has_rule{egui::Layout::right_to_left(Align::Center)}
-        else{egui::Layout::left_to_right(Align::Center).with_main_justify(true)};
+    let layout=egui::Layout::left_to_right(Align::Center).with_main_justify(true);
     control_cell(ui,id,rect,clip,layout,true,true,draw)
 }
 

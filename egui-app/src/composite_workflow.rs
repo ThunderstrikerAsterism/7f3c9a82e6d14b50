@@ -501,7 +501,7 @@ mod workflow_freight_typography_tests{
         let emphasized=workflow_freight_text_job(text,crate::theme::one_touch_palette().text);
         assert_eq!(regular.text,text);
         assert_eq!(regular.sections.len(),emphasized.sections.len());
-        let money=typography::data_value_font(typography::DataValueKind::Money,typography::DataValueContext::Form);
+        let money=typography::data_value_font(typography::DataValueKind::Money,typography::DataValueContext::CompactCard);
         assert_eq!(regular.sections[0].format.font_id,money);
         assert_eq!(regular.sections[0].format.line_height,Some(22.0));
         assert_eq!(regular.sections[1].format.font_id.family,egui::FontFamily::Proportional);
