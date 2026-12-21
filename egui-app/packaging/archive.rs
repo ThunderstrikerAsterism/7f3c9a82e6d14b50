@@ -1,4 +1,4 @@
-use super::{Result,fail};
+use super::{LEGACY_EXE,RELEASE_EXE,Result,fail};
 use std::{collections::{BTreeMap,BTreeSet},fs,io::{self,Read,Write},path::{Path,PathBuf}};
 use sha2::{Digest,Sha256};
 use zip::{ZipArchive,ZipWriter,CompressionMethod,write::SimpleFileOptions};
@@ -298,10 +298,12 @@ pub fn baseline_hashes(path:&Path,fingerprint:&str)->Result<BTreeMap<String,Stri
 pub fn baseline_compatible(path:&Path,fingerprint:&str)->Result<bool>{
     regular(path)?;let mut a=ZipArchive::new(fs::File::open(path)?)?;
     let mut required:BTreeSet<_>=required().into_iter().map(|p|format!("ocr/{p}")).collect();
-    required.extend(["ocr-required-id.txt","build-info.json","BANDO-HUB.exe"].into_iter().map(str::to_owned));
+    required.extend(["ocr-required-id.txt","build-info.json"].into_iter().map(str::to_owned));
+    let mut has_app=false;
     let mut compatible=false;
     for i in 0..a.len(){
         let mut e=a.by_index(i)?;let name=baseline_name(&e.name()?);
+        if !e.is_dir()&&e.size()>0&&matches!(name.as_str(),RELEASE_EXE|LEGACY_EXE){has_app=true;}
         if required.contains(&name)&&!e.is_dir()&&e.size()>0{
             required.remove(&name);
             if name=="ocr/bando-runtime-id.txt"{
@@ -310,7 +312,7 @@ pub fn baseline_compatible(path:&Path,fingerprint:&str)->Result<bool>{
             }
         }
     }
-    Ok(required.is_empty()&&compatible)
+    Ok(required.is_empty()&&compatible&&has_app)
 }
 pub fn write_zip(root:&Path,path:&Path)->Result<()>{
     let mut zip=ZipWriter::new(fs::OpenOptions::new().write(true).create_new(true).open(path)?);
@@ -409,26 +411,29 @@ mod tests{
     #[test]fn legacy_baseline_separators_are_read_only_and_collisions_rejected(){
         let s=crate::Scratch::new(&std::env::temp_dir()).unwrap();
         let fp="a".repeat(64);
-        let make=|name:&str,extra:Option<&str>|{
+        let make=|name:&str,exe:Option<&str>,extra:Option<&str>|{
             let p=s.0.join(name);let mut w=ZipWriter::new(fs::File::create(&p).unwrap());
             for rel in required(){
                 w.start_file(format!("ocr/{}",rel).replace('/',"\\"),SimpleFileOptions::default()).unwrap();
                 w.write_all(if rel=="bando-runtime-id.txt"{fp.as_bytes()}else{b"fixture"}).unwrap();
             }
-            for n in ["ocr-required-id.txt","build-info.json","BANDO-HUB.exe"]{
+            for n in ["ocr-required-id.txt","build-info.json"].into_iter().chain(exe){
                 w.start_file(n,SimpleFileOptions::default()).unwrap();w.write_all(b"fixture").unwrap();
             }
             if let Some(n)=extra{w.start_file(n,SimpleFileOptions::default()).unwrap();w.write_all(b"bad").unwrap();}
             w.finish().unwrap();p
         };
-        let good=make("legacy.zip",None);
+        let good=make("legacy.zip",Some(LEGACY_EXE),None);
+        let current=make("current.zip",Some(RELEASE_EXE),None);
+        assert!(baseline_compatible(&current,&fp).unwrap());
+        assert!(!baseline_compatible(&make("missing-app.zip",None,None),&fp).unwrap());
         assert!(baseline_compatible(&good,&fp).unwrap());
         assert_eq!(baseline_hashes(&good,&fp).unwrap().len(),required().len());
-        assert!(baseline_hashes(&make("duplicate.zip",Some("ocr/runtime/python.exe")),&fp).is_err());
-        assert!(baseline_hashes(&make("traversal.zip",Some("ocr\\runtime\\..\\bad")),&fp).is_err());
+        assert!(baseline_hashes(&make("duplicate.zip",Some(LEGACY_EXE),Some("ocr/runtime/python.exe")),&fp).is_err());
+        assert!(baseline_hashes(&make("traversal.zip",Some(LEGACY_EXE),Some("ocr\\runtime\\..\\bad")),&fp).is_err());
     }
     #[test]fn path_policy(){for p in ["../a","a/../b","a\\b","C:/a","a//b","a/CON","a.","a "]{assert!(!safe_relative(p),"{p}");}assert!(allowed("runtime/python.exe",false));assert!(!allowed("runtime/.env",false));assert!(!allowed("runtime/customer.db",false));assert!(!allowed("runtime/test.csv",false));assert!(allowed(FIXTURES[0],false));assert!(!allowed(FIXTURES[0],true));}
-    #[test]fn zip_roundtrip(){let s=crate::Scratch::new(&std::env::temp_dir()).unwrap();let root=s.0.join("source");fs::create_dir(&root).unwrap();fs::write(root.join(".hidden"),b"sample").unwrap();fs::write(root.join("BANDO-HUB.exe"),b"synthetic").unwrap();let zip=s.0.join("test.zip");write_zip(&root,&zip).unwrap();let out=s.0.join("out");extract(&zip,&out).unwrap();assert_eq!(tree_hashes(&root).unwrap(),tree_hashes(&out).unwrap());}
+    #[test]fn zip_roundtrip(){let s=crate::Scratch::new(&std::env::temp_dir()).unwrap();let root=s.0.join("source");fs::create_dir(&root).unwrap();fs::write(root.join(".hidden"),b"sample").unwrap();fs::write(root.join(RELEASE_EXE),b"synthetic").unwrap();let zip=s.0.join("test.zip");write_zip(&root,&zip).unwrap();let out=s.0.join("out");extract(&zip,&out).unwrap();assert_eq!(tree_hashes(&root).unwrap(),tree_hashes(&out).unwrap());}
     #[test]fn inventory_rejects_modified_missing_and_extra_files(){
         let scratch=crate::Scratch::new(&std::env::temp_dir()).unwrap();
         let root=scratch.0.join("ocr");fs::create_dir(&root).unwrap();
@@ -518,10 +523,10 @@ mod tests{
         let s=crate::Scratch::new(&std::env::temp_dir()).unwrap();
         let root=s.0.join("stage");fs::create_dir_all(root.join("ocr")).unwrap();
         fs::write(root.join("ocr/large"),b"ocr").unwrap();
-        fs::write(root.join("BANDO-HUB.exe"),b"exe").unwrap();
+        fs::write(root.join(RELEASE_EXE),b"exe").unwrap();
         let hashes=package_hashes(&root,true).unwrap();
         assert_eq!(hashes.len(),1);
-        assert_eq!(hashes["BANDO-HUB.exe"],hash_bytes(b"exe"));
+        assert_eq!(hashes[RELEASE_EXE],hash_bytes(b"exe"));
         assert!(package_hashes(&root,false).is_err());
         fs::remove_dir_all(root.join("ocr")).unwrap();
         assert!(package_hashes(&root,true).is_err());

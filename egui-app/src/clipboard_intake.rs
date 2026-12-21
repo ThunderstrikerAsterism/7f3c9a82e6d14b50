@@ -601,7 +601,7 @@ mod ocr_runtime_path_tests{
     use std::path::PathBuf;
     #[test]
     fn release_never_uses_inherited_developer_ocr_path(){
-        let exe=std::path::Path::new(r"C:\package\BANDO-HUB.exe");
+        let exe=std::path::Path::new(r"C:\package\별무리.exe");
         let external=PathBuf::from(r"D:\developer\ocr");
         assert_eq!(ocr_runtime_path(exe,false,Some(external.clone())).unwrap(),exe.parent().unwrap().join("ocr"));
         assert_eq!(ocr_runtime_path(exe,true,Some(external.clone())).unwrap(),external);

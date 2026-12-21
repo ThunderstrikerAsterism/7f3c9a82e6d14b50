@@ -243,7 +243,7 @@ pub fn migrate_bound_default_photos()->Result<usize,String>{
     let db=crate::business_state::authorized_business_write_path()?;
     let exe=std::env::current_exe().map_err(|e|e.to_string())?;
     let pack=exe.parent().ok_or("프로그램 폴더 확인 실패")?.join("product-images");
-    let plan=if exe.file_name().and_then(|s|s.to_str()).is_some_and(|s|s.eq_ignore_ascii_case("BANDO-HUB.exe")){
+    let plan=if exe.file_name().and_then(|s|s.to_str()).is_some_and(|s|s.eq_ignore_ascii_case("별무리.exe")||s.eq_ignore_ascii_case("BANDO-HUB.exe")){
         pack_cleanup_plan(&pack)?
     }else{None};
     let catalog=crate::business_state::load_product_maintenance_snapshot()?;

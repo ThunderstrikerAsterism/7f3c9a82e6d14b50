@@ -20,7 +20,7 @@ fn relocated_portable_ocr_recognizes_synthetic_image(){
     assert!(std::env::var_os("BANDO_OCR_RUNTIME_DIR").is_none());
     let exe=std::env::current_exe().unwrap();
     let root=exe.parent().unwrap();
-    assert!(root.join("BANDO-HUB.exe").is_file());
+    assert!(root.join("별무리.exe").is_file());
     assert!(root.join("ocr/runtime/python.exe").is_file());
     for model in ["PP-OCRv5_mobile_det","korean_PP-OCRv5_mobile_rec"]{
         for file in ["inference.json","inference.pdiparams","inference.yml"]{

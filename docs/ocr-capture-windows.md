@@ -4,7 +4,7 @@
 
 - 업무용 PC에는 Python, pip, PaddleOCR를 설치하지 않습니다. 설치된 Python 3.15.2도 그대로 유지합니다.
 - 한글 인식 엔진은 기존 PaddleOCR PP-OCRv5 (CPU)입니다.
-- 현행 egui 배포 결과는 `BANDO-HUB.exe`와 같은 위치의 `ocr` 폴더입니다.
+- 현행 egui 배포 결과는 `별무리.exe`와 같은 위치의 `ocr` 폴더입니다.
 - `ocr/runtime/python.exe`는 프로그램 전용 내장 Python 3.11.9입니다. 직원 PC의 PATH, Python 버전이나 AppData의 이전 가상환경과 관계없습니다.
 - `ocr/models`에는 `PP-OCRv5_mobile_det`, `korean_PP-OCRv5_mobile_rec`을 빌드 시 미리 저장합니다.
 - OCR은 로컬에서 실행하며 클라우드 유료 OCR API를 호출하지 않습니다. 패키지를 만든 뒤 사용하는 PC에는 OCR 모델 다운로드가 필요 없습니다.
@@ -12,7 +12,7 @@
 ## 직원 PC에 배포
 
 1. `release/BANDO-HUB-v<버전>-windows-x64.zip`을 전체 압축 해제합니다.
-2. `BANDO-HUB.exe`를 실행합니다. 반드시 같은 폴더에 `ocr` 디렉터리가 있어야 합니다.
+2. `별무리.exe`를 실행합니다. 반드시 같은 폴더에 `ocr` 디렉터리가 있어야 합니다.
 3. `발주 원문`의 `캡처 범위 지정`을 누른 뒤 Windows 캡처 UI에서 범위를 선택합니다.
 4. 이미지와 인식된 글자를 검토하고 필요하면 수정해 `원문 교체` 또는 `원문에 추가`를 누릅니다.
 5. 확인하지 않고 `취소`하면 원문과 주문 데이터는 변경하지 않습니다.

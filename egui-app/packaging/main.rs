@@ -9,6 +9,8 @@ mod acquisition;
 mod images;
 use std::{env,fs,io,path::{Path,PathBuf},process::{Command,ExitCode}};
 use serde_json::{json,Value};
+const RELEASE_EXE:&str = "별무리.exe";
+const LEGACY_EXE:&str = "BANDO-HUB.exe";
 type Result<T> = std::result::Result<T,Box<dyn std::error::Error>>;
 fn fail<T>(message:impl Into<String>)->Result<T>{Err(io::Error::other(message.into()).into())}
 fn run(command:&mut Command)->Result<()>{
@@ -139,7 +141,7 @@ fn package(repo:&Path,opts:policy::Options)->Result<()>{
     security::same_checkout(repo,&commit)?;
     let exe=target.join("x86_64-pc-windows-msvc/release/bando-hub-egui.exe");
     let exe_hash=archive::hash_file(&exe)?;
-    copy_file(&exe,&stage.join("BANDO-HUB.exe"))?;
+    copy_file(&exe,&stage.join(RELEASE_EXE))?;
     copy_file(&repo.join("scripts/RUN_BANDO_HUB.cmd"),&stage.join("RUN_BANDO_HUB.cmd"))?;
     if full{
         fs::write(stage.join("SETUP_NEW_BANDO_DATABASE.cmd"),include_str!("../../scripts/SETUP_NEW_BANDO_DATABASE.cmd")
@@ -149,16 +151,16 @@ fn package(repo:&Path,opts:policy::Options)->Result<()>{
     let lines=[
         format!("Asterism v{version} - Windows x64"),
         if full{"FULL PACKAGE: extract the entire ZIP before use."}else{"UPDATE ONLY: close the app and extract over the existing compatible installation. Do not delete or replace its ocr folder. If OCR is missing or incompatible, use the full package."}.into(),
-        "Run BANDO-HUB.exe directly (RUN_BANDO_HUB.cmd is optional).".into(),
-        "Keep the ocr folder next to BANDO-HUB.exe.".into(),
-        "To show the new product name in Windows, rename the shortcut, not the EXE. Existing shortcuts still open the updated EXE when you extract into the same folder.".into(),
+        format!("Run {RELEASE_EXE} directly (RUN_BANDO_HUB.cmd is optional)."),
+        format!("Keep the ocr folder next to {RELEASE_EXE}."),
+        format!("기존 설치 업데이트: 같은 폴더에 압축을 풀고 {RELEASE_EXE}에서 기존 데이터가 보이는지 확인하세요. 확인 후 이전 {LEGACY_EXE}만 삭제하고 바로가기는 새로 만드세요. DB와 ocr 폴더는 그대로 두세요."),
         if opts.images{"MAINTENANCE: import bundled product images into the existing database and remove the verified image pack."}else{"Product images are read from the existing database. Image migration is disabled."}.into(),
         "Close the old app and back up existing business data before upgrading.".into(),
-        if full{"FIRST INSTALL ONLY: run SETUP_NEW_BANDO_DATABASE.cmd once if this PC has never used Asterism (including earlier versions named BANDO HUB). Confirm the setup prompt, then open BANDO-HUB.exe. Do not use this command to recover a missing database."}
+        if full{"FIRST INSTALL ONLY: run SETUP_NEW_BANDO_DATABASE.cmd once if this PC has never used Asterism (including earlier versions named BANDO HUB). Confirm the setup prompt, then open 별무리.exe. Do not use this command to recover a missing database."}
             else{"This update does not contain, initialize or replace a business database."}.into(),
         "The app binds its existing standard production database; the developer TEST launcher is not included.".into(),
     ];
-    fs::write(stage.join("README.txt"),lines.join("\r\n")+"\r\n")?;
+    fs::write(stage.join("README.txt"),format!("\u{feff}{}\r\n",lines.join("\r\n")))?;
     let mut build_info=json!({"commit":commit,"executableSha256":exe_hash.to_uppercase(),"architecture":"Windows x64","version":version,"packageType":selected.kind(),"productImageMigration":opts.images,"ocrFingerprint":fingerprint});
     if full{build_info["firstInstallProfile"]=json!("bandostand-v1");}
     write_json(&stage.join("build-info.json"),&build_info)?;
@@ -171,7 +173,7 @@ fn package(repo:&Path,opts:policy::Options)->Result<()>{
     timed("ZIP extraction",||archive::extract(&zip,&unpacked))?;
     let unpacked_hashes=archive::package_hashes(&unpacked,full)?;
     if unpacked_hashes!=expected{return fail("Extracted archive inventory differs from staged files");}
-    if unpacked_hashes.get("BANDO-HUB.exe")!=Some(&exe_hash){return fail("Extracted EXE hash mismatch");}
+    if unpacked_hashes.get(RELEASE_EXE)!=Some(&exe_hash){return fail("Extracted EXE hash mismatch");}
     images::verify(&unpacked_hashes,image_hashes.as_ref())?;
     if full{
         let ocr=unpacked.join("ocr");

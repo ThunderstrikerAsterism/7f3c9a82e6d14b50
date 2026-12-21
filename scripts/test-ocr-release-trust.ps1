@@ -110,7 +110,9 @@ try {
     if (Find-BandoFullOcrBaseline $base ('b'*64)) { throw "Incompatible full baseline was accepted." }
     Assert-ApprovedOcrBaseline $migrationZip $fingerprint $manifest $digest
     $newZip = Join-Path $base 'Asterism-v0.8.3-windows-x64.zip'
-    Move-Item -LiteralPath $migrationZip -Destination $newZip
+    $currentExe = [string][char]0xBCC4 + [char]0xBB34 + [char]0xB9AC + '.exe'
+    Move-Item -LiteralPath (Join-Path $full 'BANDO-HUB.exe') -Destination (Join-Path $full $currentExe)
+    [IO.Compression.ZipFile]::CreateFromDirectory($full,$newZip)
     if ((Find-BandoFullOcrBaseline $base $fingerprint) -ne $newZip) { throw "Asterism full baseline was not discovered." }
     Assert-ApprovedOcrBaseline $newZip $fingerprint $manifest $digest
     Write-Host "[PASS] old and Asterism full ZIP baseline discovery uses the same approval"

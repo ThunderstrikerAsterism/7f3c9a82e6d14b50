@@ -28,8 +28,8 @@ try {
         $version = [regex]::Match((Get-Content -Raw -LiteralPath (Join-Path $repo "egui-app/Cargo.toml")), '(?m)^version\s*=\s*"([0-9]+\.[0-9]+\.[0-9]+)"\s*$').Groups[1].Value
         if (!$version) { throw 'Missing package version' }
         function Assert-OrdinaryPackage([string]$dir,[string]$type) {
-            $expected = @('BANDO-HUB.exe','RUN_BANDO_HUB.cmd','README.txt','build-info.json','ocr-required-id.txt')
-            if ($type -eq 'full') { $expected += 'ocr' }
+            $expected = @('별무리.exe','RUN_BANDO_HUB.cmd','README.txt','build-info.json','ocr-required-id.txt')
+            if ($type -eq 'full') { $expected += @('ocr','SETUP_NEW_BANDO_DATABASE.cmd') }
             $actual = @(Get-ChildItem -LiteralPath $dir -Force | ForEach-Object {$_.Name})
             if (@(Compare-Object -ReferenceObject $expected -DifferenceObject $actual).Count -ne 0) { throw "Unexpected $type archive contents" }
             $info = Get-Content -Raw -LiteralPath (Join-Path $dir 'build-info.json') | ConvertFrom-Json
@@ -37,7 +37,7 @@ try {
                 $info.version -ne $version -or $info.packageType -ne $type -or
                 $info.productImageMigration -ne $false -or $info.ocrFingerprint -cne $fingerprint) { throw "Invalid $type build identity" }
             if ((Get-Content -Raw -LiteralPath (Join-Path $dir 'ocr-required-id.txt')).Trim() -cne $fingerprint) { throw 'OCR requirement mismatch' }
-            if ((Get-FileHash -LiteralPath (Join-Path $dir 'BANDO-HUB.exe') -Algorithm SHA256).Hash -ne $info.executableSha256) { throw "Invalid $type executable hash" }
+            if ((Get-FileHash -LiteralPath (Join-Path $dir '별무리.exe') -Algorithm SHA256).Hash -ne $info.executableSha256) { throw "Invalid $type executable hash" }
             if ((Get-FileHash -LiteralPath (Join-Path $dir 'RUN_BANDO_HUB.cmd') -Algorithm SHA256).Hash -ne
                 (Get-FileHash -LiteralPath (Join-Path $PSScriptRoot 'RUN_BANDO_HUB.cmd') -Algorithm SHA256).Hash) { throw "Invalid $type launcher hash" }
             if ($type -eq 'full' -and !(Test-BandoOcrIdentity (Join-Path $dir 'ocr') $fingerprint)) { throw 'Full OCR compatibility mismatch' }
@@ -50,13 +50,13 @@ try {
             Expand-Archive -LiteralPath $UpdateZipPath -DestinationPath $root -Force
             $overlay = Get-Content -Raw -LiteralPath (Join-Path $root 'build-info.json') | ConvertFrom-Json
             if ($overlay.packageType -ne 'update' -or $overlay.commit -ne $env:GITHUB_SHA -or
-                (Get-FileHash -LiteralPath (Join-Path $root 'BANDO-HUB.exe') -Algorithm SHA256).Hash -ne $overlay.executableSha256) { throw 'Update overlay identity mismatch' }
+                (Get-FileHash -LiteralPath (Join-Path $root '별무리.exe') -Algorithm SHA256).Hash -ne $overlay.executableSha256) { throw 'Update overlay identity mismatch' }
             Assert-ApprovedOcr (Join-Path $root 'ocr') $env:BANDO_OCR_APPROVAL_MANIFEST $env:BANDO_OCR_APPROVAL_SHA256
             if (!(Test-BandoOcrIdentity (Join-Path $root 'ocr') $fingerprint)) { throw 'Updated OCR compatibility mismatch' }
         } finally {
             if (Test-Path -LiteralPath $updateRoot) { Remove-Item -LiteralPath $updateRoot -Recurse -Force }
         }
-        $exe = Join-Path $root 'BANDO-HUB.exe'
+        $exe = Join-Path $root '별무리.exe'
         Write-Host 'ENV14-PACKAGE: full/update identity and independently approved OCR inventory after overlay verified'
     }
     $python = Join-Path $root "ocr/runtime/python.exe"

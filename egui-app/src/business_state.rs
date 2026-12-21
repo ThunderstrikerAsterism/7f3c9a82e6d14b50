@@ -451,7 +451,7 @@ mod production_launch_defaults_tests{
             let db=super::tauri_database_path(&roaming).unwrap();
             std::fs::create_dir_all(db.parent().unwrap()).unwrap();
             super::test_workspace_init::initialize_new(&db).unwrap();
-            let packaged=root.join("BANDO-HUB.exe");
+            let packaged=root.join("별무리.exe");
             std::fs::copy(&exe,&packaged).unwrap();
             // Hosted Windows runners lack a suitable OpenGL ICD. The CI-only
             // software driver is staged beside this disposable EXE, never installed
