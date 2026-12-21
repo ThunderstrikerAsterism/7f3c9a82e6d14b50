@@ -598,7 +598,7 @@ mod production_launch_defaults_tests{
         let script=r#"
 $ErrorActionPreference='Stop'
 $exe=$env:BANDO_CI_FIXTURE_EXE
-function MatchingApp { @(Get-Process -Name 'BANDO-HUB' -ErrorAction SilentlyContinue | Where-Object {$_.Path -eq $exe}) }
+function MatchingApp { @(Get-Process -Name ([IO.Path]::GetFileNameWithoutExtension($exe)) -ErrorAction SilentlyContinue | Where-Object {$_.Path -eq $exe}) }
 if (@(MatchingApp).Count -ne 0) { throw 'Unexpected prior fixture process' }
 try {
     & $env:BANDO_CI_FIXTURE_CMD
