@@ -858,7 +858,8 @@ impl ClientManager {
             });
             let mut base=parts.as_ref().map(|parts|parts.base.as_str())
                 .unwrap_or_else(||field(sender,"address")).to_owned();
-            let label=FormLabel::required_if("기본주소",show_required.then_some(base.trim().is_empty()));
+            let caption=crate::address_search_popup::base_address_caption(&base,parts.is_some());
+            let label=FormLabel::required_if(caption,show_required.then_some(base.trim().is_empty()));
             let open=worksheet_labeled_grid_row(body,label,width,|line|{
                 let button=crate::button::registry_action_width(line,"주소 검색",ButtonRole::Standard,
                     theme::SETTINGS_DISPATCH_ADDRESS_SEARCH_WIDTH);

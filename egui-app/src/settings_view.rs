@@ -2183,7 +2183,8 @@ impl SettingsView{
                                             crate::input::flexible_text_field(line,&mut name,width,"내부 사용자의 업무용 식별 명칭 (예: 매장1, 공장2, 창고)")
                                         });
                                         if response.changed(){modal.row["name"]=json!(name);modal.error=None;}
-                                        if address_search_field_with_required(ui,&mut modal.row,&mut modal.address_parts,"기본주소",false){
+                                        let caption=crate::address_search_popup::base_address_caption(&field(&modal.row,"address"),modal.address_parts.is_some()||AddressParts::restore(&modal.row).is_some());
+                                        if address_search_field_with_required(ui,&mut modal.row,&mut modal.address_parts,caption,false){
                                             self.address_popup=Some(AddressParts::chooser(modal.address_parts.as_ref(),&modal.row));
                                         }
                                         let mut mode=field(&modal.row,"mode");
@@ -3078,12 +3079,18 @@ impl SettingsView{
         });
         sections.section("주소 정보",|ui|{
             if postcode_search_field(ui,row,"postcode",FieldRow::Editor){
-                self.address_popup=Some(AddressSearchPopup::new(&field(row,"address"),Some(&field(row,"detailAddress")),&row["officialAddress"]));
+                let verified=crate::address_search_popup::bound_address(row);
+                let detail=field(row,"detailAddress");
+                self.address_popup=Some(AddressSearchPopup::new(&field(row,"address"),verified.then_some(detail.as_str()),&row["officialAddress"]));
             }
             let address=field(row,"address");
-            let label=FormLabel::required("기본주소",address.trim().is_empty());
+            let verified=crate::address_search_popup::bound_address(row);
+            let caption=crate::address_search_popup::base_address_caption(&address,verified);
+            let label=FormLabel::required(caption,address.trim().is_empty());
             settings_layout::address_value(ui,label,FieldRow::Editor,&address);
-            edit_input_width(ui,row,"detailAddress","상세주소",FormTextRole::Full,FieldRow::Editor);
+            ui.add_enabled_ui(verified,|ui|{
+                edit_input_width(ui,row,"detailAddress","상세주소",FormTextRole::Full,FieldRow::Editor);
+            });
         });
         let contact_missing=crate::input::contact_pair_missing(&field(row,"phone"),&field(row,"mobile"));
         sections.section("연락처 정보",|ui|{

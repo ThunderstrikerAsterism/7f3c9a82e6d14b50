@@ -129,6 +129,8 @@ mod tests {
         assert_eq!(old["clients"],next["clients"]);
         assert_eq!(old["settings"]["accounts"],settings["accounts"]);
         assert_eq!(settings["senderProfiles"].as_array().unwrap().len(),1);
+        assert_eq!(settings["senderProfiles"][0]["address"],old["settings"]["senderAddress"]);
+        assert!(settings["senderProfiles"][0]["officialAddress"].is_null());
         assert_eq!(dispatch_list(&settings["salesChannels"]).iter().filter(|row|row["active"]==true&&row["showInReception"]==true).count(),3);
         for (name,retail) in [("대리발송",false),("대리점 납품",false),("직접발송",true)]{
             let row=dispatch_list(&settings["salesChannels"]).iter().find(|row|row["name"]==name)

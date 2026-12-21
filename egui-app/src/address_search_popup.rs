@@ -84,6 +84,18 @@ pub(crate) fn bound_address(row:&Value)->bool{
     !field(row,"address").is_empty() && field(proof,"verifiedAddress")==field(row,"address")
         && code.len()==5 && code.bytes().all(|b|b.is_ascii_digit()) && field(proof,"postcode")==code
 }
+pub(crate) fn base_address_caption(address:&str,has_verified_base:bool)->&'static str{
+    if !address.trim().is_empty()&&!has_verified_base{"기존주소"}else{"기본주소"}
+}
+
+#[cfg(test)]
+#[test]
+fn unverified_legacy_address_is_not_labeled_as_an_official_base(){
+    assert_eq!(base_address_caption("정문 맞은편 2층",false),"기존주소");
+    assert_eq!(base_address_caption("세종대로 175",true),"기본주소");
+    assert_eq!(base_address_caption("",false),"기본주소");
+}
+
 impl AddressParts{
     pub(crate) fn restore(row:&Value)->Option<Self>{
         if !bound_address(row){return None;}
