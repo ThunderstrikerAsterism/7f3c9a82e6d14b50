@@ -279,7 +279,7 @@ mod clipboard_events{
         shared.thread.store(unsafe{GetCurrentThreadId()},Ordering::Release);
         let listener=Listener::new();
         let hooked=listener.hwnd!=0 && unsafe{AddClipboardFormatListener(listener.hwnd)}!=0;
-        if !hooked{eprintln!("[BANDO HUB] 클립보드 이벤트 등록 실패: 백그라운드 변경 확인 유지");}
+        if !hooked{eprintln!("[Asterism] 클립보드 이벤트 등록 실패: 백그라운드 변경 확인 유지");}
         let png_name:Vec<u16>="PNG".encode_utf16().chain(Some(0)).collect();
         let png=unsafe{RegisterClipboardFormatW(png_name.as_ptr())};
         let fallback=if hooked{Duration::from_secs(5)}else{Duration::from_millis(400)};

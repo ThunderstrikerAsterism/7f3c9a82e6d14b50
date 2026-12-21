@@ -8,7 +8,7 @@ if errorlevel 1 (
   if /I not "%GITHUB_ACTIONS%"=="true" pause
   exit /b 1
 )
-cargo run --release --locked --manifest-path "%~dp0egui-app\packaging\Cargo.toml" --bin bando-packager -- %*
+cargo run --release --locked --manifest-path "%~dp0egui-app\packaging\Cargo.toml" --bin asterism-packager -- %*
 set "RESULT=%ERRORLEVEL%"
 if not "%RESULT%"=="0" echo [ERROR] Packaging failed. Previous ZIP preserved.
 if /I not "%GITHUB_ACTIONS%"=="true" pause

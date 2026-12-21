@@ -206,7 +206,7 @@ v0.8.1의 일반 `PACKAGE_WINDOWS_EGUI.cmd` 실행은 전체 패키지를 선택
 - 별도 이미지 이전: `PACKAGE_WINDOWS_EGUI.cmd -ImportProductImages`로 명시한 유지보수 패키지만 사용한다. 해당 옵션의 실제 Release 빌드 및 실행 검증은 별도 수행한다.
 
 - ZIP 이름만 Asterism으로 변경한다. 기존 BANDO-HUB 전체 ZIP도 OCR 기준본으로 계속 인식하며, ZIP 내부 이름과 DB 경로는 유지한다.
-- BANDO-HUB.exe: native egui Release
+- BANDO-HUB.exe: 별무리 Windows 실행 파일. 기존 설치에 덮어쓰면 바로가기가 같은 파일명으로 새 버전을 실행합니다. 바로가기 표시명은 `별무리`로 바꿔도 되지만 EXE 이름과 DB 경로는 유지합니다.
 - RUN_BANDO_HUB.cmd: 선택 실행 진입점
 - ocr/: 전체 패키지에만 포함되는 CPython, PaddleOCR, 한국어 모델
 - ocr-required-id.txt: 설치 OCR 호환 식별자
@@ -227,7 +227,7 @@ v0.8.1의 일반 `PACKAGE_WINDOWS_EGUI.cmd` 실행은 전체 패키지를 선택
 
 ## 213차 Rust 패키징 이전 후보 (검증 중)
 
-- 기존 운영 CMD는 유지. 현행 v0.8.2 Full/Update의 Rust 후보는 `cargo run --release --locked --manifest-path egui-app/packaging/Cargo.toml --bin bando-packager -- -Update` 또는 `-Full -PreparedOcrRoot <승인 경로>`로 실행한다. 승인 환경변수 및 명시 옵션은 종전 계약 유지. 실행은 Windows x64, 정확한 소스 CI 및 독립 승인 자료가 필요하며 검증 후 ZIP을 생성하므로 테스트 목적은 승인된 격리 환경으로 제한한다.
+- 기존 운영 CMD는 유지. 현행 v0.8.2 Full/Update의 Rust 후보는 `cargo run --release --locked --manifest-path egui-app/packaging/Cargo.toml --bin asterism-packager -- -Update` 또는 `-Full -PreparedOcrRoot <승인 경로>`로 실행한다. 승인 환경변수 및 명시 옵션은 종전 계약 유지. 실행은 Windows x64, 정확한 소스 CI 및 독립 승인 자료가 필요하며 검증 후 ZIP을 생성하므로 테스트 목적은 승인된 격리 환경으로 제한한다.
 - 패키징은 별도 bin이며 고객 EXE에 포함되지 않는다. 기존 의존성과 Cargo.lock 사용. Rust가 옵션/버전/호환 식별자/기준 ZIP 및 OCR 선택, 파일/해시/CI 검증, Release 빌드, 파일 구성, ZIP 생성·추출 검증, Windows 원자 교체/백업과 임시 작업 정리를 담당한다. PowerShell의 사용자 환경변수 조회 및 hash-pinned CPython 준비, Python 의존성 검증/감사 및 OCR 추론은 유지. v0.8.1 신규 OCR 후보 준비는 종전 스크립트로만 수행한다.
 - 기존 CMD, 스크립트, 수동 승인 OCR acceptance 및 업무 엔진은 삭제/변경하지 않는다. 후보의 CI, 기존 스크립트와 동일한 승인 자료를 이용한 Full/Update 대조 및 이전 ZIP 보존 검증 전 기본 경로 전환 금지. 병합만으로 배포 승인 아님. Windows 패키징 검증 전 OPEN.
 

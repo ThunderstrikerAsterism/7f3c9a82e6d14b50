@@ -754,7 +754,7 @@ mod native {
                 if let Err(reason)=window.try_own(self.hub){
                     // Ownership can be denied by UIPI / another Kakao owner.
                     // Continue with the already-installed foreground fallback.
-                    eprintln!("[BANDO HUB] 카카오톡 소유 창 건너뜀: {reason}");
+                    eprintln!("[Asterism] 카카오톡 소유 창 건너뜀: {reason}");
                 }
             }
         }
@@ -1019,7 +1019,7 @@ mod native {
             // their placement and before eframe tears down the HUB HWND.
             for window in &mut self.windows{
                 if let Err(reason)=window.detach_owner(){
-                    eprintln!("[BANDO HUB] 카카오톡 소유 관계 복원 실패: {reason}");
+                    eprintln!("[Asterism] 카카오톡 소유 관계 복원 실패: {reason}");
                 }
             }
             for window in self.windows.drain(..){

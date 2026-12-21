@@ -174,7 +174,7 @@ impl SaveFailure{
     pub(crate) fn can_retry(self)->bool{!matches!(self,Self::OtherWindow|Self::StorageRead)}
     pub(crate) fn diagnostic(self){
         // Only an allowlisted reason, never order IDs, contents or paths.
-        eprintln!("[BANDO HUB] reception autosave failure: {self:?}");
+        eprintln!("[Asterism] reception autosave failure: {self:?}");
     }
 }
 

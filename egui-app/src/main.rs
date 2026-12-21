@@ -7741,7 +7741,7 @@ fn vat_recipient_list_height(count:usize,work_area_height:f32)->f32{
             // The dock receives the future connected BODY rectangle on the
             // first click, not the larger placeholder rectangle.
             if let Err(reason)=self.kakao_dock.connect(region,scale){
-                eprintln!("[BANDO HUB] 카카오톡 연결 실패: {reason}");
+                eprintln!("[Asterism] 카카오톡 연결 실패: {reason}");
                 self.kakao_dock_error=Some(reason);
             }
             return;
@@ -7760,7 +7760,7 @@ fn vat_recipient_list_height(count:usize,work_area_height:f32)->f32{
             ui.ctx().request_repaint_after(Duration::from_millis(120));
         }
         if let Err(reason)=result {
-            eprintln!("[BANDO HUB] 카카오톡 배치 실패: {reason}");
+            eprintln!("[Asterism] 카카오톡 배치 실패: {reason}");
             self.kakao_dock_error=Some(reason);
         }
     }
@@ -12606,7 +12606,7 @@ fn vat_recipient_list_height(count:usize,work_area_height:f32)->f32{
 impl eframe::App for BandoEgui {
     fn on_exit(&mut self,_gl:Option<&eframe::glow::Context>){
         self.window_state.finish();
-        if let Err(error)=self.layout.save(){eprintln!("[BANDO HUB] 화면 분할 저장 실패: {error}");}
+        if let Err(error)=self.layout.save(){eprintln!("[Asterism] 화면 분할 저장 실패: {error}");}
         // eframe invokes this before the native HUB HWND is destroyed.
         // Kakao must lose its temporary owner BEFORE HUB teardown.
         self.kakao_dock.disconnect();
@@ -12937,7 +12937,7 @@ impl eframe::App for BandoEgui {
                 self.product_manager.as_ref().map(|p|p.active_tab_name())
                     .unwrap_or(self.page.label())
             }else{self.page.label()};
-            eprintln!("[BANDO HUB] slow frame: screen={screen} elapsed_ms={}",
+            eprintln!("[Asterism] slow frame: screen={screen} elapsed_ms={}",
                 frame_started.elapsed().as_millis());
         }
     }
@@ -13363,7 +13363,7 @@ fn recognition_correction_audit_summary()->Result<serde_json::Value,String>{
 }
 
 fn startup_failure(message:&str,error:&str)->!{
-    eprintln!("[BANDO HUB] {message}: {error}");
+    eprintln!("[Asterism] {message}: {error}");
     #[cfg(windows)]
     rfd::MessageDialog::new().set_title(format!("{APP_DISPLAY_NAME} 실행 오류"))
         .set_level(rfd::MessageLevel::Error).set_description(message).show();
@@ -13442,7 +13442,7 @@ fn main() -> eframe::Result<()> {
         match recognition_correction_audit_summary(){
             Ok(summary)=>println!("{summary}"),
             Err(error)=>{
-                eprintln!("[BANDO HUB] 분류 정정 감사 조회 실패: {error}");
+                eprintln!("[Asterism] 분류 정정 감사 조회 실패: {error}");
                 std::process::exit(2);
             }
         }
@@ -13485,7 +13485,7 @@ fn main() -> eframe::Result<()> {
                 // can replace the latest manual backup or advance the DB revision.
                 // Failed import must never enable an unregistered intake route.
                 if let Err(_)=business_state::migrate_bound_legacy_sales_routes(){
-                    eprintln!("[BANDO HUB] 기존 판매 경로 이전 실패: 기존 데이터 유지");
+                    eprintln!("[Asterism] 기존 판매 경로 이전 실패: 기존 데이터 유지");
                     #[cfg(windows)]
                     rfd::MessageDialog::new().set_title(format!("{APP_DISPLAY_NAME} 판매 경로"))
                         .set_level(rfd::MessageLevel::Warning)
@@ -13498,7 +13498,7 @@ fn main() -> eframe::Result<()> {
                     // not prevent access to existing business records.
                     #[cfg(feature="product-image-migration")]
                     if let Err(error)=product_images::migrate_bound_default_photos(){
-                        eprintln!("[BANDO HUB] 상품 이미지 이전 실패: {error}");
+                        eprintln!("[Asterism] 상품 이미지 이전 실패: {error}");
                         #[cfg(windows)]
                         rfd::MessageDialog::new().set_title(format!("{APP_DISPLAY_NAME} 상품 이미지"))
                             .set_level(rfd::MessageLevel::Warning)

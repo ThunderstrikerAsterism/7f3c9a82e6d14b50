@@ -241,7 +241,7 @@ pub(crate) mod windows {
             (MINIMIZE_START,MINIMIZE_END),(CREATE,NAMECHANGE)]
             .map(|(a,b)|unsafe{SetWinEventHook(a,b,0,Some(event),0,0,0)});
         if hooks.iter().any(|h|*h==0){
-            eprintln!("[BANDO HUB] 일부 카카오톡 창 이벤트 연결 실패: 안전 조회 유지");
+            eprintln!("[Asterism] 일부 카카오톡 창 이벤트 연결 실패: 안전 조회 유지");
         }
         let mut last=Instant::now()-FALLBACK;
         let mut epoch=0u64;

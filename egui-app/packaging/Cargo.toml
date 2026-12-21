@@ -1,12 +1,12 @@
 [package]
-name = "bando-packager"
+name = "asterism-packager"
 version = "0.1.0"
 edition = "2021"
 publish = false
 description = "Isolated Asterism packaging tool"
 
 [[bin]]
-name = "bando-packager"
+name = "asterism-packager"
 path = "main.rs"
 
 [dependencies]

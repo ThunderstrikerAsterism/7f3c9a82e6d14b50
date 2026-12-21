@@ -18,7 +18,7 @@ fn diagnostic(context:&str,raw:&str){
     drop(recent);
     // Raw errors can contain order data, paths or credentials. Keep only the
     // internal operation label and use the raw error solely for local dedup.
-    eprintln!("[BANDO HUB] UI diagnostic context={context:?}");
+    eprintln!("[Asterism] UI diagnostic context={context:?}");
 }
 fn technical(raw:&str)->bool{
     let lower=raw.to_ascii_lowercase();

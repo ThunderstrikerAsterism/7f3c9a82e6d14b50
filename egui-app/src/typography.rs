@@ -953,15 +953,15 @@ pub fn install(ctx: &egui::Context) {
     ctx.set_fonts(fonts);
 
     match regular_name {
-        Some(path) => eprintln!("[BANDO HUB] UI typeface: {}",path.display()),
-        None => eprintln!("[BANDO HUB] UI typeface fallback: egui default"),
+        Some(path) => eprintln!("[Asterism] UI typeface: {}",path.display()),
+        None => eprintln!("[Asterism] UI typeface fallback: egui default"),
     }
     if bold.is_none() {
-        eprintln!("[BANDO HUB] Emphasis face: system bold unavailable; fallback in use");
+        eprintln!("[Asterism] Emphasis face: system bold unavailable; fallback in use");
     }
     match numeric {
-        Some((path, _)) => eprintln!("[BANDO HUB] Numeric face: {}",path.display()),
-        None => eprintln!("[BANDO HUB] Numeric face: egui monospace fallback"),
+        Some((path, _)) => eprintln!("[Asterism] Numeric face: {}",path.display()),
+        None => eprintln!("[Asterism] Numeric face: egui monospace fallback"),
     }
 }
 

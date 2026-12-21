@@ -182,7 +182,7 @@ jobs:
       - name: Verify native OCR metadata against tree and ZIP fixtures
         shell: pwsh
         run: |
-          $output = cargo test --locked --manifest-path egui-app/packaging/Cargo.toml --bin bando-packager metadata::tests::native_metadata_tree_and_zip_contract -- --exact --nocapture 2>&1 | Out-String
+          $output = cargo test --locked --manifest-path egui-app/packaging/Cargo.toml --bin asterism-packager metadata::tests::native_metadata_tree_and_zip_contract -- --exact --nocapture 2>&1 | Out-String
           $code = $LASTEXITCODE
           Write-Host $output
           if ($code -ne 0) { exit $code }
@@ -190,7 +190,7 @@ jobs:
       - name: Verify native isolated packaging bootstrap (no release or OCR execution)
         shell: pwsh
         run: |
-          cargo run --release --locked --manifest-path egui-app/packaging/Cargo.toml --bin bando-packager -- -VerifyPackagingPython
+          cargo run --release --locked --manifest-path egui-app/packaging/Cargo.toml --bin asterism-packager -- -VerifyPackagingPython
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Verify normal 5000-row aggregate with existing XLSX guard
         shell: pwsh

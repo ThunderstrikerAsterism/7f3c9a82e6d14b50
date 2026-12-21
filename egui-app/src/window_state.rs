@@ -108,7 +108,7 @@ mod native{
             (policy_result,frame_result)
         };
         if policy_result<0||frame_result<0{
-            eprintln!("[BANDO HUB] 네이티브 창 그림자 적용 실패: policy={policy_result:#010x}, frame={frame_result:#010x}");
+            eprintln!("[Asterism] 네이티브 창 그림자 적용 실패: policy={policy_result:#010x}, frame={frame_result:#010x}");
         }
     }
     fn hub()->Option<Hwnd>{
@@ -225,7 +225,7 @@ mod native{
                 self.last_observed=self.last_saved;
                 if let Some(saved)=self.last_saved{
                     if let Err(error)=saved.restore(hwnd){
-                        eprintln!("[BANDO HUB] 창 상태 복원 실패: {error}");
+                        eprintln!("[Asterism] 창 상태 복원 실패: {error}");
                     }
                 }
                 self.sync_shadow(hwnd);
@@ -258,7 +258,7 @@ mod native{
             self.last_write=Some(Instant::now());
             match write_atomic(&path,current.encode().as_bytes()){
                 Ok(())=>self.last_saved=Some(current),
-                Err(error)=>eprintln!("[BANDO HUB] 창 상태 저장 실패: {error}"),
+                Err(error)=>eprintln!("[Asterism] 창 상태 저장 실패: {error}"),
             }
         }
         pub fn finish(&mut self){

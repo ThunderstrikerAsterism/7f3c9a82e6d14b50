@@ -169,10 +169,10 @@ jobs:
         if: ${{ !cancelled() && (steps.compile_source.outcome == 'success' || steps.compile_source.outcome == 'failure') }}
         shell: pwsh
         run: |
-          $listed = cargo test --locked --manifest-path egui-app/packaging/Cargo.toml --bin bando-packager -- --list
+          $listed = cargo test --locked --manifest-path egui-app/packaging/Cargo.toml --bin asterism-packager -- --list
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           if (@($listed | Select-String ": test$").Count -lt 28) { throw 'Packager regression tests missing.' }
-          cargo test --locked --manifest-path egui-app/packaging/Cargo.toml --bin bando-packager -- --nocapture
+          cargo test --locked --manifest-path egui-app/packaging/Cargo.toml --bin asterism-packager -- --nocapture
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Verify existing CMD dispatches the Rust packager
         id: packager_cmd
@@ -185,7 +185,7 @@ jobs:
           $output = cmd.exe /d /c 'PACKAGE_WINDOWS_EGUI.cmd --help' 2>&1 | Out-String
           $code = $LASTEXITCODE
           Write-Host $output
-          if ($code -ne 0 -or !$output.Contains('bando-packager [-Full|-Update]')) { throw 'Rust CMD help dispatch failed.' }
+          if ($code -ne 0 -or !$output.Contains('asterism-packager [-Full|-Update]')) { throw 'Rust CMD help dispatch failed.' }
           $output = cmd.exe /d /c 'PACKAGE_WINDOWS_EGUI.cmd -Full -Update' 2>&1 | Out-String
           $code = $LASTEXITCODE
           Write-Host $output

@@ -151,6 +151,7 @@ fn package(repo:&Path,opts:policy::Options)->Result<()>{
         if full{"FULL PACKAGE: extract the entire ZIP before use."}else{"UPDATE ONLY: close the app and extract over the existing compatible installation. Do not delete or replace its ocr folder. If OCR is missing or incompatible, use the full package."}.into(),
         "Run BANDO-HUB.exe directly (RUN_BANDO_HUB.cmd is optional).".into(),
         "Keep the ocr folder next to BANDO-HUB.exe.".into(),
+        "To show the new product name in Windows, rename the shortcut, not the EXE. Existing shortcuts still open the updated EXE when you extract into the same folder.".into(),
         if opts.images{"MAINTENANCE: import bundled product images into the existing database and remove the verified image pack."}else{"Product images are read from the existing database. Image migration is disabled."}.into(),
         "Close the old app and back up existing business data before upgrading.".into(),
         if full{"FIRST INSTALL ONLY: run SETUP_NEW_BANDO_DATABASE.cmd once if this PC has never used Asterism (including earlier versions named BANDO HUB). Confirm the setup prompt, then open BANDO-HUB.exe. Do not use this command to recover a missing database."}
@@ -186,7 +187,7 @@ fn package(repo:&Path,opts:policy::Options)->Result<()>{
 fn main()->ExitCode{
     let result=(||{
         let opts=policy::Options::parse(env::args_os().skip(1))?;
-        if opts.help{println!("bando-packager [-Full|-Update] [-BaselineZip PATH] [-PreparedOcrRoot PATH] [-ApprovalManifest PATH -ApprovalSha256 HASH] [-ImportProductImages] | -PrepareOcrInputs | -PrepareOcrRuntime [-InputApprovalSha256 HASH] | -VerifyPackagingPython");return Ok(());}
+        if opts.help{println!("asterism-packager [-Full|-Update] [-BaselineZip PATH] [-PreparedOcrRoot PATH] [-ApprovalManifest PATH -ApprovalSha256 HASH] [-ImportProductImages] | -PrepareOcrInputs | -PrepareOcrRuntime [-InputApprovalSha256 HASH] | -VerifyPackagingPython");return Ok(());}
         let repo=Path::new(env!("CARGO_MANIFEST_DIR")).parent().and_then(Path::parent).ok_or("Missing repository root")?;
         if opts.verify_tools{
             if !cfg!(all(target_os="windows",target_arch="x86_64")){return fail("Windows x64 required");}
