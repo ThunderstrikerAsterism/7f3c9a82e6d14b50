@@ -221,9 +221,69 @@ fn crumb_text(ui:&mut Ui,name:&str,width:f32,current:bool,enabled:bool)->Respons
         if current{theme::category_ink(theme::CategoryInkRole::Current)}else{theme::category_ink(theme::CategoryInkRole::Ancestor)});
     crate::ui_primitives::overflow_tooltip(response,visible!=name,name)
 }
-pub(crate) fn crumbs_row(ui:&mut Ui,state:&mut ExplorerState,index:&HashMap<&str,&CategoryNode>,
-    path:&[String],enabled:bool,alpha:f32,slide:f32)->Option<Vec<String>>{
-    crumbs_row_with_drop(ui,state,index,path,enabled,alpha,slide,None,None,None)
+/// The management header is a single action. The text keeps its measured
+/// natural width; unusually long legacy paths can be scrolled instead.
+pub(crate) fn category_path_row(ui:&mut Ui,index:&HashMap<&str,&CategoryNode>,path:&[String],
+    enabled:bool,alpha:f32)->Option<Vec<String>>{
+    category_path_row_with_drop(ui,index,path,enabled,alpha,None,None,None)
+}
+
+fn category_path_row_with_drop(ui:&mut Ui,index:&HashMap<&str,&CategoryNode>,path:&[String],
+    enabled:bool,alpha:f32,mut product_move:Option<&mut Option<Vec<category_tree::ProductMove>>>,
+    mut folder_move:Option<&mut Option<category_tree::FolderMove>>,folder_allowed:Option<&HashSet<String>>)
+    ->Option<Vec<String>>{
+    let mut label=String::from("← 상위로  │  ");
+    let action_end=label.len();
+    let mut ancestors=Vec::new();
+    let mut current_start=label.len();
+    for depth in 0..=path.len(){
+        if depth>0{label.push_str("  ›  ");}
+        current_start=label.len();
+        label.push_str(label_for(index,&path[..depth]));
+        if depth>0&&depth<path.len(){ancestors.push((depth,current_start,label.len()));}
+    }
+    let height=theme::CATEGORY_EXPLORER_CRUMB_HEIGHT;
+    let width=ui.available_width().max(1.0);
+    let needed=crate::button::registry_action_width(ui,&label,theme::ButtonRole::Standard,
+        theme::CATEGORY_EXPLORER_BACK_WIDTH);
+    let (_,clicked)=crate::ui_layout::fixed_row(ui,Vec2::new(width,height),
+        egui::Layout::left_to_right(egui::Align::Center),|row|{
+        let draw=|bar:&mut Ui|{
+            if alpha<1.0{bar.set_opacity(alpha);}
+            let response=crate::button::path_action(bar,&label,current_start,
+                theme::CATEGORY_EXPLORER_BACK_WIDTH,enabled&&!path.is_empty());
+            #[cfg(test)]
+            crate::ui_test_support::record_control_response("category path action",&response,bar.clip_rect(),
+                Some(theme::ACTION_STANDARD_HEIGHT));
+            if enabled&&!ancestors.is_empty()&&(product_move.is_some()||folder_move.is_some()){
+                let measure=|end|typography::category_tree_name_galley(bar,&label[..end],false).size().x;
+                let x=response.rect.center().x-measure(label.len())/2.0;
+                // Drag targets remain available, but are never separate click targets.
+                ancestors.push((path.len()-1,0,action_end));
+                for (depth,start,end) in ancestors{
+                    let r=egui::Rect::from_min_max(egui::pos2(x+measure(start),response.rect.top()),
+                        egui::pos2(x+measure(end),response.rect.bottom())).intersect(bar.clip_rect());
+                    if !r.is_positive(){continue;}
+                    let hit=bar.interact(r,bar.id().with(("category-path-drop",start)),egui::Sense::hover());
+                    let target=&path[depth-1];
+                    if let Some(out)=product_move.as_deref_mut(){
+                        if let Some(request)=category_tree::product_drop_target(bar,&hit,target,true){*out=Some(request);}
+                    }
+                    if let Some(out)=folder_move.as_deref_mut(){
+                        if let Some(request)=category_tree::folder_drop_target(bar,&hit,target,
+                            folder_allowed.is_some_and(|a|a.contains(target)),|id|path[..depth].iter().any(|p|p==id)){
+                            *out=Some(request);
+                        }
+                    }
+                }
+            }
+            response.clicked()
+        };
+        if needed<=width{draw(row)}else{
+            crate::scrollbar::single_strip_viewport(row,"full-category-path",draw)
+        }
+    });
+    clicked.then(||path[..path.len().saturating_sub(1)].to_vec())
 }
 
 fn crumbs_row_with_drop(ui:&mut Ui,state:&mut ExplorerState,index:&HashMap<&str,&CategoryNode>,
@@ -398,9 +458,13 @@ pub(crate) fn explorer_body(menu:&mut Ui,nodes:&[CategoryNode],index:&HashMap<&s
     }).unwrap_or(1.0);
     let nav_slide=motion.as_ref().map(|m|if final_phase{(1.0-alpha)*if m.reverse{-8.0}else{8.0}}
         else{(1.0-alpha)*if m.reverse{8.0}else{-8.0}}).unwrap_or(0.0);
-    if let Some(p)=crumbs_row_with_drop(menu,state,index,&visual_path,enabled&&!busy,alpha,nav_slide,
-        if move_enabled&&enabled&&!busy{Some(&mut product_move)}else{None},
-        if move_enabled&&enabled&&!busy{Some(&mut folder_move)}else{None},folder_allowed){next_path=Some(p);}
+    let nav_action=if totals.is_some(){
+        category_path_row_with_drop(menu,index,&visual_path,enabled&&!busy,alpha,
+            move_enabled.then_some(&mut product_move),move_enabled.then_some(&mut folder_move),folder_allowed)
+    }else{
+        crumbs_row_with_drop(menu,state,index,&visual_path,enabled&&!busy,alpha,nav_slide,None,None,None)
+    };
+    if let Some(p)=nav_action{next_path=Some(p);}
     if totals.is_some(){crate::ui_primitives::section_divider(menu);}
     else{crate::ui_primitives::soft_divider(menu);}
     let searching=!state.search.trim().is_empty();
@@ -794,6 +858,44 @@ mod tests{
         let source=include_str!("category_dropdown.rs");
         let row=source.split("fn crumb_text(").nth(1).unwrap().split("fn crumbs_row(").next().unwrap();
         assert!(row.contains("if current{theme::category_ink(theme::CategoryInkRole::Current)}else{theme::category_ink(theme::CategoryInkRole::Ancestor)}"));
+    }
+    #[test]
+    fn management_category_path_shows_full_names_and_clicks_one_level_up(){
+        let ctx=crate::ui_test_support::test_context();
+        let nodes=vec![
+            CategoryNode{id:"base".into(),name:"반도스탠드".into(),parent:String::new()},
+            CategoryNode{id:"branch".into(),name:"보면대 액세서리".into(),parent:"base".into()},
+            CategoryNode{id:"leaf".into(),name:"아크릴 보면대 부품 세트".into(),parent:"branch".into()},
+        ];
+        let index=tree_index(&nodes);
+        let path=chain(&index,"leaf");
+        let expected="← 상위로  │  전체  ›  반도스탠드  ›  보면대 액세서리  ›  아크릴 보면대 부품 세트";
+        let screen=egui::Rect::from_min_size(egui::Pos2::ZERO,egui::vec2(900.0,180.0));
+        let mut next=None;
+        let mut draw=|events:Vec<egui::Event>|ctx.run(egui::RawInput{
+            screen_rect:Some(screen),events,..Default::default()
+        },|ctx|{
+            egui::CentralPanel::default().show(ctx,|ui|{
+                next=category_path_row(ui,&index,&path,true,1.0);
+            });
+        });
+        let output=draw(Vec::new());
+        let (ink,clip)=crate::ui_test_support::painted_text_rects(&output,expected)
+            .into_iter().next().expect("one painted caption with all names");
+        assert!(clip.contains_rect(ink));
+        let text=output.shapes.iter().find_map(|s| match &s.shape{
+            egui::Shape::Text(text) if text.galley.text()==expected=>Some(text),_=>None,
+        }).unwrap();
+        assert_eq!(text.galley.rows.len(),1);
+        assert!(!text.galley.elided);
+        assert_eq!(text.galley.job.sections.len(),2);
+        let end=egui::pos2(ink.right()-8.0,ink.center().y);
+        let click=|pressed|egui::Event::PointerButton{
+            pos:end,button:egui::PointerButton::Primary,pressed,modifiers:egui::Modifiers::NONE
+        };
+        let _=draw(vec![egui::Event::PointerMoved(end),click(true)]);
+        let _=draw(vec![click(false)]);
+        assert_eq!(next,Some(path[..2].to_vec()));
     }
     #[test]
     fn category_back_is_a_centered_standard_block(){

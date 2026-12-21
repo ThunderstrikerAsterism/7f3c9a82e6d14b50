@@ -61,20 +61,46 @@ pub(crate) fn intake_description_slot(ui:&mut Ui,messages:&[&str],selected:usize
 }
 
 pub(crate) fn reception_capture_shortcuts(ui:&mut Ui){
-    fn key(ui:&mut Ui,text:&str){
+    fn key(ui:&mut Ui,text:Option<&str>){
+        // A crisp, shallow lower edge gives the passive keycap depth
+        // without a gradient, glow or a button interaction.
         theme::role_surface_frame(theme::SurfaceRole::Input,theme::VisualState::Normal,theme::CONTROL_RADIUS)
             .inner_margin(egui::Margin::symmetric(theme::SPACE_8 as i8,theme::SPACE_4 as i8))
-            .show(ui,|cap|cap.label(typography::form_control_label(text)));
+            .shadow(egui::epaint::Shadow{offset:[0,2],blur:0,spread:0,color:theme::shadow_ink(150)})
+            .show(ui,|cap|{
+                if let Some(text)=text{
+                    cap.label(typography::form_control_label(text));
+                    return;
+                }
+                let height=egui::WidgetText::from(typography::form_control_label("S"))
+                    .into_galley(cap,None,f32::INFINITY,egui::TextStyle::Body).size().y;
+                let (slot,_)=cap.shared_allocate_exact_size(Vec2::new(theme::SPACE_16,height),Sense::hover());
+                let ink=theme::text_ink(theme::TextRole::Value,theme::TextState::Normal);
+                let icon=Rect::from_center_size(slot.center(),Vec2::splat(14.0));
+                for (x,y) in [(0.0,0.0),(8.0,0.0),(0.0,8.0),(8.0,8.0)]{
+                    let pane=Rect::from_min_size(icon.min+Vec2::new(x,y),Vec2::splat(6.0));
+                    cap.painter().rect_filled(pane,0.0,ink);
+                    #[cfg(test)]
+                    crate::ui_test_support::record_component_geometry("Windows key pane",pane,cap.clip_rect(),None);
+                }
+            });
     }
-    ui.horizontal(|row|{
-        row.spacing_mut().item_spacing.x=theme::SPACE_4;
-        key(row,"Win");
-        row.label(typography::form_control_label("+"));
-        key(row,"Shift");
-        row.label(typography::form_control_label("+"));
-        key(row,"S");
-        row.add_space(theme::SPACE_8);
-        key(row,"Print Screen");
+    crate::scrollbar::single_strip_viewport(ui,"reception-capture-keys",|content|{
+        let text_height=egui::WidgetText::from(typography::form_control_label("Print Screen"))
+            .into_galley(content,None,f32::INFINITY,egui::TextStyle::Body).size().y;
+        content.spacing_mut().interact_size.y=text_height+2.0*(theme::SPACE_4+theme::FRAME_STROKE_WIDTH);
+        content.horizontal(|row|{
+            row.spacing_mut().item_spacing.x=theme::SPACE_4;
+            row.label(typography::form_control_label("단축키 :"));
+            key(row,None);
+            row.label(typography::form_control_label("+"));
+            key(row,Some("Shift"));
+            row.label(typography::form_control_label("+"));
+            key(row,Some("S"));
+            row.label(typography::form_control_label("또는"));
+            key(row,Some("Print Screen"));
+        });
+        content.add_space(theme::SPACE_2);
     });
 }
 

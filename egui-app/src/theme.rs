@@ -589,7 +589,6 @@ pub const PRODUCT_PICKER_MIN_TEXT_WIDTH:f32 = 200.0;
 pub const MANAGEMENT_CLIENT_ROW_HEIGHT: f32 = MANAGEMENT_COMPACT_ROW_HEIGHT;
 // Text-heavy chooser lists show a primary title and a small status line.
 // React automatic-message/product-notice rows use a 48pt compact role.
-pub const MANAGEMENT_CHOOSER_ROW_HEIGHT: f32 = 48.0;
 /// Single-line navigation choice, independent of button geometry.
 pub const MANAGEMENT_CHOOSER_SINGLE_ROW_HEIGHT: f32 = 32.0;
 // Reception client lookup is a full search-and-compare dialog, not a 460pt

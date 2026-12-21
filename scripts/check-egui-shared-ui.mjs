@@ -2696,7 +2696,7 @@ const highlightContracts = {
     "paint_manual_assignment_recommendation":{"highlight :: paint (":1},
     "paint_manual_source_drag_preview":{"highlight :: paint_parts (":2}},
   "category_tree/mod.rs":{"category_tree_row":{"highlight :: paint (":1}},
-  "composite_client.rs":{"management_chooser_row":{"highlight :: paint_fill (":1}},
+  "composite_client.rs":{"message_chooser_row":{"highlight :: paint_fill (":1}},
   "checkbox/mod.rs":{"checkbox":{"highlight :: checked_checkbox (":1}},
   "dropdown/mod.rs":{"management_dropdown_option_palette":{"highlight :: dropdown_options (":1},
     "management_dropdown_trigger_inner":{"highlight :: action_widget (":1}},
@@ -2808,7 +2808,7 @@ export function auditHighlight(source,file,requireCalls=false){
       "paint_active_background","paint_active_outline","block_shapes_with_states",
       "background_shape","outline_shape","background","outline","mark",
       "paint_required_input","paint_action_hover_corners",
-      "paint_action_hover_surface","category_tree_row","management_chooser_row",
+      "paint_action_hover_surface","category_tree_row","message_chooser_row",
       "workflow_group_card"
     ].includes(fn);
     // Adjacent hover conditions also catch common local-color aliases.
@@ -2817,12 +2817,6 @@ export function auditHighlight(source,file,requireCalls=false){
       /\b(?:if|else|match)\b/.test(preceding);
     if(!explicit&&!migrated&&!localHover)continue;
     const fingerprint=v.slice(i,end+1).join(" ");
-    if(file==="composite_client.rs"&&fn==="management_chooser_row"&&
-       fingerprint==="rect_filled ( rect , theme :: CONTROL_RADIUS , theme :: surface_palette ( theme :: SurfaceRole :: Panel , theme :: VisualState :: Normal ) . fill )"){
-      const key=file+":"+fn+":"+fingerprint;
-      const n=(used.get(key)||0)+1;used.set(key,n);
-      if(n===1)continue;
-    }
     const key=file+":"+fn+":"+fingerprint;
     const n=(used.get(key)||0)+1;used.set(key,n);
     if(n<=(directPaintExceptions.get(key)||0))continue;

@@ -37,7 +37,7 @@ mod shared_ghost_action_contract_tests {
         assert!(back.contains("theme::CATEGORY_EXPLORER_BACK_WIDTH"));
         assert!(!back.contains("egui::Button::new("));
 
-        let nav=source.split("fn crumbs_row(").nth(1).unwrap()
+        let nav=source.split("fn crumbs_row_with_drop(").nth(1).unwrap()
             .split("impl ExplorerState").next().unwrap();
         assert!(nav.contains("category_back_button(&mut back,enabled&&!path.is_empty())"));
         assert!(nav.contains("crate::card::category_ancestor_frame()"));

@@ -1325,19 +1325,23 @@ mod message_template_block_tests{
         },|ctx|{
             egui::CentralPanel::default().show(ctx,|ui|{
                 let single=crate::composite_client::message_chooser_row(ui,"상세주소 부족","",true);
-                let double=crate::composite_client::message_chooser_row(ui,"검증 상품","안내문 등록됨",false);
-                rects=Some((single.rect,double.rect));
+                let with_status=crate::composite_client::message_chooser_row(ui,"검증 상품","안내문 등록됨",false);
+                rects=Some((single.rect,with_status.rect));
             });
         });
-        let (single,double)=rects.unwrap();
+        let (single,with_status)=rects.unwrap();
         assert!((single.height()-theme::ACTION_QUIET_HEIGHT).abs()<0.5);
-        assert!(double.height()>single.height());
+        assert!((with_status.height()-single.height()).abs()<0.5);
         let labels=crate::ui_test_support::painted_text_rects(&output,"상세주소 부족");
         assert_eq!(labels.len(),1);
         assert!((labels[0].0.center().y-single.center().y).abs()<1.0);
         assert!(crate::ui_test_support::painted_text_rects(&output,"기본 문구").is_empty());
         assert!(crate::ui_test_support::painted_text_rects(&output,"수정됨").is_empty());
-        assert_eq!(crate::ui_test_support::painted_text_rects(&output,"안내문 등록됨").len(),1);
+        let combined=output.shapes.iter().find_map(|paint| match &paint.shape {
+            egui::Shape::Text(text) if text.galley.text()=="검증 상품    안내문 등록됨"=>Some(text),
+            _=>None,
+        }).expect("title and status are painted together");
+        assert_eq!(combined.galley.rows.len(),1);
     }
     #[test]
     fn every_template_and_existing_unicode_body_roundtrips_losslessly(){

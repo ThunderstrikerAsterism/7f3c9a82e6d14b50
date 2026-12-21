@@ -10,25 +10,10 @@ use crate::table::{paint_table_galley,management_client_column_widths,management
 use crate::card::paint_reception_client_summary_surface;
 use crate::text_fit::fitted_client_name;
 
-/// Flat navigation choice: no table header, stripes or row rules.
-/// A product with a state caption retains its two-line height.
-/// Painting is confined to the reserved fixed-height rectangle, so hover
-/// and selected styles never change the following row positions.
-pub fn management_chooser_row(
-    ui:&mut Ui,title:&str,status:&str,selected:bool
-)->Response{
-    chooser_row(ui,title,status,selected,false)
-}
-
-/// Compact message navigation always shows the title and status inline.
+/// Compact navigation choice: the title and status share one fixed-height line.
 pub(crate) fn message_chooser_row(ui:&mut Ui,title:&str,status:&str,selected:bool)->Response{
-    chooser_row(ui,title,status,selected,true)
-}
-
-fn chooser_row(ui:&mut Ui,title:&str,status:&str,selected:bool,inline:bool)->Response{
     let width=ui.available_width().max(1.0);
-    let height=if inline||status.is_empty(){theme::MANAGEMENT_CHOOSER_SINGLE_ROW_HEIGHT}
-        else{theme::MANAGEMENT_CHOOSER_ROW_HEIGHT};
+    let height=theme::MANAGEMENT_CHOOSER_SINGLE_ROW_HEIGHT;
     let (rect,response)=ui.shared_allocate_exact_size(
         Vec2::new(width,height),Sense::click()
     );
@@ -44,51 +29,23 @@ fn chooser_row(ui:&mut Ui,title:&str,status:&str,selected:bool,inline:bool)->Res
     }
     let text_ink=if selected{theme::linked_preview_palette().text}
         else{theme::text_ink(theme::TextRole::Value,theme::TextState::Normal)};
-    if inline{
-        let metadata=theme::text_ink(theme::TextRole::Metadata,theme::TextState::Normal);
-        let caption=if status.is_empty(){title.to_owned()}else{format!("{title}    {status}")};
-        let mut job=egui::text::LayoutJob::default();
-        job.wrap.max_rows=1;
-        job.wrap.max_width=(width-2.0*theme::SPACE_12).max(1.0);
-        job.append(title,0.0,egui::TextFormat::simple(typography::input_control_font(),text_ink));
-        if !status.is_empty(){
-            job.append(&caption[title.len()..],0.0,egui::TextFormat::simple(typography::input_control_font(),metadata));
-        }
-        let galley=ui.fonts_mut(|fonts|fonts.layout_job(job));
-        let overflow=galley.elided;
-        let bounds=galley.mesh_bounds;
-        let y=rect.center().y-if bounds.is_positive(){bounds.center().y}else{galley.size().y/2.0};
-        painter.with_shared_clip(rect.shrink2(egui::vec2(theme::SPACE_12,0.0)))
-            .galley(egui::pos2(rect.left()+theme::SPACE_12,y),galley,text_ink);
-        return crate::ui_primitives::overflow_tooltip(response,overflow,&caption)
-            .on_hover_cursor(egui::CursorIcon::PointingHand);
+    let metadata=theme::text_ink(theme::TextRole::Metadata,theme::TextState::Normal);
+    let caption=if status.is_empty(){title.to_owned()}else{format!("{title}    {status}")};
+    let mut job=egui::text::LayoutJob::default();
+    job.wrap.max_rows=1;
+    job.wrap.max_width=(width-2.0*theme::SPACE_12).max(1.0);
+    job.append(title,0.0,egui::TextFormat::simple(typography::input_control_font(),text_ink));
+    if !status.is_empty(){
+        job.append(&caption[title.len()..],0.0,egui::TextFormat::simple(typography::input_control_font(),metadata));
     }
-    let primary=egui::WidgetText::from(typography::body(title).color(text_ink))
-        .into_galley(ui,Some(egui::TextWrapMode::Extend),f32::INFINITY,egui::TextStyle::Body);
-    // Single-line choices belong to named template groups; product choices
-    // retain their existing inset and two-line status layout.
-    let text_inset=if status.is_empty(){theme::SPACE_24}else{theme::SPACE_12};
-    let overflow=primary.size().x>(width-text_inset-theme::SPACE_12).max(0.0);
-    let secondary=(!status.is_empty()).then(||typography::client_table_metadata_galley(
-        ui,status,theme::text_ink(theme::TextRole::Metadata,theme::TextState::Normal)
-    ));
-    let lines=primary.size().y+secondary.as_ref().map_or(0.0,|line|line.size().y+theme::SPACE_4);
-    let x=(rect.left()+text_inset).min(rect.right());
-    let y=rect.center().y-lines/2.0;
-    let content_rect=Rect::from_min_max(
-        egui::pos2(x,rect.top()),egui::pos2(rect.right()-theme::SPACE_12,rect.bottom())
-    );
-    let ink=painter.with_shared_clip(content_rect);
-    ink.galley(egui::pos2(x,y),primary,text_ink);
-    if let Some(secondary)=secondary{
-        ink.galley(
-            egui::pos2(x,y+lines-secondary.size().y),
-            secondary,theme::text_ink(theme::TextRole::Metadata,theme::TextState::Normal)
-        );
-    }
-    crate::ui_primitives::overflow_tooltip(
-        response.on_hover_cursor(egui::CursorIcon::PointingHand),overflow,title
-    )
+    let galley=ui.fonts_mut(|fonts|fonts.layout_job(job));
+    let overflow=galley.elided;
+    let bounds=galley.mesh_bounds;
+    let y=rect.center().y-if bounds.is_positive(){bounds.center().y}else{galley.size().y/2.0};
+    painter.with_shared_clip(rect.shrink2(egui::vec2(theme::SPACE_12,0.0)))
+        .galley(egui::pos2(rect.left()+theme::SPACE_12,y),galley,text_ink);
+    crate::ui_primitives::overflow_tooltip(response,overflow,&caption)
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
 /// Read-only presentation of a canonical client. Used by both management

@@ -716,8 +716,15 @@ pub(crate) fn modal_master_compact_header_in_rect(ui:&mut Ui,rect:Rect,title:&st
 }
 
 fn modal_master_header_with_size(ui:&mut Ui,rect:Rect,title:&str,description:&str,close_label:&str,enabled:bool,compact:bool)->bool{
-    let ppp=ui.ctx().pixels_per_point().max(1.0);
     let rect=crate::ui_layout::geometry::aligned_rect(rect);
+    paint_modal_master_header_edge(ui,rect);
+    modal_master_header_content_in_rect(
+        ui,rect,title,description,close_label,enabled,compact
+    )
+}
+
+fn paint_modal_master_header_edge(ui:&Ui,rect:Rect) {
+    let ppp=ui.ctx().pixels_per_point().max(1.0);
     let paint_rect=crate::ui_layout::pixel_paint::snap_paint_rect(rect,ppp);
     // The modal frame owns the background continuously through this row.
     // A centered line at rect.bottom() is half clipped and can appear
@@ -725,9 +732,6 @@ fn modal_master_header_with_size(ui:&mut Ui,rect:Rect,title:&str,description:&st
     paint_rect.edge_rule(theme::SOFT_DIVIDER_WIDTH,theme::MODAL_MASTER_CONTENT_INSET,ppp,true).fill(
         ui.painter(),0.0,theme::border_ink(theme::BorderRole::Divider)
     );
-    modal_master_header_content_in_rect(
-        ui,rect,title,description,close_label,enabled,compact
-    )
 }
 
 /// Shared height budget for the title, divider and below-rule toolbar.

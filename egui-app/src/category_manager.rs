@@ -13,7 +13,7 @@ use std::collections::{HashMap,HashSet};
 #[derive(Clone,Debug)]
 struct TreeMotion{id:String,opening:bool,started:f64,duration:f64}
 #[derive(Clone,Debug)]
-struct NavMotion{from:Vec<String>,started:f64,duration:f64,reverse:bool}
+struct NavMotion{from:Vec<String>,started:f64,duration:f64}
 #[derive(Clone,Debug)]
 struct ModeMotion{target:bool,started:f64,duration:f64}
 impl ModeMotion{
@@ -111,7 +111,6 @@ pub struct CategoryManager {
     query:String,
     focused:bool,
     focus:category_dropdown::ExplorerState,
-    crumbs:category_dropdown::ExplorerState,
     tree_motion:Option<TreeMotion>,
     nav_motion:Option<NavMotion>,
     mode_motion:Option<ModeMotion>,
@@ -145,7 +144,7 @@ impl Default for CategoryManager {
             selected:String::new(),
             expanded:HashSet::new(),
             initial_roots_expanded:false,
-            query:String::new(),focused:false,focus:Default::default(),crumbs:Default::default(),
+            query:String::new(),focused:false,focus:Default::default(),
             tree_motion:None,nav_motion:None,mode_motion:None,map_cache:None,node_cache:Default::default(),scroll_epoch:0,scroll_to:None,
             product_request:None,product_move:None,drag_hover:Default::default(),product_selection:Default::default(),folder_drop:None,folder_confirmation:None,
             name:String::new(),editor:false,expected_scope:None,
@@ -631,7 +630,7 @@ impl CategoryManager {
         self.selected.clear();
         self.expanded.clear();
         self.initial_roots_expanded=false;
-        self.query.clear();self.focused=false;self.focus=Default::default();self.crumbs=Default::default();
+        self.query.clear();self.focused=false;self.focus=Default::default();
         self.scroll_epoch=epoch;self.focus.scroll_epoch=epoch;self.tree_motion=None;self.nav_motion=None;self.mode_motion=None;self.scroll_to=None;
         self.invalidate_map_cache();
     }
@@ -662,7 +661,7 @@ impl CategoryManager {
             let to=path(cats,target).into_iter().map(|c|c.id).collect::<Vec<_>>();
             let reverse=from.starts_with(&to);
             let depth=if reverse{from.len().saturating_sub(to.len())}else{1};
-            Some(NavMotion{from,started:now,duration:ui_effects::category_motion_ms(depth)/1000.0,reverse})
+            Some(NavMotion{from,started:now,duration:ui_effects::category_motion_ms(depth)/1000.0})
         }else{None};
         self.selected=target.to_owned();
         self.name=self.current(cats).map(|c|c.name).unwrap_or_default();
@@ -907,14 +906,13 @@ impl CategoryManager {
             }else{
                 let current=category_dropdown::chain(&node_index,&self.selected);
                 let now=panel.input(|i|i.time);
-                let (nav_path,alpha,slide)=if let Some(n)=&self.nav_motion{
+                let (nav_path,alpha)=if let Some(n)=&self.nav_motion{
                     let t=ui_effects::progress(now,n.started,n.duration);
-                    let dir=if n.reverse{1.0}else{-1.0};
-                    if t<0.5{(n.from.clone(),1.0-t*2.0,dir*t*16.0)}
-                    else{(current.clone(),(t-0.5)*2.0,-dir*(1.0-t)*16.0)}
-                }else{(current.clone(),1.0,0.0)};
-                if let Some(target)=category_dropdown::crumbs_row(panel,&mut self.crumbs,&node_index,
-                    &nav_path,!busy&&self.nav_motion.is_none(),alpha,slide){
+                    if t<0.5{(n.from.clone(),1.0-t*2.0)}
+                    else{(current.clone(),(t-0.5)*2.0)}
+                }else{(current.clone(),1.0)};
+                if let Some(target)=category_dropdown::category_path_row(panel,&node_index,
+                    &nav_path,!busy&&self.nav_motion.is_none(),alpha){
                     let depth=current.len().saturating_sub(target.len());
                     let branch=current.get(target.len()).cloned();
                     self.select_map(&cats,target.last().map(String::as_str).unwrap_or(""),now,ui_effects::full_motion(panel.ctx()));

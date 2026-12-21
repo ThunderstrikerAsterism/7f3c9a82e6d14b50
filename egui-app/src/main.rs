@@ -8910,7 +8910,7 @@ fn vat_recipient_list_height(count:usize,work_area_height:f32)->f32{
                             intake.add_space(theme::SPACE_12);
                             crate::composite_reception::intake_ocr_caution(intake);
                         }
-                        if self.intake_method==IntakeMethod::Capture{
+                        if matches!(self.intake_method,IntakeMethod::Clipboard|IntakeMethod::Capture){
                             intake.add_space(theme::SPACE_8);
                             crate::composite_reception::reception_capture_shortcuts(intake);
                         }
@@ -14664,7 +14664,7 @@ mod reception_workflow_admission_integration_tests {
 
     #[test]
     fn capture_keycaps_are_visible_without_a_shortcuts_button(){
-        use crate::ui_test_support::{painted_text_rects,test_context};
+        use crate::ui_test_support::{begin_component_geometry,finish_component_geometry,painted_text_rects,test_context};
         let ctx=test_context();
         let mut app=BandoEgui::default();
         let draw=|app:&mut BandoEgui|ctx.run(egui::RawInput{
@@ -14673,24 +14673,44 @@ mod reception_workflow_admission_integration_tests {
         },|ctx|{
             egui::CentralPanel::default().show(ctx,|ui|app.source_section(ui,540.0));
         });
-        let labels=["Win","Shift","S","Print Screen"];
-        let initial=draw(&mut app);
-        for label in labels{assert!(painted_text_rects(&initial,label).is_empty(),"{label} is only for capture");}
-        app.intake_method=IntakeMethod::Capture;
-        for _ in 0..3{let _=draw(&mut app);}
-        let output=draw(&mut app);
-        assert!(painted_text_rects(&output,"단축키").is_empty());
-        let mut positions:Vec<Rect>=vec![];
-        for label in labels{
-            let (ink,clip)=painted_text_rects(&output,label)[0];
-            assert!(clip.contains_rect(ink),"{label} clipped: {ink:?}, {clip:?}");
-            if let Some(previous)=positions.last(){
-                assert!(previous.right()<ink.left() && (previous.center().y-ink.center().y).abs()<=0.5);
+        let expected=["단축키 :","+","Shift","+","S","또는","Print Screen"];
+        for method in IntakeMethod::ALL{
+            app.intake_method=method;
+            for _ in 0..3{let _=draw(&mut app);}
+            begin_component_geometry();
+            let output=draw(&mut app);
+            let icon:Vec<_>=finish_component_geometry(Rect::EVERYTHING).into_iter()
+                .filter(|part|part.role=="Windows key pane").collect();
+            assert!(painted_text_rects(&output,"Win").is_empty());
+            assert!(painted_text_rects(&output,"단축키").is_empty(),"no shortcuts button");
+            if matches!(method,IntakeMethod::Clipboard|IntakeMethod::Capture){
+                assert_eq!(icon.len(),4,"{method:?}: draw all four panes");
+                assert!(icon.iter().all(|part|part.clip.contains_rect(part.rect)));
+                assert_eq!(icon[0].rect.top(),icon[1].rect.top());
+                assert_eq!(icon[0].rect.left(),icon[2].rect.left());
+                assert!(icon[0].rect.right()<icon[1].rect.left()&&icon[0].rect.bottom()<icon[2].rect.top());
+                let mut previous=None::<Rect>;
+                for (i,label) in expected.into_iter().enumerate(){
+                    let (ink,clip)=painted_text_rects(&output,label)[usize::from(i==3)];
+                    assert!(clip.contains_rect(ink),"{method:?} {label} clipped: {ink:?}, {clip:?}");
+                    if let Some(before)=previous{
+                        assert!(before.right()<ink.left()&&(before.center().y-ink.center().y).abs()<=0.5,
+                            "{method:?}: {label} is not in sequence on the same row: {before:?} -> {ink:?}");
+                    }
+                    previous=Some(ink);
+                }
+                let caption=painted_text_rects(&output,expected[0])[0].0;
+                let plus=painted_text_rects(&output,"+")[0].0;
+                assert!(caption.right()<icon[0].rect.left()&&icon[1].rect.right()<plus.left());
+                let warning=painted_text_rects(&output,"이미지 분석기는 글자를 잘못 읽을 수 있습니다. 적용 전에 반드시 원본 이미지와 대조하세요.")[0].0;
+                assert!(warning.bottom()<caption.top(),"keycaps belong below the warning");
+            }else{
+                assert!(icon.is_empty());
+                for label in ["단축키 :","Shift","Print Screen"]{
+                    assert!(painted_text_rects(&output,label).is_empty(),"{method:?}: unexpected {label}");
+                }
             }
-            positions.push(ink);
         }
-        let warning=painted_text_rects(&output,"이미지 분석기는 글자를 잘못 읽을 수 있습니다. 적용 전에 반드시 원본 이미지와 대조하세요.")[0].0;
-        assert!(warning.bottom()<positions[0].top(),"keycaps belong below the warning");
     }
 
     #[test]

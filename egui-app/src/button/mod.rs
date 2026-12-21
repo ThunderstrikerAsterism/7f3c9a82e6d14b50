@@ -107,14 +107,14 @@ pub(crate) fn action(ui: &mut Ui, label: &str, role: ButtonRole, enabled: bool) 
 pub(crate) fn action_with_min_width(
     ui: &mut Ui, label: &str, role: ButtonRole, enabled: bool, min_width: f32,
 ) -> Response {
-    action_with_palette(ui, label, role, enabled, min_width, false,None,None,None,None)
+    action_with_palette(ui, label, role, enabled, min_width, false,None,None,None,None,None)
 }
 
 /// A file name must not expand its pane; retain the full name in the shared overflow tooltip.
 /// Actions embedded in colored review cards retain their original role geometry
 /// and hover behavior, but use the shared white action palette when enabled.
 pub(crate) fn review_action(ui: &mut Ui, label: &str, role: ButtonRole, enabled: bool) -> Response {
-    action_with_palette(ui, label, role, enabled, 0.0, true,None,None,None,None)
+    action_with_palette(ui, label, role, enabled, 0.0, true,None,None,None,None,None)
 }
 
 /// One visual role/state contract for standard widgets and fixed-rect actions.
@@ -135,12 +135,12 @@ pub(crate) fn field_action_palette(enabled:bool,enabled_ink:Color32)
 pub(crate) fn action_with_emphasis(
     ui:&mut Ui,label:&str,role:ButtonRole,enabled:bool,emphasis:Option<crate::highlight::Role>
 )->Response{
-    action_with_palette(ui,label,role,enabled,0.0,false,emphasis,None,None,None)
+    action_with_palette(ui,label,role,enabled,0.0,false,emphasis,None,None,None,None)
 }
 /// An inert action retains its settled eligibility palette during a short
 /// snapshot lock; native input and hover remain disabled even if miscalled.
 pub(crate) fn action_while_locked(ui:&mut Ui,label:&str,role:ButtonRole,eligible:bool)->Response{
-    action_with_palette(ui,label,role,false,0.0,false,None,Some(eligible),None,None)
+    action_with_palette(ui,label,role,false,0.0,false,None,Some(eligible),None,None,None)
 }
 fn action_font_size(role:ButtonRole)->f32 {
     match role {
@@ -190,11 +190,17 @@ pub(crate) fn registry_action_width_at(ctx:&egui::Context,style:&egui::Style,
         .max(minimum).ceil()
 }
 
+/// A standard navigation action with the end of its caption highlighted.
+pub(crate) fn path_action(ui:&mut Ui,label:&str,current_start:usize,min_width:f32,enabled:bool)->Response{
+    action_with_palette(ui,label,ButtonRole::Standard,enabled,min_width,false,None,None,None,None,
+        Some(current_start))
+}
+
 fn action_with_palette(
-    ui: &mut Ui, label: &str, role: ButtonRole, enabled: bool, min_width: f32,
-    review_white: bool,emphasis:Option<crate::highlight::Role>,
-    locked_visual:Option<bool>,segment:Option<crate::highlight::Geometry>,padding_override:Option<f32>,
-) -> Response {
+    ui:&mut Ui,label:&str,role:ButtonRole,enabled:bool,min_width:f32,review_white:bool,
+    emphasis:Option<crate::highlight::Role>,locked_visual:Option<bool>,
+    segment:Option<crate::highlight::Geometry>,padding_override:Option<f32>,current_start:Option<usize>,
+)->Response{
     let active_subtab=segment.is_some();
     let effective_enabled=enabled && ui.is_enabled();
     let visual_enabled=locked_visual.unwrap_or(effective_enabled);
@@ -234,8 +240,16 @@ fn action_with_palette(
         ui.spacing_mut().button_padding = Vec2::new(padding_x, padding_y);
         // Keep native size/interaction while centering the visible glyphs,
         // not the font's asymmetric line box.
-        let galley=egui::WidgetText::from(typography::action_label(label,font_size,important,color))
-            .into_galley_impl(ui.ctx(),ui.style(),egui::text::TextWrapping::no_max_width(),
+        let caption_text=if let Some(start)=current_start.filter(|_|effective_enabled){
+            let mut job=egui::text::LayoutJob::default();
+            let font=typography::input_control_font();
+            job.append(&label[..start],0.0,egui::TextFormat::simple(font.clone(),color));
+            job.append(&label[start..],0.0,egui::TextFormat::simple(font,theme::category_ink(theme::CategoryInkRole::Current)));
+            egui::WidgetText::from(job)
+        }else{
+            egui::WidgetText::from(typography::action_label(label,font_size,important,color))
+        };
+        let galley=caption_text.into_galley_impl(ui.ctx(),ui.style(),egui::text::TextWrapping::no_max_width(),
                 egui::TextStyle::Button.into(),egui::Align::Center);
         let caption=egui::Id::new("action-caption");
         let mut button=egui::Button::new((
@@ -838,7 +852,7 @@ fn navigation_strip(ui:&mut Ui,labels:&[(&str,bool,bool)],kind:NavigationStripKi
                 let response=if matches!(kind,NavigationStripKind::Compact){
                     let padding=theme::SPACE_6;
                     action_with_palette(bar,title,role,*enabled,width-2.0*(action_padding_x(role)-padding),
-                        false,None,None,None,Some(padding))
+                        false,None,None,None,Some(padding,None))
                 }else{action_with_min_width(bar,title,role,*enabled,width)};
                 if response.clicked(){
                     pressed=Some(index);
@@ -990,7 +1004,7 @@ pub(crate) fn reception_item_header_action(ui:&mut Ui,rollback:bool,state:impl I
     action_with_palette(
         ui,if rollback{cancel}else{add},
         role,enabled,width,false,
-        required.then_some(crate::highlight::Role::RequiredInput),None,None,None
+        required.then_some(crate::highlight::Role::RequiredInput),None,None,None,None
     )
 }
 

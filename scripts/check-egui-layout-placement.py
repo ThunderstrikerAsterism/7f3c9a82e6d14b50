@@ -90,6 +90,7 @@ PIXEL_MIXED = {
 PIXEL_PAINT_ONLY = {
     "modal_master_workspace_finish",
     "paint_modal_master_footer_surface",
+    "paint_modal_master_header_edge",
 }
 
 def function_regions(code, names):
