@@ -822,16 +822,16 @@ impl ExcelManager{
             let decision=crate::popup::show_delete_confirmation(
                 ctx,work_area,"excel-queued-order-delete","주문 삭제","주문 삭제",
                 !busy,writable,crate::popup::DeleteBody::Plain,|ui|{
-                    ui.label(format!("{} / {}",customer,delivery_summary));
-                    ui.label("주문 및 배송 정보가 폐기되며 판매량과 일일 결산에서 제외됩니다.");
-                    if has_tracking{ui.label("등록된 운송장 번호가 폐기됩니다.");}
-                    if quick_sent{ui.label("등록된 기사 연락처가 폐기됩니다. 퀵 발송 취소는 직접 처리해 주세요.");}
-                    if has_payment{ui.label("해당 주문의 입금 내역이 폐기됩니다. 입금액 환불은 직접 처리해 주세요.");}
+                    ui.label(typography::dialog_body(&format!("{} / {}",customer,delivery_summary)));
+                    ui.label(typography::dialog_body("주문 및 배송 정보가 폐기되며 판매량과 일일 결산에서 제외됩니다."));
+                    if has_tracking{ui.label(typography::dialog_body("등록된 운송장 번호가 폐기됩니다."));}
+                    if quick_sent{ui.label(typography::dialog_body("등록된 기사 연락처가 폐기됩니다. 퀵 발송 취소는 직접 처리해 주세요."));}
+                    if has_payment{ui.label(typography::dialog_body("해당 주문의 입금 내역이 폐기됩니다. 입금액 환불은 직접 처리해 주세요."));}
                     if has_export||has_tracking{
-                        ui.label("작성된 발송 및 취합 Excel에서 해당 주문 행을 삭제합니다.");
-                        ui.label("열려 있거나 변경된 파일은 정리가 지연될 수 있습니다. 택배 발송 취소는 직접 처리해 주세요.");
+                        ui.label(typography::dialog_body("작성된 발송 및 취합 Excel에서 해당 주문 행을 삭제합니다."));
+                        ui.label(typography::dialog_body("열려 있거나 변경된 파일은 정리가 지연될 수 있습니다. 택배 발송 취소는 직접 처리해 주세요."));
                     }
-                    ui.label("삭제한 주문은 복구할 수 없습니다.");
+                    ui.label(typography::dialog_body("삭제한 주문은 복구할 수 없습니다."));
                 });
             if decision==crate::popup::ConfirmDecision::Cancel{self.confirm_delete=false;self.error=None;}
             if decision==crate::popup::ConfirmDecision::Confirm{action=Some("delete_history_order");}
@@ -847,7 +847,7 @@ impl ExcelManager{
                             ui.horizontal(|summary|{
                                 summary.label(typography::section_heading(&customer));
                                 summary.with_layout(egui::Layout::right_to_left(Align::Center),|right|{
-                                    right.label(typography::body(&delivery_summary));
+                                    right.label(typography::dialog_body(&delivery_summary));
                                 });
                             });
                             crate::ui_primitives::section_divider(ui);
@@ -856,7 +856,7 @@ impl ExcelManager{
                             let _=crate::ui_primitives::section_divider_with_top_gap(
                                 ui,theme::SECTION_DIVIDER_GAP
                             );
-                            if entry.is_none()&&quick_pending.is_none()&&handover_pending.is_none(){ui.label("현재 주문 상태에서는 접수 화면으로 되돌릴 수 없습니다.");}
+                            if entry.is_none()&&quick_pending.is_none()&&handover_pending.is_none(){ui.label(typography::dialog_body("현재 주문 상태에서는 접수 화면으로 되돌릴 수 없습니다."));}
                             let width=ui.available_width();
                             for ship in &handover_ships{
                                 let sid=text(ship,"id");
@@ -1391,6 +1391,47 @@ mod table_state_tests {
         assert!(management.contains("direct-dispatch"));
         assert!(management.contains("handover-complete"));
     }
+    #[test]
+    fn order_management_dialogs_render_body_at_sixteen_points(){
+        let area=Rect::from_min_size(egui::Pos2::ZERO,Vec2::new(1920.0,1080.0));
+        for confirm_delete in [false,true]{
+            let ctx=crate::ui_test_support::test_context();
+            let mut manager=ExcelManager::geometry_fixture(
+                Arc::new(crate::ui_test_support::PopupGeometryGateway{writable:true}),ctx.clone(),2,true);
+            manager.result=Some(Snapshot{
+                state:json!({
+                    "orders":[{"id":"order","status":"EXPORTED","paid":true,
+                        "clientSnapshot":{"name":"테스트상사"},
+                        "recipients":[{"id":"recipient","items":[{"name":"첼로 스탠드","quantity":1}]}]}],
+                    "workflow":{"shipments":[{"id":"shipment","orderId":"order","recipientId":"recipient"}]}
+                }),
+                shipments:json!({"shipments":[]}),
+            });
+            manager.managed_order=Some("order".into());
+            manager.confirm_delete=confirm_delete;
+            let expected:&[&str]=if confirm_delete{&[
+                "테스트상사 / 택배 1건",
+                "주문 및 배송 정보가 폐기되며 판매량과 일일 결산에서 제외됩니다.",
+                "해당 주문의 입금 내역이 폐기됩니다. 입금액 환불은 직접 처리해 주세요.",
+                "작성된 발송 및 취합 Excel에서 해당 주문 행을 삭제합니다.",
+                "열려 있거나 변경된 파일은 정리가 지연될 수 있습니다. 택배 발송 취소는 직접 처리해 주세요.",
+                "삭제한 주문은 복구할 수 없습니다.",
+            ]}else{&["택배 1건","현재 주문 상태에서는 접수 화면으로 되돌릴 수 없습니다."]};
+            let mut labels=Vec::new();
+            for _ in 0..3{
+                let output=ctx.run(egui::RawInput{screen_rect:Some(area),..Default::default()},
+                    |ctx|manager.show_manage_modal(ctx,area));
+                labels=crate::ui_test_support::painted_labels(&output,area);
+            }
+            for caption in expected{
+                let label=labels.iter().find(|label|label.text==*caption)
+                    .unwrap_or_else(||panic!("missing {caption}: {labels:?}"));
+                assert_eq!(label.font.as_ref().map(|font|font.size),Some(16.0),"{caption}");
+            }
+            assert!(manager.operation.is_none(),"rendering must not dispatch an order mutation");
+        }
+    }
+
     #[test]
     fn order_management_items_reserve_ten_rows_in_scrollable_popup(){
         for count in [0,1,10,11,20]{

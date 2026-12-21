@@ -416,6 +416,10 @@ pub(crate) fn input_placeholder_ink(text:&str,ink:Color32)->RichText{
 }
 
 pub fn body(text: &str) -> RichText { render(text, Role::Body) }
+/// Readable prose for modal warnings and summaries without enlarging page body text.
+pub(crate) fn dialog_body(text:&str)->RichText{
+    body(text).size(FONT_CONTROL)
+}
 
 pub(crate) fn date_control_font()->FontId{
     data_value_font(DataValueKind::Date,DataValueContext::Control)
