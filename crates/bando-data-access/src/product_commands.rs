@@ -178,8 +178,7 @@ pub fn management_scope_token(state:&Value,domain:&str)->String{
     }).collect::<Vec<_>>();
     let mut input=json!({"domain":domain,"data":state[domain],"products":products});
     if domain=="categories"{
-        input["businessGroups"]=json!(state["settings"]["businessProfiles"].as_array().into_iter().flatten()
-            .map(|r|json!([r["id"],r["name"],r["active"],r["legacyCatalogKey"]])).collect::<Vec<_>>());
+        input["catalogGroups"]=json!(crate::catalog_groups(state));
     }
     format!("{:x}",Sha256::digest(input.to_string().as_bytes()))
 }
@@ -377,9 +376,6 @@ fn moved_product(before:&Value,actual:&Value,source:&str,target:&str,at:&str)->R
     if let Some((root,_))=target_path.first(){
         let expected=crate::catalog_group_for_category(before,root);
         if let Some(expected)=expected{
-            if before["settings"].get("businessProfiles").is_some()&&!crate::registered_catalog_groups(before).iter().any(|(key,_)|key==&expected){
-                return Err("사용 중인 사업자의 분류를 선택하세요.".into());
-            }
             if actual["catalog"].as_str().is_some_and(|v|!v.is_empty()&&v!="DEMO"&&v!=expected.as_str()){
                 return Err("상품의 최상위 구분과 이동 대상이 일치하지 않습니다.".into());
             }
@@ -720,6 +716,15 @@ pub fn patch_product_v2(conn:&mut Connection, request:&Value)->Result<Value,Stri
             result.get("state").filter(|v|v.is_object()).cloned()
                 .ok_or("Rust 별칭 삭제 결과 형식 오류")?
         }
+        "change_category" if data["catalogGroup"]==true=>{
+            let mut candidate=before.clone();
+            let id=data["categoryId"].as_str().unwrap_or("");
+            let key=if id.is_empty(){unique_id("catalog")?}else{
+                id.strip_prefix("catalog-root:").ok_or("상품군 ID 오류")?.to_owned()
+            };
+            crate::category_assignment::put_catalog_group(&mut candidate,&key,required(data,"name")?,id.is_empty())?;
+            candidate
+        }
         "change_category" | "delete_category"=>{
             // React CategoryManager supplies virtual catalog roots in its
             // state. The same roots must be present before native validation,
@@ -766,8 +771,7 @@ pub fn patch_product_v2(conn:&mut Connection, request:&Value)->Result<Value,Stri
                 cats.retain(|c|{
                     let id=c["id"].as_str().unwrap_or("");
                     !required_roots.iter().any(|r|r["id"]==c["id"])||used.contains(id)
-                        ||(matches!(id,"catalog-root:BANDOSTAND"|"catalog-root:BANDOMALL")
-                            &&before["categories"].as_array().into_iter().flatten().any(|old|old["id"]==c["id"]))
+                        ||before["categories"].as_array().into_iter().flatten().any(|old|old["id"]==c["id"])
                 });
                 for cat in cats.iter_mut().filter(|c|required_roots.iter().any(|r|r["id"]==c["id"])){
                     // Display-name changes are owned by the business registry,
@@ -790,6 +794,9 @@ pub fn patch_product_v2(conn:&mut Connection, request:&Value)->Result<Value,Stri
         }
         _=>return Err("허용되지 않은 상품관리 저장 명령입니다.".into()),
     };
+    if matches!(action,"upsert_product"|"apply_product_workbook"|"change_category"|"delete_category"|"move_products_to_category"){
+        crate::category_assignment::materialize_catalog_groups(&mut next);
+    }
     next["revision"]=json!(current);
     Ok((next!=*before).then_some(next))
     };
@@ -879,6 +886,49 @@ mod drag_write_replay_tests{
                 rusqlite::params![product.to_string(),id]).unwrap();
         }
         conn
+    }
+    #[test]
+    fn register_product_and_manage_catalog_without_a_business(){
+        let mut conn=dispatch_fixture();
+        let raw:String=conn.query_row("SELECT payload FROM app_state WHERE id=1",[],|r|r.get(0)).unwrap();
+        let mut root:Value=serde_json::from_str(&raw).unwrap();
+        root["settings"]["businessProfiles"]=json!([]);
+        conn.execute("UPDATE app_state SET payload=?1 WHERE id=1",[root.to_string()]).unwrap();
+        let before=crate::read_v2_snapshot(&conn).unwrap();
+        let saved=patch_product_v2(&mut conn,&json!({"expectedRevision":before["revision"],"action":"upsert_product","data":{"product":{
+            "name":"독립 신규 상품","catalog":"BANDOSTAND","origin":"FACTORY","categories":["b"],"category":"test-leaf","defaultColor":"","active":true,
+            "salesChannelIds":["web"],"variants":[{"retail":12000,"wholesale":null,"semi":null,"color":"","url":"","source":"MANUAL"}]
+        }}})).unwrap();
+        let product=saved["products"].as_array().unwrap().iter().find(|p|p["name"]=="독립 신규 상품").unwrap().clone();
+        assert_eq!(product["salesChannelIds"],json!(["web"]));
+        let added=patch_product_v2(&mut conn,&json!({"expectedRevision":saved["revision"],"action":"change_category","data":{
+            "catalogGroup":true,"name":"독립 상품군","expectedScope":management_scope_token(&saved,"categories")
+        }})).unwrap();
+        let group=crate::resolve_catalog_group(&added,"독립 상품군").unwrap();
+        let renamed=patch_product_v2(&mut conn,&json!({"expectedRevision":added["revision"],"action":"change_category","data":{
+            "catalogGroup":true,"categoryId":crate::category_root_id(&group),"name":"독립 상품군 이름","expectedScope":management_scope_token(&added,"categories")
+        }})).unwrap();
+        let moved=patch_product_v2(&mut conn,&json!({"expectedRevision":renamed["revision"],"action":"change_category","data":{
+            "name":"신규 하위 분류","parentId":crate::category_root_id(&group),
+            "expectedScope":management_scope_token(&renamed,"categories")
+        }})).unwrap();
+        let again=crate::read_v2_snapshot(&conn).unwrap();
+        assert_eq!(again["settings"]["businessProfiles"],json!([]));
+        assert_eq!(crate::resolve_catalog_group(&again,"독립 상품군 이름").unwrap(),group);
+        assert!(again["products"].as_array().unwrap().contains(&product));
+        assert!(again["categories"].as_array().unwrap().iter().any(|c|c["name"]=="신규 하위 분류"));
+        assert_eq!(again["orders"],before["orders"]);
+        assert_eq!(again["revision"],moved["revision"]);
+        let source=json!({"revision":again["revision"],"products":[
+            {"row":2,"cells":["","NO-BUSINESS","엑셀 신규 상품","","",group,"FACTORY","","","","","",""]}],
+            "options":[{"row":2,"cells":["","NO-BUSINESS","","","","","","8900","",""]}]});
+        let preview=preview_unified_product_workbook(&again,&source).unwrap();
+        assert_eq!(preview["rows"][0]["status"],"ADD","{preview}");
+        let stored=patch_product_v2(&mut conn,&json!({"expectedRevision":again["revision"],"action":"apply_product_workbook","data":{"preview":preview}})).unwrap();
+        let xlsx=stored["products"].as_array().unwrap().iter().find(|p|p["name"]=="엑셀 신규 상품").unwrap();
+        assert_eq!(xlsx["catalog"],group);
+        assert_eq!(xlsx["variants"][0]["retail"],8900);
+        assert_eq!(crate::read_v2_snapshot(&conn).unwrap()["products"],stored["products"]);
     }
     fn dispatch_request(target:&str,expected:&str)->Value{
         json!({"expectedRevision":7,"action":"change_product_dispatch_location","data":{

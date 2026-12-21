@@ -145,7 +145,7 @@ pub(crate) fn validate_product_fields(state:&Value,product:&Value,is_new:bool)->
             return Err("가격 기록의 필수 정보 또는 금액이 올바르지 않습니다.".into());
         }
     }
-    // Current registered businesses own new catalog identities. A stored
+    // The product catalog directory owns new identities, independently of businesses. A stored
     // identity must be the actual group key, not its display name or the
     // historical missing-catalog fallback. Pre-directory compatibility and
     // existing/synthetic records remain independent of new registration.

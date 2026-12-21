@@ -1092,6 +1092,7 @@ fn apply_settings_changes_with_working_refs(
             state["settings"]["retiredSalesChannels"]=Value::Array(retired);
         }
     }
+    if changes.contains_key("businessProfiles"){crate::category_assignment::materialize_catalog_groups(&mut state);}
     let prior_sender_settings=(changes.contains_key("senderProfiles")||changes.contains_key("businessProfiles")).then(||state["settings"].clone());
     let prior_address=state["settings"].get("senderAddress").cloned().unwrap_or(Value::Null);
     let prior_notices=state["settings"].get("provisionalProductNotices").cloned().unwrap_or(Value::Null);

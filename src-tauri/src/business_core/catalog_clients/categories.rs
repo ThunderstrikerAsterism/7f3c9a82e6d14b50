@@ -54,7 +54,7 @@ pub(super) fn validate(before:Option<&Value>,next:&Value)->Result<(),String>{
     if let Some(before)=before{
         bando_data_access::validate_category_transition(before,next)?;
     }else{
-        bando_data_access::validate_category_transition(&json!({"products":[],"categories":[]}),next)?;
+        bando_data_access::validate_catalog_bootstrap(next)?;
     }
     Ok(())
 }
@@ -113,18 +113,11 @@ fn change(input:&Value,id:&str,name:&str,parent:Option<&str>,transfer:bool,
     let original=original_cats.iter().find(|cat|field(cat,"id")==id);
     let moving=original.is_some_and(|cat|parent_id(cat)!=parent);
     if original.is_some()&&bando_data_access::catalog_roots(input).iter().any(|r|field(r,"id")==id){
-        return Err("사업자 최상위 분류는 사업자 관리에서 변경하세요.".into());
+        return Err("상품군 이름은 상품군 관리에서 변경하세요.".into());
     }
     if original.is_none()||moving{
         let group=parent.and_then(|id|bando_data_access::catalog_group_for_category(input,id));
-        if input["settings"].get("businessProfiles").is_some()&&group.is_none(){
-            return Err("등록된 사업자의 분류를 선택하세요.".into());
-        }
         if let Some(group)=group{
-            if input["settings"].get("businessProfiles").is_some()&&
-                !bando_data_access::registered_catalog_groups(input).iter().any(|(key,_)|key==&group){
-                return Err("사용 중인 사업자의 분류를 선택하세요.".into());
-            }
             if moving&&bando_data_access::catalog_group_for_category(input,id).is_some_and(|key|key!=group){
                 return Err(if guard_message.is_empty(){"상품 소속 충돌".into()}else{guard_message.to_owned()});
             }
@@ -309,7 +302,7 @@ fn legacy_add(input:&Value,id:&str,name:&str,parent:Option<&str>)->Result<Value,
 }
 fn legacy_rename(input:&Value,id:&str,name:&str)->Result<Value,String>{
     if bando_data_access::catalog_roots(input).iter().any(|r|field(r,"id")==id){
-        return Err("사업자 최상위 분류는 사업자 관리에서 변경하세요.".into());
+        return Err("상품군 이름은 상품군 관리에서 변경하세요.".into());
     }
     let mut next=input.clone();
     let trimmed=name.trim();

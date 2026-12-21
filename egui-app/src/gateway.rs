@@ -413,6 +413,7 @@ fn reception_review_catalog_projection(full:&Value,client_id:Option<&str>)->Resu
 fn product_catalog_projection(full:&Value)->Result<Value,String>{
     let mut catalog=management_catalog_projection(full)?;
     catalog["settings"]["priceTiers"]=full["settings"]["priceTiers"].clone();
+    if let Some(groups)=full["settings"].get("catalogGroups"){catalog["settings"]["catalogGroups"]=groups.clone();}
     catalog["settings"]["salesChannels"]=directory_metadata(&full["settings"])["salesChannels"].clone();
     catalog["settings"]["businessProfiles"]=serde_json::json!(full["settings"]["businessProfiles"].as_array().into_iter().flatten().map(|r|{
         let mut row=serde_json::json!({"id":r["id"],"name":r["name"],"active":r["active"]});
@@ -420,6 +421,18 @@ fn product_catalog_projection(full:&Value)->Result<Value,String>{
         row
     }).collect::<Vec<_>>());
     Ok(catalog)
+}
+
+#[cfg(test)]
+#[test]
+fn product_management_projection_keeps_independent_catalog_directory(){
+    let full=serde_json::json!({"settings":{"businessProfiles":[],"catalogGroups":[
+        {"id":"catalog-a","name":"Independent"}
+    ]},"clients":[],"products":[],"categories":[]});
+    let projected=product_catalog_projection(&full).unwrap();
+    assert_eq!(bando_data_access::catalog_groups(&projected),vec![("catalog-a".to_owned(),"Independent".to_owned())]);
+    assert_eq!(bando_data_access::management_scope_token(&projected,"categories"),
+        bando_data_access::management_scope_token(&full,"categories"));
 }
 
 fn message_account_wire(state:&Value)->Result<Vec<Value>,String>{

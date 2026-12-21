@@ -141,7 +141,7 @@ pub fn export(state:&Value)->Result<Vec<u8>,String>{
             }
             row+=1;
         }
-        for (id,name) in bando_data_access::registered_catalog_groups(state){
+        for (id,name) in bando_data_access::catalog_groups(state){
             for (j,val) in ["상품군",id.as_str(),name.as_str(),""].iter().enumerate(){
                 sheet.write_string(row,j as u16,*val).map_err(|e|e.to_string())?;
             }

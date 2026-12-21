@@ -35,7 +35,7 @@ REQUIRED = {
     (STORAGE, "write_validated"): ["crate::relational_write::store_v2_relational_delta(tx,current,&state)?"],
     (CATALOG, "apply_product_workbook"): ["bando_data_access::validate_category_transition(state,&next)?;"],
     (CATEGORIES, "validate"): ["bando_data_access::validate_category_transition(before,next)?;",
-        "bando_data_access::validate_category_transition(&json!({:[],:[]}),next)?;"],
+        "bando_data_access::validate_catalog_bootstrap(next)?;"],
     (CATEGORIES, "legacy_add"): ["validate(Some(input),&next)?;"],
     (TAURI, "write_snapshot"): ["bando_data_access::write_v2_snapshot(conn,state,expected_revision,validate_orders)",
         "bando_data_access::validate_category_transition(&current,&state)?;"],
@@ -96,7 +96,7 @@ def check_contract(path, source):
         # Only the isolated, exclusive-create bootstrap is a reviewed full
         # writer. New product assignments must pass the authoritative validator.
         body=body_for(code,"initialize_from_seed") or ""
-        check="bando_data_access::validate_category_transition(&serde_json::json!({:[],:[]}),&state)?;"
+        check="bando_data_access::validate_catalog_bootstrap(&state)?;"
         write="bando_data_access::store_v2_relational(&tx,&state)?;"
         if check+write not in body:
             findings.append("initialize_from_seed: full seed write requires immediately preceding category validation")

@@ -128,6 +128,7 @@ pub struct CategoryManager {
     editor:bool,
     expected_scope:Option<String>,
     operation:Option<Operation>,
+    new_group:Option<String>,
     new_name:String,
     target:String,
     transfer:bool,
@@ -148,7 +149,7 @@ impl Default for CategoryManager {
             tree_motion:None,nav_motion:None,mode_motion:None,map_cache:None,node_cache:Default::default(),scroll_epoch:0,scroll_to:None,
             product_request:None,product_move:None,drag_hover:Default::default(),product_selection:Default::default(),folder_drop:None,folder_confirmation:None,
             name:String::new(),editor:false,expected_scope:None,
-            operation:None,new_name:String::new(),target:String::new(),
+            operation:None,new_group:None,new_name:String::new(),target:String::new(),
             transfer:false,confirm:None,after_save:None,
             switch_to_list:false,global_leave_approved:false,
             delete_parent:None,error:None,
@@ -186,12 +187,9 @@ fn category_depth(cats:&[Category],id:&str)->usize{
     let chain=path(cats,id);
     chain.len().saturating_sub(usize::from(chain.first().is_some_and(|c|is_root(&c.id))))
 }
-fn can_add_child(cats:&[Category],catalog:&Value,id:&str)->bool{
+fn can_add_child(cats:&[Category],_catalog:&Value,id:&str)->bool{
     category_depth(cats,id)<bando_data_access::MAX_CATEGORY_DEPTH
         &&path(cats,id).iter().all(|c|c.active)
-        &&(catalog["settings"].get("businessProfiles").is_none()
-            ||bando_data_access::catalog_group_for_category(catalog,id).is_some_and(|key|
-                bando_data_access::registered_catalog_groups(catalog).iter().any(|(group,_)|group==&key)))
 }
 fn can_move_folder(cats:&[Category],catalog:&Value,source:&str,target:&str)->bool{
     if !can_add_child(cats,catalog,target){return false;}
@@ -402,7 +400,7 @@ impl CategoryManager {
     }
     fn rename_dirty(&self,cats:&[Category])->bool{
         self.editor && self.current(cats).is_some_and(|current|
-            !is_root(&current.id)&&self.name.trim()!=current.name.trim())
+            self.name.trim()!=current.name.trim())
     }
     fn operation_dirty(&self,cats:&[Category])->bool{
         let Some(current)=self.current(cats)else{return false};
@@ -420,17 +418,17 @@ impl CategoryManager {
         self.rename_dirty(&cats)||self.operation_dirty(&cats)
     }
     pub fn has_overlay(&self)->bool{
-        self.editor||self.operation.is_some()||self.confirm.is_some()||self.folder_confirmation.is_some()
+        self.editor||self.new_group.is_some()||self.operation.is_some()||self.confirm.is_some()||self.folder_confirmation.is_some()
     }
     pub fn request_tab_leave(&mut self,catalog:&Value)->bool{
-        if self.folder_confirmation.is_some(){return false;}
+        if self.new_group.is_some()||self.folder_confirmation.is_some(){return false;}
         if self.dirty(catalog){
             self.confirm=Some(Confirm::SwitchTab);
             false
         }else{true}
     }
     pub fn request_global_leave(&mut self,catalog:&Value)->bool{
-        if self.folder_confirmation.is_some(){return false;}
+        if self.new_group.is_some()||self.folder_confirmation.is_some(){return false;}
         if self.dirty(catalog){
             self.confirm=Some(Confirm::GlobalLeave);
             false
@@ -465,6 +463,7 @@ impl CategoryManager {
         self.tree_motion=None;self.nav_motion=None;
         self.editor=false;
         self.operation=None;
+        self.new_group=None;
         self.confirm=None;
         self.after_save=None;
     }
@@ -549,6 +548,7 @@ impl CategoryManager {
                 Ok::<CategoryWrite,String>(CategoryWrite{
                     action:"change_category",
                     data:json!({
+                        "catalogGroup":is_root(&current.id),
                         "categoryId":current.id,
                         "name":self.name.trim(),
                         "parentId":if current.parent.is_empty(){
@@ -563,6 +563,11 @@ impl CategoryManager {
     }
     pub fn on_saved(&mut self,kind:&str,catalog:&Value)->&'static str{
         self.expected_scope=Some(bando_data_access::management_scope_token(catalog,"categories"));
+        if kind=="change_category"&&self.new_group.take().is_some(){
+            self.error=None;
+            self.invalidate_map_cache();
+            return "상품군을 추가했습니다.";
+        }
         if kind=="change_category"&&self.folder_confirmation.take().is_some(){
             self.error=None;self.invalidate_map_cache();
             return "분류 위치를 변경했습니다.";
@@ -774,6 +779,12 @@ impl CategoryManager {
         &mut self,actions:&mut Ui,cats:&[Category],catalog:&Value,
         editable:bool,busy:bool
     ){
+        if crate::button::action(actions,"+ 상품군 추가",theme::ButtonRole::Standard,
+            editable&&!busy && !self.editor && self.operation.is_none()).clicked(){
+            self.expected_scope=Some(bando_data_access::management_scope_token(catalog,"categories"));
+            self.new_group=Some(String::new());
+            self.error=None;
+        }
         if crate::button::action(actions,"+ 하위 분류 추가",
             theme::ButtonRole::Primary,editable&&!busy &&
                 self.current(cats).is_some_and(|c|can_add_child(cats,catalog,&c.id))).clicked(){
@@ -1036,6 +1047,34 @@ impl CategoryManager {
         if self.folder_confirmation.is_some(){
             return self.show_folder_confirmation(ctx,work_area,catalog,editable,busy);
         }
+        if let Some(name)=self.new_group.as_mut(){
+            let mut close=false;
+            let mut save=false;
+            crate::popup::modal_backdrop(ctx,"catalog-group-add-dim",false);
+            crate::popup::show_decision_window(ctx,"상품군 추가","catalog-group-add",work_area,|modal|{
+                crate::popup::decision_workspace(modal,|decision|{
+                    close=decision.header("상품군 추가","취소",!busy);
+                    decision.body(|body|{
+                        let width=body.available_width().max(1.0);
+                        body.add_enabled_ui(editable&&!busy,|input|{
+                            crate::input::flexible_text_field(input,name,width,"상품군 이름");
+                        });
+                        if let Some(error)=self.error.as_deref(){body.label(typography::body(error));}
+                    });
+                    decision.actions(|row|{
+                        save=crate::button::action(row,"상품군 추가",theme::ButtonRole::Primary,
+                            editable&&!busy&&!name.trim().is_empty()).clicked();
+                    });
+                });
+            });
+            if save{
+                return Some(CategoryWrite{action:"change_category",data:json!({
+                    "catalogGroup":true,"categoryId":"","name":name.trim(),"expectedScope":self.expected_scope
+                })});
+            }
+            if close{self.new_group=None;}
+            return None;
+        }
         let cats=categories(catalog);
         let mut write=None;
         if self.editor{
@@ -1091,7 +1130,7 @@ impl CategoryManager {
                                     crate::popup::measured_form_grid(body,label_width,60.0,|body|{
                                     crate::popup::modal_labeled_row(body,"분류 이름",|row|{
                                         row.add_enabled_ui(
-                                            editable && !busy && !is_root(&current.id),
+                                            editable && !busy,
                                             |field_ui|{
                                                 let input_width=field_ui.available_width().max(1.0);
                                                 crate::input::flexible_text_field(
@@ -1141,7 +1180,7 @@ impl CategoryManager {
                                     });
                                     let legacy_notice=(!is_root(&current.id)
                                         &&current.parent.is_empty()).then_some(
-                                        "현재 최상위로 남아 있는 기존 분류입니다. 등록 사업자에 소속을 지정하면 기존 분류 ID와 상품 연결은 유지됩니다."
+                                        "현재 최상위로 남아 있는 기존 분류입니다. 상품군 아래로 옮기면 기존 분류 ID와 상품 연결은 유지됩니다."
                                     );
                                     crate::ui_layout::management_status_line(body,legacy_notice,legacy_notice,false);
                                 }

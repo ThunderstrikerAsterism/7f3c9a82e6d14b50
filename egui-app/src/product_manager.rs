@@ -1181,10 +1181,7 @@ impl ProductManager {
     fn new_product(&mut self){
         let at=chrono::Utc::now().to_rfc3339();
         let catalog=self.catalog.as_ref().unwrap_or(&Value::Null);
-        let groups=bando_data_access::registered_catalog_groups(catalog);
-        if groups.is_empty(){
-            self.error=Some("상품을 등록하기 전에 사용 중인 사업자를 등록하세요.".into());return;
-        }
+        let groups=bando_data_access::catalog_groups(catalog);
         let group=bando_data_access::catalog_group_for_category(catalog,&self.category)
             .filter(|key|groups.iter().any(|(group,_)|group==key))
             .or_else(||(groups.len()==1).then(||groups[0].0.clone())).unwrap_or_default();
@@ -2603,7 +2600,7 @@ impl ProductManager {
                 .cloned().collect::<Vec<_>>()).unwrap_or_default();
         let shipping=json!({"groups":groups.clone()});
         let origin_settings=self.catalog.as_ref().map(|v|&v["settings"]).unwrap_or(&Value::Null);
-        let catalog_groups=bando_data_access::registered_catalog_groups(self.catalog.as_ref().unwrap_or(&Value::Null));
+        let catalog_groups=bando_data_access::catalog_groups(self.catalog.as_ref().unwrap_or(&Value::Null));
         let channels=rows(&origin_settings["salesChannels"]).to_vec();
         let tiers=product_tiers(origin_settings);
         let tier_settings=json!({"priceTiers":origin_settings["priceTiers"]});

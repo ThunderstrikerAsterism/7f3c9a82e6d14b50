@@ -352,7 +352,7 @@ pub(super) fn preview(payload:&Value)->Result<Value,String>{
             }
         }
     }
-    for entry in option_sources.iter(){
+    for (option_row,entry) in option_sources.iter().enumerate(){
         let cells=raw(entry);
         if !cells.iter().any(|c|!c.is_empty()){continue}
         let id=cell(&cells,0);let key=cell(&cells,1);
@@ -413,7 +413,7 @@ pub(super) fn preview(payload:&Value)->Result<Value,String>{
             }
             let mut candidate=if let Some(old)=old{edit_variant(old,&cells,product,now)?}
                 else{new_variant(&cells,
-                    option_ids.get(index).and_then(Value::as_str)
+                    option_ids.get(option_row).and_then(Value::as_str)
                     .filter(|s|!s.is_empty()).ok_or("신규 가격 기록 ID가 없습니다.")?)?};
             for id in &extra_ids{
                 let raw=extra.and_then(|x|x.get(*id)).and_then(Value::as_str).unwrap_or("");

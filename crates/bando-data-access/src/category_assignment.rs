@@ -28,7 +28,7 @@ pub fn product_catalog_key(product:&Value)->&str{
 
 /// Include historical roots only when the existing catalog actually refers to
 /// them. A new empty database has no implicit Bando organizations.
-pub fn catalog_roots(state:&Value)->Vec<Value>{
+fn legacy_catalog_roots(state:&Value)->Vec<Value>{
     let mut roots=Vec::new();
     let profiles=rows(&state["settings"],"businessProfiles");
     let cats=rows(state,"categories");
@@ -45,11 +45,76 @@ pub fn catalog_roots(state:&Value)->Vec<Value>{
         let key=business_catalog_key(row);
         if key.is_empty(){continue;}
         let id=category_root_id(key);
+        if row["active"]==false&&!roots.iter().any(|r|r["id"]==id)&&!cats.iter().any(|c|field(c,"id")==id||field(c,"parentId")==id)&&!products.iter().any(|p|product_catalog_key(p)==key){continue;}
         let root=json!({"id":id,"name":row["name"],"parentId":null});
         if let Some(old)=roots.iter_mut().find(|r|r["id"]==root["id"]){*old=root;}
         else{roots.push(root);}
     }
+    for c in cats.iter().filter(|c|field(c,"parentId").is_empty()){
+        let Some(key)=field(c,"id").strip_prefix("catalog-root:") else{continue;};
+        if key.is_empty()||field(c,"name").is_empty(){continue;}
+        let mut root=c.clone();root["parentId"]=Value::Null;
+        if let Some(old)=roots.iter_mut().find(|r|r["id"]==root["id"]){*old=root;}
+        else{roots.push(root);}
+    }
+    for key in cats.iter().filter_map(|c|field(c,"parentId").strip_prefix("catalog-root:"))
+        .chain(products.iter().map(product_catalog_key)){
+        if key.is_empty()||key=="DEMO"{continue;}
+        let id=category_root_id(key);
+        if !roots.iter().any(|r|r["id"]==id){
+            let name=if key==DEFAULT_CATALOG{"기본 상품군"}else{key};
+            roots.push(json!({"id":id,"name":name,"parentId":null}));
+        }
+    }
     roots
+}
+/// Catalog identities are owned by their own directory. Older snapshots
+/// project the old IDs and names once, before a business/category write.
+const DEFAULT_CATALOG:&str="GENERAL";
+pub fn catalog_roots(state:&Value)->Vec<Value>{
+    let saved=state["settings"].get("catalogGroups").and_then(Value::as_array);
+    let mut roots=if let Some(groups)=saved{
+        groups.iter().filter_map(|row|{
+            let id=field(row,"id");
+            let name=field(row,"name");
+            (!id.is_empty()&&!name.is_empty()).then(||json!({"id":category_root_id(id),"name":name,"parentId":null}))
+        }).collect::<Vec<_>>()
+    }else{
+        legacy_catalog_roots(state)
+    };
+    if roots.is_empty(){
+        roots.push(json!({"id":category_root_id(DEFAULT_CATALOG),"name":"기본 상품군","parentId":null}));
+    }
+    roots
+}
+
+pub(crate) fn materialize_catalog_groups(state:&mut Value){
+    if state["settings"].get("catalogGroups").is_some(){return;}
+    let groups=catalog_groups(state).into_iter().map(|(id,name)|json!({"id":id,"name":name})).collect::<Vec<_>>();
+    state["settings"]["catalogGroups"]=json!(groups);
+}
+
+pub(crate) fn put_catalog_group(state:&mut Value,id:&str,name:&str,creating:bool)->Result<(),String>{
+    let name=name.trim();
+    if id.is_empty()||name.is_empty(){return Err("상품군 이름을 입력하세요.".into());}
+    materialize_catalog_groups(state);
+    let rows=state["settings"]["catalogGroups"].as_array_mut().ok_or("상품군 목록을 확인하세요.")?;
+    if rows.iter().any(|row|field(row,"id")!=id&&field(row,"name").eq_ignore_ascii_case(name)){
+        return Err("이미 사용 중인 상품군 이름입니다.".into());
+    }
+    if let Some(row)=rows.iter_mut().find(|row|field(row,"id")==id){
+        if creating{return Err("이미 등록된 상품군입니다.".into());}
+        row["name"]=json!(name);
+    }else if creating{
+        rows.push(json!({"id":id,"name":name}));
+    }else{return Err("존재하지 않는 상품군입니다.".into());}
+    // Some historical roots were materialized as physical category records.
+    // Keep their IDs and parents, updating only the user-approved name.
+    if let Some(rows)=state["categories"].as_array_mut(){
+        let root=category_root_id(id);
+        if let Some(row)=rows.iter_mut().find(|row|field(row,"id")==root){row["name"]=json!(name);}
+    }
+    Ok(())
 }
 pub fn catalog_categories(state:&Value)->Vec<Value>{
     let mut cats=rows(state,"categories").to_vec();
@@ -61,60 +126,60 @@ pub fn catalog_categories(state:&Value)->Vec<Value>{
     cats
 }
 pub fn catalog_group_for_category(state:&Value,id:&str)->Option<String>{
-    let profiles=rows(&state["settings"],"businessProfiles");
     let cats=rows(state,"categories");
     let mut cursor=id;
     let mut seen=HashSet::new();
     while !cursor.is_empty()&&seen.insert(cursor){
         if let Some(key)=cursor.strip_prefix("catalog-root:"){
-            if LEGACY_GROUPS.iter().any(|(id,_)|*id==key)||profiles.iter().any(|r|business_catalog_key(r)==key){
-                return Some(key.to_owned());
-            }
+            return catalog_roots(state).iter().any(|r|field(r,"id")==cursor).then(||key.to_owned());
         }
         cursor=cats.iter().find(|r|field(r,"id")==cursor).map(|r|field(r,"parentId"))?;
     }
     None
 }
 pub fn catalog_group_name<'a>(state:&'a Value,key:&'a str)->&'a str{
-    rows(&state["settings"],"businessProfiles").iter()
-        .find(|r|business_catalog_key(r)==key).map(|r|field(r,"name"))
+    if let Some(groups)=state["settings"].get("catalogGroups").and_then(Value::as_array){
+        return groups.iter().find(|r|field(r,"id")==key).map(|r|field(r,"name")).unwrap_or(key);
+    }
+    rows(state,"categories").iter().find(|r|field(r,"id")==category_root_id(key))
+        .or_else(||rows(&state["settings"],"businessProfiles").iter().find(|r|business_catalog_key(r)==key))
+        .map(|r|field(r,"name")).filter(|name|!name.is_empty())
         .or_else(||LEGACY_GROUPS.iter().find(|(k,_)|*k==key).map(|(_,name)|*name))
-        .unwrap_or(key)
+        .unwrap_or(if key==DEFAULT_CATALOG{"기본 상품군"}else{key})
 }
-pub fn registered_catalog_groups(state:&Value)->Vec<(String,String)>{
-    rows(&state["settings"],"businessProfiles").iter().filter(|r|r["active"]!=false)
-        .map(|r|(business_catalog_key(r).to_owned(),field(r,"name").to_owned()))
-        .filter(|(key,name)|!key.is_empty()&&!name.is_empty()).collect()
+pub fn catalog_groups(state:&Value)->Vec<(String,String)>{
+    catalog_roots(state).into_iter().filter_map(|row|{
+        let key=field(&row,"id").strip_prefix("catalog-root:")?;
+        Some((key.to_owned(),field(&row,"name").to_owned()))
+    }).collect()
 }
 pub fn resolve_catalog_group(state:&Value,raw:&str)->Result<String,String>{
-    let groups=registered_catalog_groups(state);
-    let matches=groups.iter().filter(|(key,name)|key==raw||name==raw).collect::<Vec<_>>();
+    let groups=catalog_groups(state);
+    if raw.trim().is_empty()&&groups.len()==1{return Ok(groups[0].0.clone());}
+    if let Some((id,_))=groups.iter().find(|(id,_)|id==raw){return Ok(id.clone());}
+    let matches=groups.iter().filter(|(_,name)|name==raw).collect::<Vec<_>>();
     if matches.len()==1{return Ok(matches[0].0.clone());}
-    // A pre-directory legacy file may still be reviewed against its original
-    // legacy catalog. Never use this path in a newly configured directory.
-    if groups.is_empty()&&state["settings"].get("businessProfiles").is_none(){
-        if let Some((key,_))=LEGACY_GROUPS.iter().find(|(key,name)|*key==raw||*name==raw){
-            if catalog_roots(state).iter().any(|r|field(r,"id")==category_root_id(key)){
-                return Ok((*key).to_owned());
-            }
-        }
-    }
-    Err("등록된 사용 중인 상품군을 확인하세요.".into())
+    Err("등록된 상품군을 확인하세요.".into())
 }
 
 use crate::rules::catalog_membership::archived_product as archived;
 
-/// The registered directory owns new identities; an existing raw catalog
-/// (including missing legacy fields) may only be repaired by migration.
+/// New products use registered catalog identities; historical product IDs never change here.
 pub fn validate_product_catalog_identity(state:&Value,product:&Value,prior:Option<&Value>)->Result<(),String>{
-    if state["settings"].get("businessProfiles").is_none(){return Ok(());}
     if let Some(old)=prior{
         if old.get("catalog")!=product.get("catalog"){
             return Err("기존 상품군은 변경할 수 없습니다.".into());
         }
     }else if crate::registered_product(product)&&
-        !registered_catalog_groups(state).iter().any(|(key,_)|key==field(product,"catalog")){
-        return Err("등록된 사용 중인 상품군을 확인하세요.".into());
+        !catalog_groups(state).iter().any(|(key,_)|key==product_catalog_key(product)){
+        // Old snapshots without either directory can replay their fixed
+        // historical identities. This does not admit arbitrary group IDs.
+        if state["settings"].get("catalogGroups").is_none()
+            &&state["settings"].get("businessProfiles").is_none()
+            &&LEGACY_GROUPS.iter().any(|(key,_)|*key==product_catalog_key(product)){
+            return Ok(());
+        }
+        return Err("등록된 상품군을 확인하세요.".into());
     }
     Ok(())
 }
@@ -123,17 +188,11 @@ struct CategoryGraph<'a>{
     parents:HashSet<&'a str>,
     duplicates:HashSet<&'a str>,
     roots:HashSet<String>,
-    unavailable_roots:HashSet<String>,
 }
 impl<'a> CategoryGraph<'a>{
     fn new(state:&'a Value)->Self{
         let roots:HashSet<String>=catalog_roots(state).iter().map(|r|field(r,"id").to_owned()).collect();
-        let unavailable_roots=if state["settings"].get("businessProfiles").is_some(){
-            let active=registered_catalog_groups(state).iter().map(|(key,_)|category_root_id(key)).collect::<HashSet<_>>();
-            roots.difference(&active).cloned().collect()
-        }else{HashSet::new()};
-        let mut graph=Self{by_id:HashMap::new(),parents:HashSet::new(),duplicates:HashSet::new(),
-            roots,unavailable_roots};
+        let mut graph=Self{by_id:HashMap::new(),parents:HashSet::new(),duplicates:HashSet::new(),roots};
         for c in rows(state,"categories"){
             let id=field(c,"id");
             if graph.by_id.insert(id,c).is_some(){graph.duplicates.insert(id);}
@@ -198,9 +257,6 @@ impl<'a> CategoryGraph<'a>{
             assignments.insert(id);
             match self.path(id){
                 Ok(path)=>{
-                    if path.last().is_some_and(|root|self.unavailable_roots.contains(root)){
-                        issues.insert(format!("사용 중인 사업자 분류를 선택하세요: {id}"));
-                    }
                     let depth=path.len().saturating_sub(usize::from(path.last().is_some_and(|r|self.roots.contains(r))));
                     if depth>MAX_CATEGORY_DEPTH{
                         issues.insert(format!("카테고리 최대 4단계 초과: {id}"));
@@ -237,6 +293,15 @@ pub fn validate_product_assignment(state:&Value,product:&Value)->Result<(),Strin
     reject(product,&graph.group_issues(product).difference(&old).cloned().collect())
 }
 
+/// A bundled/initial catalog has no before-image. Its category tree and
+/// directory may declare group keys; product rows may not self-authorize.
+pub fn validate_catalog_bootstrap(next:&Value)->Result<(),String>{
+    let declared=json!({"settings":next["settings"],"categories":next["categories"],"products":[]});
+    let groups=catalog_groups(&declared).into_iter().map(|(id,name)|json!({"id":id,"name":name})).collect::<Vec<_>>();
+    let before=json!({"settings":{"catalogGroups":groups},"categories":[],"products":[]});
+    validate_category_transition(&before,next)
+}
+
 /// Authoritative pre-commit guard. New/changed assignments must be valid;
 /// a topology change cannot introduce a violation for an unchanged product.
 /// Existing legacy defects do not block unrelated orders or price edits.
@@ -260,7 +325,7 @@ pub fn validate_category_transition(before:&Value,next:&Value)->Result<(),String
     let originals:HashMap<_,_>=rows(before,"products").iter().map(|p|(field(p,"id"),p)).collect();
     for p in rows(next,"products"){
         let original=originals.get(field(p,"id")).copied();
-        if original!=Some(p){validate_product_catalog_identity(next,p,original)?;}
+        if original!=Some(p){validate_product_catalog_identity(before,p,original)?;}
         if archived(p){continue;}
         let changed=original.is_none_or(|old|old.get("categories")!=p.get("categories")||archived(old));
         if changed||topology_changed{
@@ -292,6 +357,23 @@ mod tests{
             {"id":"inactive","active":false},
             {"id":"hidden","parentId":"inactive"}
         ],"products":[{"id":"p","name":"상품","categories":["parent","leaf","other"],"price":1}]})
+    }
+    #[test]
+    fn catalog_identity_survives_business_changes_and_new_install_needs_no_business(){
+        let state=json!({"settings":{"businessProfiles":[]},"products":[],"categories":[]});
+        assert_eq!(resolve_catalog_group(&state,"").unwrap(),"GENERAL");
+        let mut legacy=fixture();
+        legacy["settings"]["businessProfiles"]=json!([{"id":"seller","legacyCatalogKey":"BANDOSTAND","name":"기존 상품군"}]);
+        materialize_catalog_groups(&mut legacy);
+        let saved=catalog_groups(&legacy);
+        legacy["settings"]["businessProfiles"]=json!([{"id":"seller","legacyCatalogKey":"BANDOSTAND","name":"바뀐 사업자","active":false}]);
+        assert_eq!(catalog_groups(&legacy),saved);
+        let mut next=legacy.clone();
+        next["products"].as_array_mut().unwrap().push(json!({"id":"new","catalog":"BANDOSTAND","categories":["sibling"]}));
+        assert!(validate_category_transition(&legacy,&next).is_ok());
+        assert!(put_catalog_group(&mut next,"BANDOSTAND","새 상품군 이름",false).is_ok());
+        assert_eq!(next["products"],json!([legacy["products"][0],{"id":"new","catalog":"BANDOSTAND","categories":["sibling"]}]));
+        assert_eq!(catalog_group_name(&next,"BANDOSTAND"),"새 상품군 이름");
     }
     #[test]
     fn legacy_path_and_multiple_leaves_are_valid_but_direct_parent_is_not(){

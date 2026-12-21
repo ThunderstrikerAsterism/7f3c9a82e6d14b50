@@ -368,6 +368,7 @@ jobs:
             'model_group_manager::responsiveness_tests::actual_model_group_editor_keeps_rects_during_permission_and_feedback_changes',
             'client_manager::client_inline_form_tests::actual_client_editor_keeps_rects_during_permission_changes',
             'product_manager::tests::actual_product_detail_keeps_rects_during_dirty_state_changes',
+            'gateway::product_management_projection_keeps_independent_catalog_directory',
             'product_manager::tests::rendered_product_detail_measures_real_card_order_and_master_gaps',
             'product_manager::tests::rendered_detail_price_fields_match_half_width_sale_status',
             'item_editor::tests::actual_item_detail_keeps_rects_during_error_and_busy_changes',
@@ -599,6 +600,7 @@ jobs:
           $listed = cargo test --locked --manifest-path crates/bando-data-access/Cargo.toml --target-dir "${{ env.LCI_EGUI_TARGET || 'egui-app/target' }}" --lib $filter -- --list
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           if (-not ($listed | Where-Object { $_ -like "*product_commands::drag_write_replay_tests::*: test" })) { throw "Missing drag write replay regression" }
+          if ($listed -notcontains "product_commands::drag_write_replay_tests::register_product_and_manage_catalog_without_a_business: test") { throw "Missing independent product catalog regression" }
           cargo test --locked --manifest-path crates/bando-data-access/Cargo.toml --target-dir "${{ env.LCI_EGUI_TARGET || 'egui-app/target' }}" --lib $filter -- --nocapture
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Mandatory native brand deletion safety
