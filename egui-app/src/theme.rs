@@ -949,6 +949,11 @@ pub(crate) const fn image_tint()->Color32{Color32::WHITE}
 
 pub(crate) fn shadow_ink(alpha:u8)->Color32{Color32::from_black_alpha(alpha)}
 
+/// Decorative shortcut keys retain neutral backlit edges, never button states.
+pub(crate) const fn shortcut_keycap_bevel_inks()->(Color32,Color32){
+    (Color32::from_gray(100),Color32::from_gray(20))
+}
+
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
 pub(crate) enum IconRole{Secondary,Interactive,Navigation,SortIndicator}
 pub(crate) const fn icon_ink(role:IconRole,state:VisualState)->Color32{

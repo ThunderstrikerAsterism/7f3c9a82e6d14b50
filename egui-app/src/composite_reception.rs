@@ -62,9 +62,8 @@ pub(crate) fn intake_description_slot(ui:&mut Ui,messages:&[&str],selected:usize
 
 pub(crate) fn reception_capture_shortcuts(ui:&mut Ui){
     fn key(ui:&mut Ui,text:Option<&str>){
-        // A crisp, shallow lower edge gives the passive keycap depth
-        // without a gradient, glow or a button interaction.
-        theme::role_surface_frame(theme::SurfaceRole::Input,theme::VisualState::Normal,theme::CONTROL_RADIUS)
+        // Keep the face and bevel inside the existing passive keycap footprint.
+        let frame=theme::role_surface_frame(theme::SurfaceRole::Input,theme::VisualState::Normal,theme::CONTROL_RADIUS)
             .inner_margin(egui::Margin::symmetric(theme::SPACE_8 as i8,theme::SPACE_4 as i8))
             .shadow(egui::epaint::Shadow{offset:[0,2],blur:0,spread:0,color:theme::shadow_ink(150)})
             .show(ui,|cap|{
@@ -84,6 +83,22 @@ pub(crate) fn reception_capture_shortcuts(ui:&mut Ui){
                     crate::ui_test_support::record_component_geometry("Windows key pane",pane,cap.clip_rect(),None);
                 }
             });
+        let bounds=frame.response.rect;
+        let (light,edge)=theme::shortcut_keycap_bevel_inks();
+        let at=|x,y|egui::pos2(x,y);
+        let (l,r,t,b)=(bounds.left(),bounds.right(),bounds.top(),bounds.bottom());
+        let edge_shape=[
+            at(l+2.0,b-6.0),at(r-2.0,b-6.0),
+            at(r-2.0,b-3.0),at(r-5.0,b-1.0),at(l+5.0,b-1.0),at(l+2.0,b-3.0),
+        ];
+        // The lower wall is opaque and the top rim catches one soft highlight.
+        ui.painter().add(egui::Shape::convex_polygon(edge_shape.to_vec(),edge,Stroke::NONE));
+        ui.painter().add(egui::Shape::line(vec![
+            at(l+2.0,t+6.0),at(l+5.0,t+2.0),at(r-5.0,t+2.0),at(r-2.0,t+6.0),
+        ],Stroke::new(theme::FRAME_STROKE_WIDTH,light)));
+        #[cfg(test)]
+        crate::ui_test_support::record_component_geometry("Shortcut keycap bevel",
+            Rect::from_min_max(at(l+2.0,b-6.0),at(r-2.0,b-1.0)),ui.clip_rect(),None);
     }
     crate::scrollbar::single_strip_viewport(ui,"reception-capture-keys",|content|{
         let text_height=egui::WidgetText::from(typography::form_control_label("Print Screen"))

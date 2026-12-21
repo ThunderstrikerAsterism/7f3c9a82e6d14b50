@@ -12800,7 +12800,7 @@ impl eframe::App for BandoEgui {
             self.show_edit_history(ctx,work_area);
             self.show_workflow_dialog(ctx,work_area);
             self.show_autosave_close(ctx,work_area);
-            self.december_bando_account.show(ctx,self.gateway.as_ref());
+            self.december_bando_account.show(ctx,work_area,self.gateway.as_ref());
             if let Some(result)=self.reception_rate_editor.as_mut().and_then(|editor|editor.show(ctx,work_area)){
                 self.reception_rate_editor=None;
                 if result{
@@ -14684,12 +14684,15 @@ mod reception_workflow_admission_integration_tests {
             for _ in 0..3{let _=draw(&mut app);}
             begin_component_geometry();
             let output=draw(&mut app);
-            let icon:Vec<_>=finish_component_geometry(Rect::EVERYTHING).into_iter()
-                .filter(|part|part.role=="Windows key pane").collect();
+            let parts=finish_component_geometry(Rect::EVERYTHING);
+            let icon:Vec<_>=parts.iter().filter(|part|part.role=="Windows key pane").collect();
+            let bevels:Vec<_>=parts.iter().filter(|part|part.role=="Shortcut keycap bevel").collect();
             assert!(painted_text_rects(&output,"Win").is_empty());
             assert!(painted_text_rects(&output,"단축키").is_empty(),"no shortcuts button");
             if matches!(method,IntakeMethod::Clipboard|IntakeMethod::Capture){
                 assert_eq!(icon.len(),4,"{method:?}: draw all four panes");
+                assert_eq!(bevels.len(),4,"{method:?}: every key has a shaped lower wall");
+                assert!(bevels.iter().all(|part|part.rect.height()==5.0&&part.clip.contains_rect(part.rect)));
                 assert!(icon.iter().all(|part|part.clip.contains_rect(part.rect)));
                 assert_eq!(icon[0].rect.top(),icon[1].rect.top());
                 assert_eq!(icon[0].rect.left(),icon[2].rect.left());
@@ -14710,7 +14713,7 @@ mod reception_workflow_admission_integration_tests {
                 let warning=painted_text_rects(&output,"이미지 분석기는 글자를 잘못 읽을 수 있습니다. 적용 전에 반드시 원본 이미지와 대조하세요.")[0].0;
                 assert!(warning.bottom()<caption.top(),"keycaps belong below the warning");
             }else{
-                assert!(icon.is_empty());
+                assert!(icon.is_empty()&&bevels.is_empty());
                 for label in ["단축키 :","Shift","Print Screen"]{
                     assert!(painted_text_rects(&output,label).is_empty(),"{method:?}: unexpected {label}");
                 }

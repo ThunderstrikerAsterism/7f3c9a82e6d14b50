@@ -24,38 +24,51 @@ impl AccountReview {
         Self{settings,..Self::default()}
     }
 
-    pub(crate) fn show(&mut self,ctx:&egui::Context,gateway:&dyn BandoGateway) {
+    pub(crate) fn show(&mut self,ctx:&egui::Context,work_area:egui::Rect,gateway:&dyn BandoGateway) {
         let Some(settings)=self.settings.as_ref()else{return;};
         let Some(route)=bando_data_access::december_bando_pending_account_route(settings)else{self.settings=None;return;};
         let choices:Vec<_>=settings["accounts"].as_array().into_iter()
             .flatten().filter(|row|selectable(row)).collect();
-        let label=|row:&Value|format!("{} {} · {}",row["bank"].as_str().unwrap_or_default(),
+        let label=|row:&Value|format!("{} {} / {}",row["bank"].as_str().unwrap_or_default(),
             row["number"].as_str().unwrap_or_default(),row["holder"].as_str().unwrap_or_default());
-        let current=choices.iter().any(|row|row["id"]==self.selected);
+        let title="직접발송 입금 계좌 확인";
         let mut save=false;
         let mut dismiss=false;
-        let response=egui::Modal::new(egui::Id::new("december-bando-account-review")).show(ctx,|ui|{
-            ui.set_min_width(380.);
-            ui.heading("직접발송 입금 계좌 확인");
-            ui.label("기존 설정에서 직접발송에 사용할 계좌를 확인하지 못했습니다. 등록된 계좌를 선택해 주세요.");
-            if choices.is_empty(){
-                ui.label("선택할 수 있는 계좌가 없습니다. 계좌를 등록한 뒤 다시 실행해 주세요.");
-            }else{
-                let display=choices.iter().find(|row|row["id"]==self.selected)
-                    .map(|row|label(row)).unwrap_or_else(||"등록된 계좌 선택".into());
-                egui::ComboBox::from_id_salt("december-bando-account").selected_text(display).show_ui(ui,|ui|{
-                    for row in &choices{
-                        if let Some(id)=row["id"].as_str(){ui.selectable_value(&mut self.selected,id.to_owned(),label(row));}
-                    }
+        crate::popup::modal_backdrop(ctx,"december-bando-account-backdrop",false);
+        crate::popup::show_decision_window(ctx,title,"december-bando-account-review",work_area,|modal|{
+            crate::popup::decision_workspace(modal,|decision|{
+                dismiss=decision.header(title,"나중에",true);
+                decision.body(|body|{
+                    let display=choices.iter().find(|row|row["id"]==self.selected)
+                        .map(|row|label(row)).unwrap_or_else(||if choices.is_empty(){
+                            "등록된 계좌 없음".into()
+                        }else{"등록된 계좌 선택".into()});
+                    crate::popup::modal_labeled_row(body,"입금 계좌",|line|{
+                        let width=line.available_width();
+                        crate::dropdown::management_dropdown(line,&display,width,!choices.is_empty(),|menu|{
+                            for row in &choices{
+                                if let Some(id)=row["id"].as_str(){
+                                    crate::dropdown::management_dropdown_option(menu,&mut self.selected,id.to_owned(),&label(row));
+                                }
+                            }
+                        });
+                    });
+                    crate::floating_notice::section(body.ctx(),"december.account",body.clip_rect());
+                    crate::floating_notice::sync(body.ctx(),"december.account.error","december.account",
+                        crate::floating_notice::Tone::Error,self.error.as_deref());
                 });
-            }
-            if let Some(error)=&self.error{ui.label(error);}
-            ui.horizontal(|ui|{
-                dismiss=ui.button("나중에").clicked();
-                save=ui.add_enabled(current,egui::Button::new("계좌 연결")).clicked();
+                decision.actions(|bar|{
+                    let valid=choices.iter().any(|row|row["id"]==self.selected);
+                    save=crate::button::action(bar,"계좌 저장",crate::theme::ButtonRole::Primary,valid).clicked();
+                    if save{crate::floating_notice::dispatch_pointer(ctx,"december.account");}
+                });
             });
         });
-        if dismiss||response.should_close(){self.settings=None;return;}
+        if dismiss||ctx.input(|input|input.key_pressed(egui::Key::Escape)){
+            self.settings=None;
+            self.error=None;
+            return;
+        }
         if save{
             {
                 let original=&settings["salesChannels"];
