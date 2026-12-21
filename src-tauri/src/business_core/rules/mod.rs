@@ -248,7 +248,7 @@ mod validation;
 pub use validation::validate_first_confirmation_senders;
 pub use sales_channel_decision::validate_first_confirmation_terms;
 mod order_save;
-mod history;
+pub(crate) mod history;
 
 pub use issues::quantity_user_approved;
 const MAX_SAFE: i64 = 9_007_199_254_740_991;

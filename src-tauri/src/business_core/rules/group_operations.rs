@@ -45,6 +45,15 @@ pub(super) fn mutate(payload:&Value)->Result<Value,String>{
             if !has_value(field(&state["workflow"]["groups"][gi],"deletedAt")){
                 return Ok(json!({"state":state}));
             }
+            let retired=rows(field(field(&state,"settings"),"retiredSalesChannels"));
+            if rows(field(workflow,"shipments")).iter().filter(|ship|str_field(ship,"groupId")==id).any(|ship|{
+                super::find_by_id(field(&state,"orders"),str_field(ship,"orderId")).is_some_and(|order|{
+                    let route=str_field(order,"salesChannelId");
+                    !route.is_empty()&&retired.iter().any(|row|str_field(row,"id")==route)
+                })
+            }){
+                return Err("삭제한 판매 경로에 연결된 주문 묶음은 복원할 수 없습니다.".into());
+            }
             let old=field(&state["workflow"]["groups"][gi],"deletedAt").clone();
             state["workflow"]["groups"][gi].as_object_mut()
                 .ok_or("묶음 객체 오류")?.remove("deletedAt");

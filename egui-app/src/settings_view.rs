@@ -2350,14 +2350,15 @@ impl SettingsView{
                 (used,current,true,reason,[0;3])
             }
             Role::Channel=>{
-                let counts:Option<[usize;2]>=if !persisted{Some([0;2])}else if ready{
+                let counts:Option<[usize;4]>=if !persisted{Some([0;4])}else if ready{
                     serde_json::from_value(self.dispatch_usage["channels"][&id].clone()).ok()
                 }else{None};
-                let used=counts.is_none_or(|c|c.iter().any(|n|*n>0));
+                let used=counts.is_none_or(|c|c[2]>0||c[3]>0);
                 let current=counts.is_none_or(|c|c[0]>0);
                 let reason=if let Some(c)=counts{
-                    if c[0]>0{format!("미확정 주문 {}건에서 사용 중",c[0])}
-                    else{"기존 업무 기록에서 사용 중".to_owned()}
+                    if c[2]>0{format!("처리 중인 주문 {}건이 있습니다. 주문을 완료하거나 삭제한 뒤 다시 시도하세요.",c[2])}
+                    else if c[3]>0{"이 판매 경로를 사용하는 상품이 있습니다. 상품의 판매 경로를 변경한 뒤 다시 시도하세요.".to_owned()}
+                    else{String::new()}
                 }else{"판매 경로 연결 정보 확인 중 또는 조회 실패".to_owned()};
                 let resume=channel_current_policy(row)||self.draft["businessProfiles"].as_array().into_iter().flatten()
                     .any(|r|r["id"]==row["businessId"]&&r["active"]!=false);
@@ -3842,7 +3843,7 @@ impl SettingsView {
         let usage=|prefix:&str,n:usize|Value::Object((0..count).map(|i|
             (format!("{prefix}-{i}"),json!(vec![0usize;n]))).collect());
         page.dispatch_usage=json!({"revision":1,"locations":usage("location",6),
-            "businesses":usage("business",5),"channels":usage("channel",2)});
+            "businesses":usage("business",5),"channels":usage("channel",4)});
         page
     }
 

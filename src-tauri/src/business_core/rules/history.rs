@@ -26,7 +26,7 @@ fn active_shipments<'a>(state:&'a Value,id:&str)->Vec<&'a Value>{
             .is_some_and(|g|has_value(field(g,"deletedAt")))
     }).collect()
 }
-fn orders_with_only_deleted_groups(state:&Value)->HashSet<&str>{
+pub(crate) fn orders_with_only_deleted_groups(state:&Value)->HashSet<&str>{
     let w=field(state,"workflow");
     let mut groups=HashMap::new();
     for group in rows(field(w,"groups")){
@@ -36,10 +36,9 @@ fn orders_with_only_deleted_groups(state:&Value)->HashSet<&str>{
     }
     let mut orders=HashMap::new();
     for ship in rows(field(w,"shipments")){
-        if let Some(deleted)=groups.get(str_field(ship,"groupId")){
-            let all_deleted=orders.entry(str_field(ship,"orderId")).or_insert(true);
-            *all_deleted &= *deleted;
-        }
+        let deleted=groups.get(str_field(ship,"groupId")).copied().unwrap_or(false);
+        let all_deleted=orders.entry(str_field(ship,"orderId")).or_insert(true);
+        *all_deleted &= deleted;
     }
     orders.into_iter().filter_map(|(id,deleted)|deleted.then_some(id)).collect()
 }
@@ -60,7 +59,13 @@ fn date_seoul(raw:&str)->String{
     }
     String::new()
 }
-pub(super) fn status(state:&Value,order_id:&str)->String{
+pub(crate) const FACTORY_REPLIED:&str="공장 회신 완료";
+pub(crate) const DISPATCH_REPLIED:&str="출고 회신 완료";
+pub(crate) const DELIVERY_COMPLETE:&str="배송 완료";
+pub(crate) const QUICK_COMPLETE:&str="퀵 발송 완료";
+pub(crate) const HANDOVER_COMPLETE:&str="상품 인계 완료";
+
+pub(crate) fn status(state:&Value,order_id:&str)->String{
     let order=find_by_id(field(state,"orders"),order_id);
     let ships=active_shipments(state,order_id);
     if ships.is_empty(){
@@ -71,14 +76,14 @@ pub(super) fn status(state:&Value,order_id:&str)->String{
     if ships.iter().any(|s|!flag(s,"transferred")){return "처리 중".into()}
     if ships.iter().all(|s|field(s,"fulfillmentSnapshot").is_object()){
         return if ships.iter().all(|s|field(s,"delivery").is_object()){
-            "상품 인계 완료"
+            HANDOVER_COMPLETE
         }else{"상품 인계 대기"}.into();
     }
     let quick=|s:&Value| flag(field(field(s,"quickSnapshot"),"recipient"),"quickDelivery") ||
         order.is_some_and(|o|find_by_id(field(o,"recipients"),str_field(s,"recipientId")).is_some_and(|r|flag(r,"quickDelivery")));
     let quick_pending=ships.iter().any(|s|quick(s)&&str_field(s,"quickDriverPhone").is_empty());
     if ships.iter().all(|s|quick(s)){
-        return if quick_pending{"퀵 발송 대기"}else{"퀵 발송 완료"}.into();
+        return if quick_pending{"퀵 발송 대기"}else{QUICK_COMPLETE}.into();
     }
     let ids=ships.iter().filter(|s|!quick(s)).map(|s|str_field(s,"id")).collect::<HashSet<_>>();
     let entries=rows(field(field(state,"workflow"),"queue")).iter()
@@ -99,7 +104,7 @@ pub(super) fn status(state:&Value,order_id:&str)->String{
     if entries.iter().any(|e|!matches!((str_field(e,"origin"),super::shipping::queue_dispatch_mode(e)),
         ("FACTORY",Some("REQUEST"))|("STORE",Some("DIRECT")))){
         if ships.iter().filter(|s|!quick(s)).all(|s|has_value(field(s,"delivery"))){
-            return "배송 완료".into();
+            return DELIVERY_COMPLETE.into();
         }
         let requests=entries.iter().filter(|e|super::shipping::queue_dispatch_mode(e)==Some("REQUEST")).collect::<Vec<_>>();
         let ready=!requests.is_empty()&&requests.iter().all(|e|{
@@ -112,7 +117,7 @@ pub(super) fn status(state:&Value,order_id:&str)->String{
                 .flat_map(|r|rows(field(r,"rows"))).any(|r|flag(r,"applied")&&
                     str_field(r,"shipmentId")==id&&str_field(r,"tracking")==tracking)
         });
-        if ready{return "출고 회신 완료".into();}
+        if ready{return DISPATCH_REPLIED.into();}
         return "엑셀 추출 완료".into();
     }
     let factory=entries.iter().filter(|e|str_field(e,"origin")=="FACTORY").collect::<Vec<_>>();
@@ -127,7 +132,7 @@ pub(super) fn status(state:&Value,order_id:&str)->String{
         !tracking.is_empty() && replies.iter().any(|row|flag(row,"applied")
             && str_field(row,"shipmentId")==id && str_field(row,"tracking")==tracking)
     });
-    if complete{"공장 회신 완료"}else{"엑셀 추출 완료"}.into()
+    if complete{FACTORY_REPLIED}else{"엑셀 추출 완료"}.into()
 }
 fn component(parts:&[Value],key:&str)->Value{
     if parts.is_empty(){return Value::Null}

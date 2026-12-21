@@ -180,7 +180,7 @@ fn patch_local(changes:Value,expected:Value,required_revision:Option<u64>)->Resu
         if !channels.is_array(){return Err("판매 경로 목록 형식 오류".into());}
         let mut next=settings.clone();for (key,value) in changes{next[key]=value.clone();}
         let catalog=PreviewStore::read_catalog(&tx)?;
-        bando_data_access::validate_sales_channel_transition_with_working_refs(&json!({"settings":&settings,"shipping":catalog["shipping"]}),&next,&working_refs)?;
+        bando_data_access::validate_sales_channel_transition_with_working_refs(&json!({"settings":&settings,"products":catalog["products"],"shipping":catalog["shipping"]}),&next,&working_refs)?;
     }
     if let Some(profiles)=changes.get("businessProfiles"){
         bando_data_access::validate_business_profile_transition_with_working_refs(&json!({"settings":&settings}),profiles,&working_refs)?;

@@ -267,8 +267,13 @@ fn directory_context_with_draft_lock<'a>(
 )->Option<(Option<&'a Value>,Option<&'a Value>)>{
     let settings=field(state,"settings");
     let channel_id=str_field(order,"salesChannelId");
-    let channel=if channel_id.is_empty(){None}
-        else{find_by_id(field(settings,"salesChannels"),channel_id)};
+    let channel=if channel_id.is_empty(){None}else{
+        find_by_id(field(settings,"salesChannels"),channel_id).or_else(||{
+            if has_value(field(order,"confirmedAt"))||has_value(field(order,"deletedAt")){
+                find_by_id(field(settings,"retiredSalesChannels"),channel_id)
+            }else{None}
+        })
+    };
     let explicit=str_field(order,"businessId");
     let business_id=if !explicit.is_empty(){explicit}
         else if !channel_id.is_empty(){

@@ -63,7 +63,11 @@ pub(crate) fn directory(state:&Value)->Value{
         }
     }
     let mut channels=registered(state,"salesChannels");
+    let retired=registered(state,"retiredSalesChannels");
     for order in state["orders"].as_array().into_iter().flatten(){
+        if let Some((id,name))=order["salesChannelId"].as_str().and_then(|id|retired.get_key_value(id)){
+            channels.entry(*id).or_insert(*name);
+        }
         historical(&mut channels,order,"salesChannelId","salesChannelName");
     }
     let project=|entries:BTreeMap<&str,&str>|Value::Array(entries.into_iter()
@@ -76,8 +80,9 @@ pub(crate) fn directory(state:&Value)->Value{
 fn sales_channel_scope_retains_historical_channels_and_ignores_businesses(){
     let projected=directory(&json!({
         "settings":{"businessProfiles":[{"id":"b1","name":"Company"}],
-            "salesChannels":[{"id":"shop","name":"Shop"}]},
-        "orders":[{"businessId":"b2","salesChannelId":"closed","salesChannelName":"Closed"}]
+            "salesChannels":[{"id":"shop","name":"Shop"}],
+            "retiredSalesChannels":[{"id":"closed","name":"Closed"},{"id":"unused","name":"Unused"}]},
+        "orders":[{"businessId":"b2","salesChannelId":"closed"}]
     }));
     assert!(projected.get("businessProfiles").is_none());
     assert_eq!(projected["salesChannels"],json!([{"id":"closed","name":"Closed"},{"id":"shop","name":"Shop"}]));
