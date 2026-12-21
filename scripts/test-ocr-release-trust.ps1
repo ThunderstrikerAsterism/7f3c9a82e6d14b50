@@ -111,7 +111,12 @@ try {
     Assert-ApprovedOcrBaseline $migrationZip $fingerprint $manifest $digest
     $newZip = Join-Path $base 'Asterism-v0.8.3-windows-x64.zip'
     $currentExe = [string][char]0xBCC4 + [char]0xBB34 + [char]0xB9AC + '.exe'
+    $previousZip = Join-Path $base 'Asterism-v0.8.2-windows-x64.zip'
     Move-Item -LiteralPath (Join-Path $full 'BANDO-HUB.exe') -Destination (Join-Path $full $currentExe)
+    [IO.Compression.ZipFile]::CreateFromDirectory($full,$previousZip)
+    if ((Find-BandoFullOcrBaseline $base $fingerprint $previousZip) -ne $previousZip) { throw "Previous Unicode full baseline was not discovered." }
+    Assert-ApprovedOcrBaseline $previousZip $fingerprint $manifest $digest
+    Move-Item -LiteralPath (Join-Path $full $currentExe) -Destination (Join-Path $full 'Asterism.exe')
     [IO.Compression.ZipFile]::CreateFromDirectory($full,$newZip)
     if ((Find-BandoFullOcrBaseline $base $fingerprint) -ne $newZip) { throw "Asterism full baseline was not discovered." }
     Assert-ApprovedOcrBaseline $newZip $fingerprint $manifest $digest

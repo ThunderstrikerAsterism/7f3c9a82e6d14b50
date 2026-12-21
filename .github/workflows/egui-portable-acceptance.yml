@@ -171,10 +171,10 @@ jobs:
             Expand-Archive -LiteralPath $env:BANDO_CI_UPDATE_ZIP -DestinationPath $root
             $info=Get-Content -LiteralPath (Join-Path $root 'build-info.json') -Raw | ConvertFrom-Json
             if ($info.commit -ne $env:GITHUB_SHA -or $info.packageType -ne 'update' -or $info.productImageMigration) { throw 'Package identity mismatch' }
-            $env:BANDO_ENV14_RELEASE_EXE=Join-Path $root '별무리.exe'
+            $env:BANDO_ENV14_RELEASE_EXE=Join-Path $root 'Asterism.exe'
             $env:BANDO_CI_PACKAGED_CMD=Join-Path $root 'RUN_BANDO_HUB.cmd'
             if ((Get-FileHash -LiteralPath $env:BANDO_ENV14_RELEASE_EXE -Algorithm SHA256).Hash -ne $info.executableSha256) { throw 'Packaged EXE hash mismatch' }
-            $allowed=@('별무리.exe','RUN_BANDO_HUB.cmd','README.txt','build-info.json','ocr-required-id.txt')
+            $allowed=@('Asterism.exe','RUN_BANDO_HUB.cmd','README.txt','build-info.json','ocr-required-id.txt')
             $actual=@(Get-ChildItem -LiteralPath $root -Force | ForEach-Object {$_.Name})
             if (@(Compare-Object -ReferenceObject $allowed -DifferenceObject $actual).Count -ne 0) { throw 'Unexpected ordinary update contents' }
             foreach ($test in @(
@@ -210,10 +210,10 @@ jobs:
             Expand-Archive -LiteralPath $maintenance[0].FullName -DestinationPath $root
             $info = Get-Content -LiteralPath (Join-Path $root 'build-info.json') -Raw | ConvertFrom-Json
             if ($info.commit -ne $env:GITHUB_SHA -or $info.packageType -ne 'update' -or !$info.productImageMigration) { throw 'Maintenance identity mismatch' }
-            $expectedRoots = @('별무리.exe','RUN_BANDO_HUB.cmd','README.txt','build-info.json','ocr-required-id.txt','product-images')
+            $expectedRoots = @('Asterism.exe','RUN_BANDO_HUB.cmd','README.txt','build-info.json','ocr-required-id.txt','product-images')
             $actualRoots = @(Get-ChildItem -LiteralPath $root -Force | ForEach-Object { $_.Name })
             if (@(Compare-Object $expectedRoots $actualRoots -CaseSensitive).Count) { throw 'Unexpected maintenance ZIP contents' }
-            if ((Get-FileHash -LiteralPath (Join-Path $root '별무리.exe') -Algorithm SHA256).Hash -ne $info.executableSha256) { throw 'Maintenance EXE hash mismatch' }
+            if ((Get-FileHash -LiteralPath (Join-Path $root 'Asterism.exe') -Algorithm SHA256).Hash -ne $info.executableSha256) { throw 'Maintenance EXE hash mismatch' }
             $map = Get-Content -LiteralPath src/tauri-product-images.json -Raw | ConvertFrom-Json -AsHashtable
             $names = @($map.Values | Sort-Object -Unique -CaseSensitive)
             $imageRoot = Join-Path $root 'product-images'

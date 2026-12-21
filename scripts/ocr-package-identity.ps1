@@ -57,8 +57,8 @@ function Find-BandoFullOcrBaseline([string]$Release, [string]$Fingerprint, [stri
                 !$item -or $item.Length -le 0
             })
             if ($missing.Count -gt 0) { continue }
-            $currentExe = [string][char]0xBCC4 + [char]0xBB34 + [char]0xB9AC + '.exe'
-            $executables = @('BANDO-HUB.exe',$currentExe) | Where-Object {
+            $previousExe = [string][char]0xBCC4 + [char]0xBB34 + [char]0xB9AC + '.exe'
+            $executables = @('BANDO-HUB.exe',$previousExe,'Asterism.exe') | Where-Object {
                 $item = $archive.GetEntry($_)
                 $item -and $item.Length -gt 0
             }

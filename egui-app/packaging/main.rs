@@ -9,7 +9,7 @@ mod acquisition;
 mod images;
 use std::{env,fs,io,path::{Path,PathBuf},process::{Command,ExitCode}};
 use serde_json::{json,Value};
-const RELEASE_EXE:&str = "별무리.exe";
+const RELEASE_EXE:&str = "Asterism.exe";
 const LEGACY_EXE:&str = "BANDO-HUB.exe";
 type Result<T> = std::result::Result<T,Box<dyn std::error::Error>>;
 fn fail<T>(message:impl Into<String>)->Result<T>{Err(io::Error::other(message.into()).into())}
@@ -156,7 +156,7 @@ fn package(repo:&Path,opts:policy::Options)->Result<()>{
         format!("기존 설치 업데이트: 같은 폴더에 압축을 풀고 {RELEASE_EXE}에서 기존 데이터가 보이는지 확인하세요. 확인 후 이전 {LEGACY_EXE}만 삭제하고 바로가기는 새로 만드세요. DB와 ocr 폴더는 그대로 두세요."),
         if opts.images{"MAINTENANCE: import bundled product images into the existing database and remove the verified image pack."}else{"Product images are read from the existing database. Image migration is disabled."}.into(),
         "Close the old app and back up existing business data before upgrading.".into(),
-        if full{"FIRST INSTALL ONLY: run SETUP_NEW_BANDO_DATABASE.cmd once if this PC has never used Asterism (including earlier versions named BANDO HUB). Confirm the setup prompt, then open 별무리.exe. Do not use this command to recover a missing database."}
+        if full{"FIRST INSTALL ONLY: run SETUP_NEW_BANDO_DATABASE.cmd once if this PC has never used Asterism (including earlier versions named BANDO HUB). Confirm the setup prompt, then open Asterism.exe. Do not use this command to recover a missing database."}
             else{"This update does not contain, initialize or replace a business database."}.into(),
         "The app binds its existing standard production database; the developer TEST launcher is not included.".into(),
     ];

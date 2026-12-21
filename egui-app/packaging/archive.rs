@@ -303,7 +303,7 @@ pub fn baseline_compatible(path:&Path,fingerprint:&str)->Result<bool>{
     let mut compatible=false;
     for i in 0..a.len(){
         let mut e=a.by_index(i)?;let name=baseline_name(&e.name()?);
-        if !e.is_dir()&&e.size()>0&&matches!(name.as_str(),RELEASE_EXE|LEGACY_EXE){has_app=true;}
+        if !e.is_dir()&&e.size()>0&&matches!(name.as_str(),RELEASE_EXE|LEGACY_EXE|"별무리.exe"){has_app=true;}
         if required.contains(&name)&&!e.is_dir()&&e.size()>0{
             required.remove(&name);
             if name=="ocr/bando-runtime-id.txt"{
@@ -426,6 +426,8 @@ mod tests{
         let good=make("legacy.zip",Some(LEGACY_EXE),None);
         let current=make("current.zip",Some(RELEASE_EXE),None);
         assert!(baseline_compatible(&current,&fp).unwrap());
+        let previous=make("previous.zip",Some("별무리.exe"),None);
+        assert!(baseline_compatible(&previous,&fp).unwrap());
         assert!(!baseline_compatible(&make("missing-app.zip",None,None),&fp).unwrap());
         assert!(baseline_compatible(&good,&fp).unwrap());
         assert_eq!(baseline_hashes(&good,&fp).unwrap().len(),required().len());
