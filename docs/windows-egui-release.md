@@ -189,6 +189,11 @@ v0.8.1의 일반 `PACKAGE_WINDOWS_EGUI.cmd` 실행은 전체 패키지를 선택
 
 로컬 배포 과정에 OCR 패키지를 GitHub에 업로드할 필요는 없다. 기존 수동 GitHub Actions portable acceptance는 별도 승인 자료가 준비된 경우에만 실행한다. 로컬 패키징의 실추론 검사와 별개로, 네이티브 egui 어댑터의 한글 경로 및 외부 네트워크 차단 검증을 수행한다. 같은 저장소의 기존 `approved-ocr-runtime` 아티팩트에는 `ocr/`와 `approval.json`을 포함하며, 승인 목록 SHA256은 별도로 확보하여 실행 입력에 제공한다. 공개 저장소에 올려도 되는 구성 요소만 허용한다. 아티팩트가 없으면 실제 OCR 검증은 미완료로 남으며 임의 캐시나 다운로드로 대체하지 않는다. 이 문서 변경은 승인 아티팩트가 이미 존재한다는 뜻이 아니다.
 
+## 별무리 로고와 Windows 아이콘
+
+- 심볼을 바꿀 때는 egui-app/assets/branding/Asterism-Mark.svg 한 파일만 수정한다. 앱 상단 심볼이 같은 SVG를 읽고, Cargo가 빌드 시 실행 파일용 ICO와 창용 48px PNG를 생성한다.
+- 별무리 글자(워드마크)는 별도 파일이다. 출력 아이콘은 Cargo 빌드 폴더에 생성되므로 따로 저장하거나 배포 ZIP에 추가하지 않는다.
+
 ## 배포 커밋 보안 확인
 
 - 평소 push·PR에는 무거운 Windows 검사(xlsx-resource)를 실행하지 않는다. 기존 Rust/Python 의존성과 비밀정보 검사는 그대로 유지한다.

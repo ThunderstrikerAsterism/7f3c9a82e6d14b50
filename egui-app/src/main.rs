@@ -1776,16 +1776,9 @@ const NAV_BRAND_WIDTH: f32 = 2.0 * NAV_BRAND_SIDE_INSET + NAV_BRAND_ART[0].x - N
 // The source is already prefiltered at 2x. Sample it once, on a device-aligned
 // rectangle, rather than blending two successively softened mipmap levels.
 const NAV_BRAND_FILTER: egui::TextureOptions = egui::TextureOptions::LINEAR;
-fn navigation_brand_image(mut png:egui::IconData)->egui::ColorImage{
-    for pixel in png.rgba.chunks_exact_mut(4){
-        let a=pixel[3] as u16;
-        // Remove the faint fringe and reinforce the core, but retain a graded edge.
-        pixel[3]=((a.saturating_sub(14)*255+113)/226).min(255) as u8;
-    }
-    egui::ColorImage::from_rgba_unmultiplied([png.width as usize,png.height as usize],&png.rgba)
-}
+
 const NAV_MARK_SVG: &[u8] = include_bytes!("../assets/branding/Asterism-Mark.svg");
-const NAV_WORDMARK_PNG: &[u8] = include_bytes!("../assets/branding/Asterism-Nav-Wordmark-2x.png");
+const NAV_WORDMARK_SVG: &[u8] = include_bytes!("../assets/branding/Asterism-Wordmark.svg");
 
 fn navigation_brand_mark() -> Result<egui::ColorImage, String> {
     use resvg::{tiny_skia, usvg};
@@ -1802,6 +1795,30 @@ fn navigation_brand_mark() -> Result<egui::ColorImage, String> {
     );
     resvg::render(&tree, transform, &mut pixmap.as_mut());
     Ok(egui::ColorImage::from_rgba_premultiplied([140, 96], pixmap.data()))
+}
+
+fn navigation_brand_wordmark() -> Result<egui::ColorImage, String> {
+    use resvg::{tiny_skia, usvg};
+
+    let tree = usvg::Tree::from_data(NAV_WORDMARK_SVG, &usvg::Options::default())
+        .map_err(|error| error.to_string())?;
+    let bounds = tree.root().abs_bounding_box();
+    if bounds.width() <= 0.0 || bounds.height() <= 0.0 {
+        return Err("navigation wordmark has no visible artwork".to_owned());
+    }
+    // Fit the actual lettering, not the large empty margins in the design export.
+    // Use a uniform scale to keep the original letter proportions.
+    const WIDTH: u32 = 226;
+    const HEIGHT: u32 = 84;
+    let mut pixmap = tiny_skia::Pixmap::new(WIDTH, HEIGHT)
+        .ok_or_else(|| "could not allocate the navigation wordmark canvas".to_owned())?;
+    let width = WIDTH as f32;
+    let height = HEIGHT as f32;
+    let scale = (width / bounds.width()).min(height / bounds.height());
+    let x = (width - bounds.width() * scale) / 2.0 - bounds.x() * scale;
+    let y = (height - bounds.height() * scale) / 2.0 - bounds.y() * scale;
+    resvg::render(&tree, tiny_skia::Transform::from_row(scale, 0.0, 0.0, scale, x, y), &mut pixmap.as_mut());
+    Ok(egui::ColorImage::from_rgba_premultiplied([WIDTH as usize, HEIGHT as usize], pixmap.data()))
 }
 
 fn navigation_brand_rects(slot: Rect) -> (Rect, [Rect; 2]) {
@@ -1836,8 +1853,7 @@ mod navigation_brand_tests {
         assert_eq!(mark.left() - block.left(), 16.0);
         let images = [
             navigation_brand_mark().expect("checked-in SVG"),
-            navigation_brand_image(eframe::icon_data::from_png_bytes(NAV_WORDMARK_PNG)
-                .expect("checked-in PNG")),
+            navigation_brand_wordmark().expect("checked-in SVG"),
         ];
         let [mark_alpha, wordmark_alpha] = images.map(|image| {
             let [width, height] = image.size;
@@ -1868,15 +1884,12 @@ mod navigation_brand_tests {
     }
 
     #[test]
-    fn brand_texture_clears_the_halo_without_removing_antialiasing(){
-        let png=egui::IconData{
-            width:5,height:1,rgba:[0,10,128,245,255].into_iter()
-                .flat_map(|a|[255,204,0,a]).collect(),
-        };
-        let a=navigation_brand_image(png).pixels.iter().map(|pixel|pixel.a()).collect::<Vec<_>>();
-        assert_eq!(a[0..2],[0,0]);
-        assert!((100..=150).contains(&a[2]));
-        assert_eq!(a[3..],[255,255]);
+    fn svg_wordmark_keeps_original_colors_and_transparent_background() {
+        let image = navigation_brand_wordmark().unwrap();
+        assert_eq!(image.size, [226, 84]);
+        assert_eq!(image.pixels[0], egui::Color32::TRANSPARENT);
+        assert!(image.pixels.contains(&egui::Color32::from_rgb(0x60, 0x1c, 0xf4)));
+        assert!(image.pixels.contains(&egui::Color32::from_rgb(0xff, 0xce, 0x00)));
     }
 
     #[test]
@@ -1887,8 +1900,7 @@ mod navigation_brand_tests {
         let mut app = BandoEgui::default();
         let images = [
             ("asterism-mark", navigation_brand_mark().expect("checked-in SVG")),
-            ("asterism-wordmark", navigation_brand_image(
-                eframe::icon_data::from_png_bytes(NAV_WORDMARK_PNG).expect("checked-in PNG"))),
+            ("asterism-wordmark", navigation_brand_wordmark().expect("checked-in SVG")),
         ];
         app.brand_textures = Some(images.map(|(name, image)| {
             ctx.load_texture(name, image, NAV_BRAND_FILTER)
@@ -13362,6 +13374,8 @@ pub(crate) const APP_DISPLAY_NAME: &str = "별무리";
 // Existing eframe identity, not a displayed name. Keep saved UI state in place.
 const EFRAME_STORAGE_ID: &str = "BANDO HUB";
 
+const WINDOW_ICON_PNG: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/Asterism-Window-Icon.png"));
+
 fn application_viewport(app_icon: egui::IconData) -> egui::ViewportBuilder {
     egui::ViewportBuilder::default()
         .with_icon(app_icon)
@@ -13375,6 +13389,31 @@ fn application_viewport(app_icon: egui::IconData) -> egui::ViewportBuilder {
 #[cfg(test)]
 mod application_name_tests {
     use super::*;
+
+    #[test]
+    fn svg_generates_all_windows_sizes_and_the_same_48px_window_frame() {
+        let ico = include_bytes!(concat!(env!("OUT_DIR"), "/Asterism.ico"));
+        assert_eq!(&ico[..6], &[0, 0, 1, 0, 10, 0]);
+        let mut expected_offset = 166;
+        for (index, size) in [16u32, 20, 24, 32, 40, 48, 64, 96, 128, 256].into_iter().enumerate() {
+            let at = 6 + 16 * index;
+            assert_eq!(&ico[at..at + 8], &[size as u8, size as u8, 0, 0, 1, 0, 32, 0]);
+            let length = u32::from_le_bytes(ico[at + 8..at + 12].try_into().unwrap()) as usize;
+            let offset = u32::from_le_bytes(ico[at + 12..at + 16].try_into().unwrap()) as usize;
+            assert_eq!(offset, expected_offset);
+            expected_offset += length;
+            let png = &ico[offset..expected_offset];
+            let icon = eframe::icon_data::from_png_bytes(png).unwrap();
+            assert_eq!((icon.width, icon.height), (size, size));
+            assert!(icon.rgba.chunks_exact(4).any(|p| p[3] == 255 && p[0] > 230 && p[1] > 190 && p[2] < 120));
+            if size == 48 {
+                assert_eq!(png, WINDOW_ICON_PNG);
+                let viewport = application_viewport(icon);
+                assert_eq!(viewport.icon.as_ref().unwrap().width, 48);
+            }
+        }
+        assert_eq!(expected_offset, ico.len());
+    }
 
     #[test]
     fn windows_caption_is_separate_from_the_existing_storage_identity() {
@@ -13489,14 +13528,14 @@ fn main() -> eframe::Result<()> {
         Ok(icon)=>icon,
         Err(error)=>startup_failure("프로그램 리소스를 불러오지 못했습니다. 설치 상태를 확인해 주세요.",&error.to_string()),
     };
-    // Use a prefiltered window icon instead of letting Windows decimate the 1024px master.
-    let app_icon = load_brand_asset(include_bytes!("../assets/branding/Asterism-Window-Icon.png"));
-    let mark = navigation_brand_mark().unwrap_or_else(|error| {
+    // Use the generated 48px frame shared with the Windows executable icon.
+    let app_icon = load_brand_asset(WINDOW_ICON_PNG);
+    let load_brand_svg = |result: Result<egui::ColorImage, String>| result.unwrap_or_else(|error| {
         startup_failure("프로그램 리소스를 불러오지 못했습니다. 설치 상태를 확인해 주세요.", &error)
     });
     let brand_images = [
-        ("asterism-mark", mark),
-        ("asterism-wordmark", navigation_brand_image(load_brand_asset(NAV_WORDMARK_PNG))),
+        ("asterism-mark", load_brand_svg(navigation_brand_mark())),
+        ("asterism-wordmark", load_brand_svg(navigation_brand_wordmark())),
     ];
     let options = eframe::NativeOptions {
         viewport: application_viewport(app_icon),
