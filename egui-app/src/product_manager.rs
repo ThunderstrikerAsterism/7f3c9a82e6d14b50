@@ -1403,7 +1403,19 @@ impl ProductManager {
                 panel.cursor().left_top(),
                 Vec2::new(toolbar_width,theme::INPUT_HEIGHT)
             );
-            let dual_slot=toolbar_width>=1500.0&&!self.bulk_mode;
+            const EXCEL_CAPTION:&str="Excel 관리";
+            const ADD_CAPTION:&str="상품 추가";
+            const BULK_CAPTION:&str="일괄 수정 모드 켜기";
+            const PRICE_START:&str="가격 수정 모드 켜기";
+            const PRICE_END:&str="가격 수정 모드 종료";
+            let excel_width=crate::dropdown::caption_trigger_width(panel,&[EXCEL_CAPTION],112.0);
+            let action_width=|label,role|crate::button::navigation_intrinsic_width(panel,label,role);
+            let trailing_width=excel_width
+                +action_width(ADD_CAPTION,theme::ButtonRole::Primary)
+                +action_width(BULK_CAPTION,theme::ButtonRole::Standard)
+                +action_width(PRICE_START,theme::ButtonRole::Standard)
+                    .max(action_width(PRICE_END,theme::ButtonRole::Primary))
+                +3.0*theme::SPACE_8+theme::SPACE_2;
             let channels=self.catalog.as_ref().map(|c|rows(&c["settings"]["salesChannels"]).to_vec()).unwrap_or_default();
             let dispatch_settings=self.catalog.as_ref().map(|c|{
                 json!({"dispatchLocations":c["settings"]["dispatchLocations"]})
@@ -1411,7 +1423,7 @@ impl ProductManager {
             let dispatch_options=if self.bulk_mode{
                 self.catalog.as_ref().map(crate::freight_manager::freight_dispatch_locations).unwrap_or_default()
             }else{Vec::new()};
-            panel.horizontal_wrapped(|filter|{
+            let filters=panel.horizontal_wrapped(|filter|{
                     crate::ui_layout::apply_spacing_role(filter,crate::ui_layout::SpacingRole::Toolbar);
                     let before=self.query.clone();
                     let search_response=crate::input::management_search_field(
@@ -1497,15 +1509,19 @@ impl ProductManager {
                             });
                         if before!=self.bulk_channel_filter{self.changed(filter.ctx());}
                     }
-            });
+                    filter.min_rect()
+            }).inner;
 
             // The trailing slot ends at the CARD inner-right edge, without
             // subtracting the table-only scrollbar gutter (master contract).
             if !selecting{
-            let actions_rect=if dual_slot{
-                crate::ui_layout::management_toolbar_trailing_rect(
-                    toolbar_rect,550.0,0.0,theme::INPUT_HEIGHT
-                )
+            let trailing=crate::ui_layout::management_toolbar_trailing_rect(
+                toolbar_rect,trailing_width,0.0,theme::INPUT_HEIGHT
+            );
+            let actions_rect=if toolbar_width>=1500.0&&!self.bulk_mode
+                &&filters.bottom()<=toolbar_rect.bottom()+0.5
+                &&filters.right()+theme::SPACE_8<=trailing.left(){
+                trailing
             }else{
                 panel.add_space(theme::SPACE_8);
                 let (rect,_)=panel.shared_allocate_exact_size(
@@ -1584,12 +1600,12 @@ impl ProductManager {
                         actions.label(typography::caption(&format!("{}개 선택",self.bulk_selected.len())));
                         return;
                     }
-                    if crate::button::action(actions,"상품 추가",
+                    if crate::button::action(actions,ADD_CAPTION,
                         theme::ButtonRole::Primary,can_edit&&!saving&&!self.has_pending_prices()
                     ).clicked(){
                         begin_new=true;
                     }
-                    if crate::button::action(actions,"일괄 수정 모드 켜기",theme::ButtonRole::Standard,
+                    if crate::button::action(actions,BULK_CAPTION,theme::ButtonRole::Standard,
                         can_edit&&!saving&&!self.price_mode&&!self.has_pending_prices()
                             &&!self.result.pending()&&self.next_query.is_none()).clicked(){
                         self.bulk_mode=true;
@@ -1597,8 +1613,7 @@ impl ProductManager {
                         self.sort=None;self.order_cache.invalidate();
                     }
                     if crate::button::action(actions,
-                        if self.price_mode{"가격 수정 모드 종료"}
-                        else{"가격 수정 모드 켜기"},
+                        if self.price_mode{PRICE_END}else{PRICE_START},
                         if self.price_mode{theme::ButtonRole::Primary}
                         else{theme::ButtonRole::Standard},
                         can_edit&&!saving&&!self.bulk_mode
@@ -1615,7 +1630,7 @@ impl ProductManager {
                     }
                     // Match the shared management dropdown and overlay layer.
                     let trigger=crate::dropdown::management_dropdown_trigger(
-                        actions,"Excel 관리",112.0,
+                        actions,EXCEL_CAPTION,excel_width,
                         !saving&&!self.has_pending_prices(),None
                     );
                     self.excel.show_menu(

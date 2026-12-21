@@ -756,7 +756,7 @@ pub const MANAGEMENT_FILTER_DROPDOWN_WIDTH: f32 = 148.0;
 // Width reserved for the two original client-list actions on one toolbar row.
 // Match the actual two button widths plus their shared spacing, rather
 // than leaving a large unused gap after the search field.
-pub const MANAGEMENT_TOOLBAR_ACTIONS_WIDTH: f32 = 236.0;
+pub const MANAGEMENT_TOOLBAR_ACTIONS_WIDTH: f32 = 272.0;
 // Avoid an excessively stretched client search field in wide windows.
 pub const MANAGEMENT_CLIENT_SEARCH_MAX_WIDTH: f32 = 680.0;
 // Reserve enough width for a single search field and two unchanged

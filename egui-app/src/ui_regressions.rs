@@ -3756,6 +3756,90 @@ pub(crate) mod general_screen_geometry_tests {
         println!("GEOMETRY_DATA_TRANSITIONS {name} {screen:?}: pending/error/empty/one/many/disconnected/recovered");
         recovered
     }
+
+    #[test]
+    fn actual_toolbar_captions_fit_and_center_after_control_font_change(){
+        use crate::ui_test_support::{begin_component_geometry,finish_component_geometry};
+        fn ink(shape:&egui::Shape,clip:Rect,label:&str,out:&mut Vec<(Rect,Rect,f32)>){
+            match shape{
+                egui::Shape::Text(text) if text.galley.text()==label && !text.galley.elided &&
+                    text.galley.mesh_bounds.is_positive()=>{
+                    out.push((text.galley.mesh_bounds.translate(text.pos.to_vec2()),clip,
+                        text.galley.job.sections[0].format.font_id.size));
+                }
+                egui::Shape::Vec(shapes)=>for shape in shapes{ink(shape,clip,label,out);}
+                _=>{}
+            }
+        }
+        let mut failures=Vec::new();
+        for (screen_width,height,ppp) in [(1920.0,1080.0,1.0),(1536.0,864.0,1.25),(1280.0,720.0,1.5)]{
+            let screen=Rect::from_min_size(egui::Pos2::ZERO,Vec2::new(screen_width,height));
+            let check=|page:&str,labels:&[(&str,&str)],draw:&mut dyn FnMut(&mut Ui),ctx:&egui::Context,
+                failures:&mut Vec<String>|{
+                let mut samples=Vec::new();
+                let mut output=egui::FullOutput::default();
+                for _ in 0..4{
+                    output=ctx.run(egui::RawInput{screen_rect:Some(screen),..Default::default()},|ctx|{
+                        begin_component_geometry();
+                        egui::CentralPanel::default().show(ctx,|ui|draw(ui));
+                    });
+                    samples=finish_component_geometry(screen);
+                }
+                let epsilon=1.0/ppp+0.01;
+                for &(label,role) in labels{
+                    let mut paints=Vec::new();
+                    for shape in &output.shapes{ink(&shape.shape,shape.clip_rect,label,&mut paints);}
+                    let entries=paints.iter().filter_map(|&(glyph,clip,size)|{
+                        samples.iter().find(|s|s.role==role&&s.rect.contains(glyph.center()))
+                            .map(|control|(glyph,clip,size,control.rect,control.clip))
+                    }).collect::<Vec<_>>();
+                    if entries.is_empty(){
+                        failures.push(format!("{page} {screen_width}/{ppp} {label}: missing production {role} paint"));
+                    }
+                    for (glyph,clip,size,control,outer_clip) in entries{
+                        let inset=control.shrink2(Vec2::new(2.0,2.0));
+                        if size!=16.0 || !clip.expand(0.1).contains_rect(glyph)
+                            || !inset.contains_rect(glyph)
+                            || !outer_clip.expand(epsilon).contains_rect(control)
+                            || (control.center().y-glyph.center().y).abs()>epsilon
+                            || (role=="input"&&(control.center().x-glyph.center().x).abs()>epsilon){
+                            failures.push(format!("{page} {screen_width}/{ppp} {label}: {size}pt ink {glyph:?}, clip {clip:?}, control {control:?}, parent {outer_clip:?}"));
+                        }
+                    }
+                }
+            };
+            let context=||{let ctx=test_context();ctx.set_pixels_per_point(ppp);ctx};
+            let g:Arc<dyn BandoGateway>=Arc::new(GeometryGateway);
+            let ctx=context();
+            let mut history=crate::order_history_manager::OrderHistoryManager::geometry_fixture(Arc::clone(&g),ctx.clone(),0,true);
+            history.geometry_seed_toolbar();
+            check("history",&[("전체 판매 경로","dropdown"),("접수일 기준","dropdown")],
+                &mut |ui|history.show_page(ui),&ctx,&mut failures);
+            let ctx=context();
+            let mut product=crate::product_manager::ProductManager::geometry_fixture(Arc::clone(&g),ctx.clone(),0,true);
+            check("product",&[("Excel 관리","dropdown")],&mut |ui|product.show_page(ui),&ctx,&mut failures);
+            let ctx=context();
+            let mut cli=crate::client_manager::ClientManager::geometry_fixture(Arc::clone(&g),ctx.clone(),0,true);
+            check("clients",&[("Excel 관리","button")],&mut |ui|cli.show_page(ui,Arc::clone(&g)),&ctx,&mut failures);
+            let ctx=context();
+            let mut freight=crate::freight_manager::FreightManager::geometry_fixture(Arc::clone(&g),ctx.clone(),0,true);
+            check("freight",&[("공장","dropdown"),("전체 상품","dropdown"),("배송 그룹 선택","dropdown")],
+                &mut |ui|freight.show_page(ui),&ctx,&mut failures);
+            let ctx=context();
+            check("reception",&[("선불","dropdown")],&mut |ui|{
+                ui.spacing_mut().interact_size.y=theme::INPUT_HEIGHT;
+                crate::dropdown::reception_cod_dropdown(ui,Some(false),(true,false,true));
+            },&ctx,&mut failures);
+            let ctx=context();
+            let mut date="2026-12-21".to_owned();
+            let mut month=chrono::NaiveDate::from_ymd_opt(2026,12,1).unwrap();
+            check("date selector",&[("2026-12-21","input")],&mut |ui|{
+                crate::navigation::range_date_picker(ui,false,&mut date,&mut month,"caption-fixture");
+            },&ctx,&mut failures);
+        }
+        assert!(failures.is_empty(),"production toolbar caption regressions:\n{}",failures.join("\n"));
+    }
+
     fn data_geometry_dimensions()->[(Vec2,f32);3]{
         [(Vec2::new(1920.0,1080.0),380.0),
          (Vec2::new(1366.0,768.0),320.0),(Vec2::new(1280.0,720.0),380.0)]

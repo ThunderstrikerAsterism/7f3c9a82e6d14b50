@@ -29,8 +29,9 @@ fn select(ui:&mut Ui,salt:&str,current:&mut Option<String>,options:&Value,all:&s
             .and_then(|row|row["name"].as_str()).unwrap_or(id)
     }.to_owned();
     ui.push_id(salt,|ui|{
-        crate::dropdown::management_dropdown(ui,&caption,
-            crate::theme::MANAGEMENT_FILTER_DROPDOWN_WIDTH,true,|menu|{
+        let width=crate::dropdown::caption_trigger_width(ui,&[all,missing],
+            crate::theme::MANAGEMENT_FILTER_DROPDOWN_WIDTH);
+        crate::dropdown::management_dropdown(ui,&caption,width,true,|menu|{
             crate::dropdown::management_dropdown_option(menu,current,None,all);
             crate::dropdown::management_dropdown_option(menu,current,Some(String::new()),missing);
             for row in options{

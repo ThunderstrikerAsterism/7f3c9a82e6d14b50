@@ -714,9 +714,10 @@ mod shared_input_rendering_tests{
         let normal=draw_input(&ctx,&initial,|ui|
             management_date_text_field(ui,&mut date,180.0,theme::INPUT_HEIGHT,"날짜")
         );
-        check_font(&normal.1,&egui::FontId::proportional(14.0));
-        assert!((normal.1.rect.center().x-normal.0.rect.center().x).abs()<=1.0);
-        let margin=typography::management_date_text_margin();
+        check_font(&normal.1,&egui::FontId::proportional(16.0));
+        let margin=typography::management_date_text_margin(&ctx);
+        let x=normal.0.rect.center().x+f32::from(margin.left-margin.right)/2.0;
+        assert!((normal.1.rect.center().x-x).abs()<=1.0);
         let y=normal.0.rect.center().y+f32::from(margin.top-margin.bottom)/2.0;
         assert!((normal.1.rect.center().y-y).abs()<=1.0);
         ctx.memory_mut(|memory|memory.request_focus(normal.0.id));

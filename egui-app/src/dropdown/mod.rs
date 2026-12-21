@@ -15,8 +15,20 @@ fn trigger_height(ui: &Ui) -> f32 {
     theme::ACTION_STANDARD_HEIGHT.max(ui.spacing().interact_size.y)
 }
 
-fn caption_top(rect: Rect, galley_height: f32) -> f32 {
-    rect.center().y - galley_height / 2.0 + typography::MANAGEMENT_DROPDOWN_TEXT_OPTICAL_Y
+const TRIGGER_ARROW_WIDTH:f32=30.0;
+const TRIGGER_CAPTION_INSET:f32=theme::SPACE_8;
+
+fn caption_top(rect:Rect,galley:&egui::Galley)->f32{
+    rect.top()+typography::management_dropdown_option_text_y(rect.height(),galley)
+}
+
+/// Reserve fixed labels using the same font and chrome as the trigger.
+pub(crate) fn caption_trigger_width(ui:&Ui,labels:&[&str],minimum:f32)->f32{
+    labels.iter().map(|label|{
+        let galley=typography::management_control_text_galley(ui,label,Color32::PLACEHOLDER);
+        galley.size().x.max(galley.mesh_bounds.right())
+            +2.0*TRIGGER_CAPTION_INSET+TRIGGER_ARROW_WIDTH+theme::FRAME_STROKE_WIDTH
+    }).fold(minimum,f32::max).ceil()
 }
 
 /// Sentence fragments share the adjacent dropdown's font, line box and baseline.
@@ -43,7 +55,7 @@ pub(crate) fn management_sentence_text<'a>(ui:&mut Ui,prefix:impl Into<SentenceP
     let galley=prefix.galley(ui,ink);
     let (rect,response) = ui.shared_allocate_exact_size(Vec2::new(galley.size().x,trigger_height(ui)),egui::Sense::hover());
     response.widget_info(||egui::WidgetInfo::labeled(egui::WidgetType::Label,ui.is_enabled(),text));
-    ui.painter().galley(egui::pos2(rect.left(),caption_top(rect,galley.size().y)),galley,ink);
+    ui.painter().galley(egui::pos2(rect.left(),caption_top(rect,&galley)),galley,ink);
 }
 
 /// Caption state is supplied by the selection owner, not inferred from text.
@@ -62,7 +74,7 @@ impl<'a> From<&'a String> for DropdownCaption<'a>{
     fn from(label:&'a String)->Self{Self::new(label.as_str(),false)}
 }
 use crate::scrollbar::{scroll_area,ScrollAxes};
-use crate::ui_primitives::{management_body_state_inline,text_exceeds_rect,overflow_tooltip,ManagementChevronDirection,paint_management_chevron_with_color};
+use crate::ui_primitives::{management_body_state_inline,overflow_tooltip,ManagementChevronDirection,paint_management_chevron_with_color};
 
 /// Configure the shared SINGLE-SELECT popup only. Never recolor
 /// unrelated checkboxes, tables, global widget hover, or order selection.
@@ -159,14 +171,12 @@ fn management_dropdown_trigger_inner(
     // standard management toolbars retain their 34pt minimum.
     let height=trigger_height(ui);
     let trigger=ui.scope(|ui|{
+        // The invisible native caption and its padding must not enlarge
+        // the control beyond the row chosen by the caller.
         let mut button=egui::Button::new("")
+            .small()
             .min_size(Vec2::new(width,height))
             .corner_radius(corners);
-        // The joined amount owns the row's exact input height. The native
-        // button's empty atom plus its default vertical padding can add a
-        // pixel at larger fonts. Use the compact native inset only here:
-        // the explicit hit size and the surrounding compound frame remain.
-        if joined{button=button.small();}
         if interactive{
             crate::highlight::action_widget(ui,fill,stroke,(false,emphasis));
         }else{
@@ -179,7 +189,7 @@ fn management_dropdown_trigger_inner(
     #[cfg(test)]
     crate::ui_test_support::record_control_response("dropdown",&trigger,ui.clip_rect(),Some(height));
     let painter=ui.painter().with_shared_clip(rect);
-    let arrow_left=rect.right()-30.0;
+    let arrow_left=rect.right()-TRIGGER_ARROW_WIDTH;
     let caption_ink=if placeholder{text_ink(TextRole::Value,TextState::Placeholder)}
         else if interactive{indicator.unwrap_or(text_ink(TextRole::Value,TextState::Normal))}
         else{text_ink(TextRole::Value,TextState::Disabled)};
@@ -192,10 +202,10 @@ fn management_dropdown_trigger_inner(
     // indicator without clipping the longest label ("판매준비중").
     let caption_x=rect.left()+if indicator.is_some(){
         theme::SPACE_24
-    }else{theme::SPACE_12};
+    }else{TRIGGER_CAPTION_INSET};
     let text_clip=Rect::from_min_max(
-        egui::pos2(caption_x,rect.top()),
-        egui::pos2((arrow_left-theme::SPACE_4).max(caption_x),rect.bottom())
+        egui::pos2(caption_x,rect.top()+theme::SPACE_2),
+        egui::pos2((arrow_left-TRIGGER_CAPTION_INSET).max(caption_x),rect.bottom()-theme::SPACE_2)
     );
     if let Some(color)=indicator{
         painter.circle_filled(
@@ -203,11 +213,22 @@ fn management_dropdown_trigger_inner(
             3.5,color
         );
     }
-    let overflow=text_exceeds_rect(caption.size(),text_clip.intersect(ui.clip_rect()));
-    painter.with_shared_clip(text_clip).galley(
-        egui::pos2(caption_x,caption_top(rect,caption.size().y)),
-        caption,caption_ink
-    );
+    let overflow=caption.size().x.max(caption.mesh_bounds.right())>text_clip.width();
+    if text_clip.is_positive(){
+        let caption=if overflow{
+            let mut job=(*caption.job).clone();
+            // Preserve mixed font spans and allow ellipsis, not cut glyphs.
+            job.wrap.max_width=(text_clip.width()-theme::FRAME_STROKE_WIDTH).max(0.0);
+            job.wrap.max_rows=1;
+            job.wrap.break_anywhere=true;
+            ui.fonts_mut(|fonts|fonts.layout_job(job))
+        }else{caption};
+        if text_clip.width()>=caption.mesh_bounds.right(){
+            painter.with_shared_clip(text_clip).galley(
+                egui::pos2(caption_x,caption_top(rect,&caption)),caption,caption_ink
+            );
+        }
+    }
     if !joined{painter.line_segment(
         [egui::pos2(arrow_left,rect.top()+5.0),
          egui::pos2(arrow_left,rect.bottom()-5.0)],
@@ -216,7 +237,7 @@ fn management_dropdown_trigger_inner(
     // Restore the pre-enlargement dropdown chevron dimensions; the date
     // prev/next controls rotate this same shared shape.
     paint_management_chevron_with_color(
-        &painter,egui::pos2(rect.right()-15.0,rect.center().y),
+        &painter,egui::pos2(rect.right()-TRIGGER_ARROW_WIDTH*0.5,rect.center().y),
         ManagementChevronDirection::Down,arrow_ink
     );
     if interactive {

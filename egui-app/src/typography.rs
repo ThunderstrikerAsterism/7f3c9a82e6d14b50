@@ -191,22 +191,12 @@ pub fn data_value_text_with_state(
     RichText::new(value).font(data_value_font(kind,context)).color(text_ink(role,state))
 }
 
-/// Visual offset for management dropdown captions, calibrated against the
-/// 34pt trigger's visible glyph bounds rather than the 22pt Body line box.
-/// Keep this shared: date-basis, product-filter and freight-group selectors
-/// must not acquire separate screen-local Y corrections.
-pub const MANAGEMENT_DROPDOWN_TEXT_OPTICAL_Y: f32 = 2.0;
-/// Center the actual ink in the option row without moving its hitbox or highlight.
+/// Center the actual ink in a selection control or option row without moving its hitbox.
 pub fn management_dropdown_option_text_y(row_height:f32,galley:&egui::Galley)->f32 {
     let bounds=galley.mesh_bounds;
     let center=if bounds.is_positive(){bounds.center().y}else{galley.size().y*0.5};
     row_height*0.5-center
 }
-/// Date TextEdit optical centering: the original ink appeared too low, while
-/// the full -2pt correction appeared too high in subsequent Windows captures.
-/// Use the midpoint -1pt without moving control or table rectangles.
-const MANAGEMENT_DATE_TEXT_OPTICAL_SHIFT_Y: i8 = INPUT_TEXT_OPTICAL_SHIFT_Y;
-
 /// Common form rows: label glyphs in the 19pt emphasized Korean line box
 /// look above the optical center of a 36pt field. Apply the adjustment only
 /// to inline *form labels*, never table headers, navigation or body text.
@@ -243,11 +233,19 @@ pub(crate) fn registry_input_text_margin(leading:i8,trailing:i8)->egui::Margin{
     margin
 }
 
-/// Preserve 2pt average vertical padding, but shift the editable
-/// text area's center upward 1pt. Unlike painting text over a TextEdit,
-/// this moves the selection cursor and placeholder with the typed text.
-pub fn management_date_text_margin() -> egui::Margin {
-    input_text_margin(INPUT_VERTICAL_PADDING,MANAGEMENT_DATE_TEXT_OPTICAL_SHIFT_Y)
+/// Match the real date face at the current scale, not the old 14pt offset.
+/// The native editor, caret and selection all move together inside one slot.
+pub(crate) fn management_date_text_margin(ctx:&egui::Context)->egui::Margin {
+    let galley=ctx.fonts_mut(|fonts|{
+        fonts.layout_no_wrap("2026-12-21".to_owned(),date_control_font(),Color32::PLACEHOLDER)
+    });
+    let optical=galley.size()*0.5-galley.mesh_bounds.center().to_vec2();
+    let x=optical.x.round().clamp(-1.0,1.0) as i8;
+    let y=optical.y.round().clamp(-2.0,2.0) as i8;
+    let mut margin=input_text_margin(INPUT_VERTICAL_PADDING,y);
+    margin.left+=x;
+    margin.right-=x;
+    margin
 }
 
 // Shared line boxes used for balanced reception guidance geometry.
@@ -956,15 +954,6 @@ pub fn install(ctx: &egui::Context) {
     match numeric {
         Some((path, _)) => eprintln!("[BANDO HUB] Numeric face: {}",path.display()),
         None => eprintln!("[BANDO HUB] Numeric face: egui monospace fallback"),
-    }
-}
-
-#[cfg(test)]
-mod dropdown_option_text_geometry_tests {
-    use super::*;
-    #[test]
-    fn trigger_caption_retains_its_existing_offset(){
-        assert_eq!(MANAGEMENT_DROPDOWN_TEXT_OPTICAL_Y,2.0);
     }
 }
 

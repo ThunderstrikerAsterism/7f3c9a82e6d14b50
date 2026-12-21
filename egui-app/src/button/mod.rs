@@ -75,7 +75,7 @@ pub(crate) fn disclosure_preview_at(
 const NAVIGATION_PADDING_X: f32 = 12.0;
 
 /// Reserve the larger native caption width for both selection states.
-fn navigation_intrinsic_width(ui:&Ui,label:&str,role:ButtonRole)->f32{
+pub(crate) fn navigation_intrinsic_width(ui:&Ui,label:&str,role:ButtonRole)->f32{
     navigation_intrinsic_width_at(ui.ctx(),ui.style(),label,role)
 }
 

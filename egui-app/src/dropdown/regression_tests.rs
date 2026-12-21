@@ -502,8 +502,8 @@ mod shared_dropdown_rendered_geometry_tests{
                     .find(|(_,clip)|clip.intersect(rect).is_positive())
                     .expect("painted dropdown label");
                 assert_rect_inside("dropdown caption clip",clip,rect,1.0);
-                assert_geometry_value("dropdown","left caption inset",clip.left()-rect.left(),theme::SPACE_12,1.0);
-                assert!(clip.right()<=rect.right()-30.0+1.0,"caption clip enters arrow slot");
+                assert_geometry_value("dropdown","left caption inset",clip.left()-rect.left(),theme::SPACE_8,0.1);
+                assert_geometry_value("dropdown","right caption inset",rect.right()-30.0-clip.right(),theme::SPACE_8,0.1);
                 assert!(ink.intersect(clip).is_positive());
                 if label=="선불"{
                     assert_painted_caption(&output,label,rect);

@@ -484,6 +484,7 @@ jobs:
             'ui_test_support::shared_component_screen_trace_tests::registry_action_detector_rejects_clipped_surface_and_hit',
             'ui_regressions::general_screen_geometry_tests::actual_settings_registry_actions_remain_complete',
             'ui_regressions::general_screen_geometry_tests::actual_account_registry_input_highlights_match_cells',
+            'ui_regressions::general_screen_geometry_tests::actual_toolbar_captions_fit_and_center_after_control_font_change',
             'input::regression_tests::shared_input_rendering_tests::shared_form_fields_keep_rendered_font_alignment_and_geometry_across_focus',
             'input::regression_tests::shared_input_rendering_tests::shared_recipient_editor_preserves_actual_text_when_linked_or_focused',
             'input::regression_tests::shared_input_rendering_tests::recipient_read_edit_handoff_has_one_visible_perimeter',

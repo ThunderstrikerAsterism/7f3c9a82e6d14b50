@@ -404,7 +404,7 @@ mod tests {
                     .min_by(|a, b| (a.baseline - before.baseline).abs()
                         .total_cmp(&(b.baseline - before.baseline).abs())).expect(suffix);
                 for part in [before, choice, after] {
-                    assert_eq!(part.font.as_ref(), Some(&typography::body_font()), "{scale}x: {}", part.text);
+                    assert_eq!(part.font.as_ref(), Some(&egui::FontId::proportional(16.0)), "{scale}x: {}", part.text);
                     assert!((part.baseline - before.baseline).abs() * output.pixels_per_point <= 1.01,
                         "{scale}x: painted baselines differ for {prefix} and {}: {} vs {}",
                         part.text, before.baseline, part.baseline);
@@ -438,7 +438,7 @@ mod tests {
                 let before=labels.iter().find(|l|l.text==prefix).expect(prefix);
                 for fragment in fragments {
                     let part=labels.iter().find(|l|l.text==*fragment).expect(fragment);
-                    assert_eq!(part.font.as_ref(),Some(&typography::body_font()));
+                    assert_eq!(part.font.as_ref(),Some(&egui::FontId::proportional(16.0)));
                     assert!((part.baseline-before.baseline).abs()*output.pixels_per_point<=1.01,
                         "{scale}x: {prefix} and {fragment} do not share a baseline: {} / {}",
                         before.baseline,part.baseline);

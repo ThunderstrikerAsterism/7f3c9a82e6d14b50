@@ -1788,6 +1788,10 @@ impl OrderHistoryManager {
             finish(result);
         })
     }
+    pub(crate) fn geometry_seed_toolbar(&mut self){
+        self.business_directory=json!({"salesChannels":[{"id":"fixture","name":"검사 경로"}]});
+    }
+
     pub(crate) fn geometry_read_failed(&self)->bool{self.error.is_some()}
     pub(crate) fn geometry_expand_first(&mut self){self.expanded.insert("geometry-o-0".into());}
 }
