@@ -162,6 +162,11 @@ fn management_dropdown_trigger_inner(
         let mut button=egui::Button::new("")
             .min_size(Vec2::new(width,height))
             .corner_radius(corners);
+        // The joined amount owns the row's exact input height. The native
+        // button's empty atom plus its default vertical padding can add a
+        // pixel at larger fonts. Use the compact native inset only here:
+        // the explicit hit size and the surrounding compound frame remain.
+        if joined{button=button.small();}
         if interactive{
             crate::highlight::action_widget(ui,fill,stroke,(false,emphasis));
         }else{

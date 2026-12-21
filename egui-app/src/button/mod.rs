@@ -149,8 +149,7 @@ fn action_font_size(role:ButtonRole)->f32 {
             typography::FONT_MANAGEMENT_TAB,
         ButtonRole::KakaoControl | ButtonRole::ActiveKakaoControl =>
             typography::FONT_METADATA,
-        ButtonRole::Primary => typography::FONT_PRIMARY_ACTION,
-        _ => typography::FONT_STANDARD_ACTION,
+        _ => typography::FONT_CONTROL,
     }
 }
 fn action_padding_x(role:ButtonRole)->f32 {
@@ -206,7 +205,7 @@ fn action_with_palette(
         theme::text_ink(theme::TextRole::Heading,theme::TextState::Normal)
     }else{color};
     let light_surface=effective_enabled&&fill==theme::primary_action_colors().0;
-    let font_size=if header_tab{typography::FONT_STANDARD_ACTION}else{action_font_size(role)};
+    let font_size=action_font_size(role);
     // Scoped spacing prevents one button role from changing the padding of
     // neighboring buttons, fields and navigation controls.
     let padding_x=if header_tab{theme::SPACE_6}else{action_padding_x(role)};
@@ -465,7 +464,7 @@ pub(crate) fn workflow_fixed_action(
         WorkflowFixedAction::Stage(text)=>{
             let galley=painter.layout_no_wrap(
                 text.to_owned(),
-                egui::FontId::proportional(typography::FONT_STANDARD_ACTION),ink
+                egui::FontId::proportional(typography::FONT_CONTROL),ink
             );
             painter.with_shared_clip(rect.shrink2(Vec2::new(theme::SPACE_8,0.0)))
                 .galley(egui::Pos2::new(
@@ -520,7 +519,7 @@ pub(crate) fn management_date_segment(
     let response=navigation_native_button(
         ui,Vec2::new(width,theme::ACTION_STANDARD_HEIGHT),
         egui::Button::new(typography::action_label(
-            display,typography::FONT_STANDARD_ACTION,false,theme::text_ink(theme::TextRole::Value,theme::TextState::Normal)
+            display,typography::FONT_DATE_TOOL_GLYPH,false,theme::text_ink(theme::TextRole::Value,theme::TextState::Normal)
         ))
             .fill(theme::surface_palette(theme::SurfaceRole::Input,theme::VisualState::Normal).fill)
             .stroke(Stroke::NONE)
@@ -804,7 +803,7 @@ pub(crate) fn kakao_menu_icon(ui:&mut Ui) -> Response {
 /// full-width glyphs each. Keep the shared font and horizontal padding
 /// owned by the button module, not by the calling screen.
 pub(crate) fn three_standard_actions_fit(ui:&Ui,width:f32)->bool{
-    let minimum=3.0*(5.0*typography::FONT_STANDARD_ACTION+26.0)
+    let minimum=3.0*(5.0*typography::FONT_CONTROL+26.0)
         +2.0*ui.spacing().item_spacing.x;
     width>=minimum
 }

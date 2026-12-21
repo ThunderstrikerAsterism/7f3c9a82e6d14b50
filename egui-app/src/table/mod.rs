@@ -709,6 +709,19 @@ pub(crate) fn registry_cell(ui:&Ui,rect:Rect,value:&str,role:typography::Managem
         value,value,role,if center{egui::Align2::CENTER_CENTER}else{egui::Align2::LEFT_CENTER},
         id,false);
 }
+/// Long captions in bounded tables use a measured ellipsis, never a
+/// half-painted glyph at the edge, and retain their full hover text.
+pub(crate) fn registry_fitted_text_cell(ui:&Ui,rect:Rect,value:&str,id:impl std::hash::Hash){
+    let content=rect.shrink2(Vec2::new(theme::SPACE_8,0.0));
+    let visible=content.intersect(ui.clip_rect());
+    if !visible.is_positive(){return;}
+    let role=typography::ManagementTableCellRole::Text;
+    let ink=typography::management_table_cell_color_with_state(role,theme::TextState::Normal);
+    let label=crate::text_fit::reception_ellipsized_product(value,(visible.right()-content.left()-0.5).max(0.0),
+        |candidate|typography::management_table_cell_galley(ui,candidate,role).size().x);
+    let galley=typography::management_table_cell_galley(ui,&label,role);
+    paint_management_caption(ui,content,visible,value,galley,ink,egui::Align2::LEFT_CENTER,id,label!=value);
+}
 /// Read-only chips use the same CompactTag surface as the editor, with
 /// no delete icon or nested layout. The table owns its fixed row and click.
 pub(crate) fn paint_tag_blocks(ui:&Ui,cell:Rect,tags:&[String],id:impl std::hash::Hash){
@@ -814,6 +827,7 @@ pub(crate) enum InlineHeader<'a>{
     ReceptionMoney{editable:bool,rail:&'a ReceptionInlineRail},
     #[cfg(test)]
     ReceptionDocked{editable:bool,rail:&'a ReceptionInlineRail},
+    #[cfg(test)]
     ReceptionVat{editable:bool,rail:Option<&'a ReceptionInlineRail>,all:Option<&'a mut bool>,enabled:bool},
 }
 pub(crate) fn inline<R>(
@@ -824,6 +838,7 @@ pub(crate) fn inline<R>(
         InlineHeader::ReceptionMoney{editable,rail}=>(reception_items_header_impl(ui,editable,true,None,false,true),Some(rail)),
         #[cfg(test)]
         InlineHeader::ReceptionDocked{editable,rail}=>(reception_items_header(ui,editable),Some(rail)),
+        #[cfg(test)]
         InlineHeader::ReceptionVat{editable,rail,all,enabled}=>(reception_items_header_with_vat(ui,editable,true,all,enabled),rail),
     };
     let result=draw(ui);
@@ -1879,7 +1894,7 @@ pub(crate) fn reception_item_value(
         ui,text,(clip.width()-0.5).max(0.0),&font,color));
     let label=visible_product.as_deref().unwrap_or(row_text);
     let ink=ink_override.unwrap_or(color);
-    if index==2{return paint_reception_money_value(ui,geometry.cells[index],clip,label,ink);}
+    if index==2{return paint_reception_money_value(ui,geometry.cells[index],label,ink);}
     if index==1{
         if let Some(digits)=label.strip_suffix("개"){
             return paint_reception_numeric_text(ui,geometry.cells[index],crate::input::ReceptionNumericCell::Quantity,"개",digits,font,ink);
@@ -1908,6 +1923,7 @@ fn paint_reception_numeric_text(
 pub(crate) fn reception_items_header(ui:&mut Ui,remove_slot:bool)->Rect{
     reception_items_header_with_vat(ui,remove_slot,false,None,false)
 }
+#[cfg(test)]
 fn reception_items_header_with_vat(ui:&mut Ui,remove_slot:bool,with_vat:bool,all:Option<&mut bool>,enabled:bool)->Rect{
     reception_items_header_impl(ui,remove_slot,with_vat,all,enabled,false)
 }
@@ -1962,29 +1978,34 @@ fn reception_items_header_impl(ui:&mut Ui,remove_slot:bool,with_vat:bool,all:Opt
     rect
 }
 
-fn paint_reception_money_value(ui:&Ui,cell:Rect,clip:Rect,label:&str,ink:Color32)->bool{
+fn paint_reception_money_value(ui:&Ui,cell:Rect,label:&str,ink:Color32)->bool{
     let font=typography::data_value_font(typography::DataValueKind::Money,typography::DataValueContext::Reception);
     if let Some(digits)=label.strip_suffix("원"){
         return paint_reception_numeric_text(ui,cell,crate::input::ReceptionNumericCell::Money,"원",digits,font,ink);
     }
-    let pending=crate::text_fit::reception_pending_money_marker(label);
-    let label=if pending{crate::input::RECEPTION_MONEY_PENDING}else{label};
-    let dy=if pending{-typography::DATA_NUMERIC_GLYPH_OFFSET_Y}else{0.0};
-    paint_editable_cell_text(ui,clip,label,label,font,ink,true,dy)
+    let (clip,text,offset)=if crate::text_fit::reception_pending_money_marker(label){
+        // Unknown amounts use the very same trailing digit slot as numbers.
+        // The empty won slot stays reserved but does not paint a suffix.
+        let unit=ui.painter().layout_no_wrap("원".to_owned(),font.clone(),ink);
+        let (numeric,_)=crate::input::reception_item_numeric_text_slots(cell,
+            crate::input::ReceptionNumericCell::Money,unit.size().x);
+        (numeric,crate::input::RECEPTION_MONEY_PENDING,-typography::DATA_NUMERIC_GLYPH_OFFSET_Y)
+    }else{(cell,label,0.0)};
+    paint_editable_cell_text(ui,clip,text,text,font,ink,true,offset)
 }
 
 pub(crate) fn reception_charge_value(ui:&Ui,cell:Rect,amount:Option<i64>,review:bool){
-    let clip=cell.shrink2(egui::vec2(theme::SPACE_8,0.0));
     let label=amount.map(crate::display_format::display_won)
         .unwrap_or_else(||crate::input::RECEPTION_MONEY_PENDING.to_owned());
     let ink=if review{theme::one_touch_palette().text}
         else{theme::text_ink(theme::TextRole::Value,theme::TextState::Normal)};
     let frame=crate::highlight::item_cell_rect(cell);
     if review{crate::one_touch::background(ui,frame);}
-    paint_reception_money_value(ui,cell,clip,&label,ink);
+    paint_reception_money_value(ui,frame,&label,ink);
     if review{crate::one_touch::outline(ui,frame);}
     #[cfg(test)]
-    crate::ui_test_support::record_component_geometry("reception charge value",clip,ui.clip_rect(),None);
+    crate::ui_test_support::record_component_geometry("reception charge value",
+        cell.shrink2(egui::vec2(theme::SPACE_8,0.0)),ui.clip_rect(),None);
 }
 
 /// Use the actual laid-out glyph box for all value cells.

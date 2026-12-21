@@ -390,7 +390,8 @@ pub fn date_calendar(
                     (CALENDAR_GRID_WIDTH-month_width)/2.0-year_width;
                 let year_delta=calendar_nav_group(
                     nav,"calendar-year",year_width,
-                    typography::subsection_heading(&format!("{}년",month.year()))
+                    typography::calendar_selector_label(&format!("{}년",month.year()),
+                        theme::text_ink(theme::TextRole::Heading,theme::TextState::Normal),true)
                 );
                 if year_delta!=0{
                     *month=shift_calendar_month(*month,year_delta*12);
@@ -435,7 +436,7 @@ pub fn date_calendar(
                             .show(grid,|cell|{
                                 cell.shared_add_sized(
                                     egui::vec2(width-2.0*theme::FRAME_STROKE_WIDTH,theme::ACTION_STANDARD_HEIGHT-2.0*theme::FRAME_STROKE_WIDTH),
-                                    egui::Label::new(typography::caption(day).color(ink)).halign(Align::Center),
+                                    egui::Label::new(typography::calendar_selector_label(day,ink,false)).halign(Align::Center),
                                 );
                             });
                     }
@@ -471,6 +472,48 @@ pub fn date_calendar(
 mod date_navigation_segmented_control_tests{
     use super::*;
     use crate::ui_layout::geometry::SharedUiClipExt as _;
+
+    #[test]
+    fn native_management_controls_render_sixteen_without_clipping(){
+        let ctx=test_context();
+        let screen=Rect::from_min_size(egui::Pos2::ZERO,Vec2::new(1920.0,1080.0));
+        let mut from="2026-12-10".to_owned();
+        let mut to="2026-12-21".to_owned();
+        let mut from_month=NaiveDate::from_ymd_opt(2026,12,1).unwrap();
+        let mut to_month=from_month;
+        let mut selection=0;
+        let output=ctx.run(egui::RawInput{screen_rect:Some(screen),..Default::default()},|ctx|{
+            egui::CentralPanel::default().show(ctx,|ui|{
+                ui.horizontal(|row|{
+                    let _=crate::dropdown::management_dropdown(row,"Date basis",180.0,true,|_|{});
+                    let _=excel_export_date_controls(row,&mut from,&mut to,&mut from_month,&mut to_month,false);
+                    let _=crate::button::action(row,"Primary action",theme::ButtonRole::Primary,true);
+                });
+                let _=crate::dropdown::management_dropdown_option(ui,&mut selection,1,"Filter option");
+                let label=typography::inline_body_values(&[("Mixed ",None),("1,000",Some(typography::DataValueKind::Money))]);
+                let _=crate::dropdown::management_dropdown_values(ui,&label,180.0,true,false,|_|{});
+                let _=crate::button::calendar_day(ui,"31",Vec2::new(72.0,68.0),false,false,true,None,Color32::WHITE);
+            });
+        });
+        for label in ["Date basis","2026-12-10","2026-12-21","\u{ae30}\u{ac04} \u{c804}\u{ccb4}",
+            "Primary action","Filter option","Mixed 1,000","31"]{
+            let _:Vec<_>=output.shapes.iter().filter_map(|shape|{
+                if let egui::Shape::Text(text)=&shape.shape{
+                    if text.galley.text()==label && text.galley.mesh_bounds.is_positive(){
+                        assert!(text.galley.job.sections.iter().all(|section|section.format.font_id.size==16.0),
+                            "{label}: {:?}",text.galley.job.sections);
+                        let ink=text.galley.mesh_bounds.translate(text.pos.to_vec2());
+                        assert!(shape.clip_rect.expand(0.75).contains_rect(ink),"{label}: {ink:?} clipped by {:?}",shape.clip_rect);
+                        return Some(());
+                    }
+                }
+                None
+            }).collect::<Vec<_>>().into_iter().enumerate().map(|(index,())|{
+                assert!(index<3,"duplicated visible text: {label}");
+            }).collect();
+            assert!(!crate::ui_test_support::painted_text_rects(&output,label).is_empty(),"missing control text: {label}");
+        }
+    }
 
     #[test]
     fn shared_navigation_child_retains_id_rect_clip_and_parent_cursor(){
@@ -718,10 +761,7 @@ pub(crate) fn range_date_picker_with_notice(
             );
             crate::floating_notice::sized_text_caret(
                 row,notice,&edit,date,
-                typography::data_value_font(
-                    typography::DataValueKind::Date,
-                    typography::DataValueContext::Form
-                ),
+                typography::date_control_font(),
                 true,2.0
             );
             changed|=edit.changed();

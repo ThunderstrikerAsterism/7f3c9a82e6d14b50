@@ -972,15 +972,31 @@ mod shipment_list_tests {
         let recipient=rects("수취인");
         let freight=rects("운임 10,000원");
         let product=rects("BD 709");
-        let quantities=["× 4","× 2","× 1"].map(rects);
+        let quantity_labels=["× 4","× 2","× 1"];
+        let quantities=quantity_labels.map(rects);
+        let mut rendered_quantities=0;
+        for shape in &output.shapes{
+            if let egui::Shape::Text(text)=&shape.shape{
+                if !quantity_labels.contains(&text.galley.text()){continue;}
+                rendered_quantities+=1;
+                assert!(text.galley.job.sections.iter().all(|section|
+                    section.format.font_id==egui::FontId::monospace(16.0)));
+                let ink=text.galley.mesh_bounds.translate(text.pos.to_vec2());
+                assert!(shape.clip_rect.expand(0.75).contains_rect(ink),
+                    "quantity clipped: {ink:?} by {:?}",shape.clip_rect);
+            }
+        }
+        assert_eq!(rendered_quantities,9);
         assert_eq!(recipient.len(),3);
         assert_eq!(freight.len(),3);
         assert_eq!(product.len(),3);
         for index in 0..3{
             assert!((recipient[index].center().y-freight[index].center().y).abs()<0.5);
             assert!(product[index].top()>recipient[index].bottom());
-            for qty in &quantities{
+            for (qty,name) in quantities.iter().zip(["BD 709","BD Cart-10","BD Conductor"]){
                 assert!((qty[index].right()-freight[index].right()).abs()<0.5);
+                assert!(qty[index].left()-rects(name)[index].right()>=theme::SPACE_8,
+                    "quantity and product name overlap");
             }
         }
     }

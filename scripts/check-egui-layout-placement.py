@@ -145,11 +145,12 @@ def pixel_paint_violations(name, code):
 # Shared physical-pixel math has a single owner. The only production
 # consumers are the paint wrappers below; no import alias or layout caller.
 PIXEL_MATH_OWNER = "ui_layout/pixel_paint.rs"
-PIXEL_MATH_NAMES = r"(?:snap_paint_coordinate|snap_paint_rect|paint_stroke_width|centered_paint_axis_rect|paint_physical_pixel_outline)"
+PIXEL_MATH_NAMES = r"(?:snap_paint_coordinate|snap_paint_rect|paint_stroke_width|centered_paint_axis_rect|paint_physical_pixel_outline|paint_device_aligned_image)"
 PIXEL_MATH_REF = re.compile(r"\b(?:pixel_paint|" + PIXEL_MATH_NAMES + r")\b")
 PIXEL_MATH_CALLS = {
     "popup/mod.rs": {name: {"snap_paint_rect"} for name in PIXEL_MIXED | PIXEL_PAINT_ONLY},
-    "ui_layout.rs": {"paint_dock_axis_line": {"centered_paint_axis_rect"}},
+    "ui_layout.rs": {"paint_dock_axis_line": {"centered_paint_axis_rect"},
+                     "paint_navigation_artwork": {"paint_device_aligned_image"}},
     "overlay.rs": {"paint_main_window_outline": {"paint_physical_pixel_outline"}},
 }
 DPI_READERS = {
@@ -806,6 +807,11 @@ def self_test():
     assert violations(PIXEL_OWNER, "fn layout() { crate::ui_layout::pixel_paint::snap_paint_rect(rect,ppp); }")
     assert not violations("ui_layout.rs", "fn paint_dock_axis_line() { let scale=ui.ctx().pixels_per_point(); let line=pixel_paint::centered_paint_axis_rect(rect,true,width,scale); }")
     assert not violations("ui_layout.rs", "pub(crate) mod pixel_paint;")
+    paint_image = "pixel_paint::paint_device_aligned_image(ui,id,rect,uv,tint);"
+    assert not violations("ui_layout.rs", "fn paint_navigation_artwork() { " + paint_image + " }")
+    assert violations("main.rs", "fn top_bar() { crate::ui_layout::" + paint_image + " }")
+    assert violations("ui_layout.rs", "fn layout() { " + paint_image + " }")
+    assert violations("main.rs", "fn paint_navigation_artwork() { paint_device_aligned_image(ui,id,rect,uv,tint); }")
     assert not violations(PIXEL_MATH_OWNER, "let x=(value*scale).round()/scale;")
     assert violations(PIXEL_MATH_OWNER, "pub(crate) struct PaintRect(pub Rect);")
     assert violations(PIXEL_MATH_OWNER, "impl From<PaintRect> for Rect { }")

@@ -37,11 +37,11 @@ pub const FONT_MAIN_NAV: f32 = 18.0;
 /// Second-level management tabs remain full-size controls, visually
 /// subordinate through position and neutral styling rather than tiny text.
 pub const FONT_MANAGEMENT_TAB: f32 = 16.0;
-/// Visual hierarchy of freight KPI cards: prominent value, supporting caption.
-pub const FONT_PRIMARY_ACTION: f32 = 14.0;
-pub const FONT_STANDARD_ACTION: f32 = 13.0;
+/// Shared typography for labeled actions, dropdowns and date controls.
+pub(crate) const FONT_CONTROL: f32 = 16.0;
+pub(crate) const FONT_DATE_TOOL_GLYPH: f32 = 13.0;
 const JOINED_SELECTOR_TYPE_SCALE:f32=crate::theme::JOINED_SELECTOR_OUTER_HEIGHT/34.0;
-pub(crate) const FONT_JOINED_SELECTOR: f32 = 15.0*JOINED_SELECTOR_TYPE_SCALE;
+pub(crate) const FONT_JOINED_SELECTOR: f32 = FONT_CONTROL;
 pub const WORKFLOW_VAT_FONT_SIZE:f32=10.0;
 const INPUT_VERTICAL_PADDING:i8=2;
 const INPUT_TEXT_OPTICAL_SHIFT_Y:i8=-1;
@@ -72,6 +72,7 @@ pub const DATA_NUMERIC_GLYPH_OFFSET_Y: f32 = 2.5;
 pub fn data_value_font(kind:DataValueKind,context:DataValueContext)->FontId {
     let size=match context {
         DataValueContext::Table=>FONT_TABLE,
+        DataValueContext::CompactCard if kind==DataValueKind::Quantity=>FONT_TABLE,
         DataValueContext::Form|DataValueContext::CompactCard=>FONT_BODY,
         DataValueContext::Reception=>FONT_RECEPTION_ITEM_TEXT,
         DataValueContext::Summary=>FONT_SECTION_HEADING,
@@ -131,6 +132,7 @@ pub fn dropdown_value_job(source:&egui::text::LayoutJob,color:Color32)
     job.wrap.max_width=f32::INFINITY;
     for section in &mut job.sections{
         section.format.color=color;
+        section.format.font_id.size=FONT_CONTROL;
     }
     job
 }
@@ -403,10 +405,20 @@ pub(crate) fn input_placeholder_ink(text:&str,ink:Color32)->RichText{
 
 pub fn body(text: &str) -> RichText { render(text, Role::Body) }
 
-/// Compact calendar labels share the normal body face and a smaller annotation.
+pub(crate) fn date_control_font()->FontId{
+    FontId::proportional(FONT_CONTROL)
+}
+pub(crate) fn calendar_selector_label(text:&str,ink:Color32,bold:bool)->RichText{
+    action_label(text,FONT_CONTROL,bold,ink)
+}
+
+/// Calendar day buttons use the control face, with smaller annotations.
 pub(crate) fn calendar_day_label(day:&str,today:bool,holiday:Option<&str>,ink:Color32,width:f32)->egui::text::LayoutJob{
     let mut job=inline_body_values(&[(day,None)]);
-    for section in &mut job.sections{section.format.color=ink;}
+    for section in &mut job.sections{
+        section.format.color=ink;
+        section.format.font_id=date_control_font();
+    }
     let caption=egui::TextFormat{
         font_id:FontId::proportional(11.0),color:ink,line_height:Some(14.0),
         ..Default::default()
@@ -499,15 +511,14 @@ fn measured_text_galley(
         egui::text::LayoutJob::single_section(text.to_owned(),format)
     ))
 }
-/// Controls and temporary notices keep the regular 14pt body style,
-/// independent of the 16pt size for actual table text.
+/// A labeled selection shares the same 16pt type in the trigger and menu.
 pub fn management_control_text_galley(
     ui:&egui::Ui,text:&str,color:Color32
 )->std::sync::Arc<egui::Galley>{
-    client_table_galley(ui,text,Role::Body,false,color)
+    measured_text_galley(ui,text,Role::Body,FONT_CONTROL,false,color)
 }
 pub(crate) fn management_question_text_galley(ui:&egui::Ui,text:&str,color:Color32)->std::sync::Arc<egui::Galley>{
-    client_table_galley(ui,text,Role::Body,true,color)
+    measured_text_galley(ui,text,Role::Body,FONT_CONTROL,true,color)
 }
 pub fn client_table_metadata_galley(
     ui: &egui::Ui, text: &str, color: Color32,
@@ -824,7 +835,7 @@ pub fn action_label(text: &str, size: f32, selected: bool, color: Color32) -> Ri
     };
     let (height, tracking) = if size >= FONT_MAIN_NAV {
         (23.0, -0.16)
-    } else if size >= FONT_PRIMARY_ACTION {
+    } else if size >= FONT_CONTROL {
         (20.0, -0.10)
     } else {
         (19.0, 0.0)
@@ -869,7 +880,7 @@ pub fn install(ctx: &egui::Context) {
     let mut style = (*ctx.style()).clone();
     style.text_styles.insert(TextStyle::Heading, FontId::proportional(FONT_PAGE_HEADING));
     style.text_styles.insert(TextStyle::Body, FontId::proportional(FONT_BODY));
-    style.text_styles.insert(TextStyle::Button, FontId::proportional(FONT_STANDARD_ACTION));
+    style.text_styles.insert(TextStyle::Button, FontId::proportional(FONT_CONTROL));
     style.text_styles.insert(TextStyle::Small, FontId::proportional(FONT_METADATA));
     ctx.set_style(style);
 
@@ -996,6 +1007,7 @@ mod management_table_type_roles_tests {
                 DataValueKind::Date,DataValueKind::Phone
             ] {
                 let expected=match kind {
+                    DataValueKind::Quantity if context==DataValueContext::CompactCard=>FontId::monospace(16.0),
                     DataValueKind::Money|DataValueKind::Quantity=>FontId::monospace(size),
                     DataValueKind::Date|DataValueKind::Phone=>FontId::proportional(size),
                 };
@@ -1040,7 +1052,7 @@ mod management_table_type_roles_tests {
         ]);
         for ink in [egui::Color32::TRANSPARENT, egui::Color32::WHITE]{
             let rendered=dropdown_value_job(&mixed,ink);
-            let size=FONT_BODY;
+            let size=16.0;
             assert_eq!(rendered.text,"709 / 배송 2건 / 0원");
             for (index,section) in rendered.sections.iter().enumerate(){
                 let expected=if index==1 || index==3{FontId::monospace(size)}
@@ -1105,7 +1117,7 @@ mod management_table_type_roles_tests {
     }
 
     #[test]
-    fn actual_table_galleys_use_sixteen_without_enlarging_form_controls(){
+    fn table_and_selection_galleys_both_render_sixteen_without_changing_body_text(){
         let ctx=crate::ui_test_support::test_context();
         let _=ctx.run(Default::default(),|ctx|{
             egui::CentralPanel::default().show(ctx,|ui|{
@@ -1124,7 +1136,8 @@ mod management_table_type_roles_tests {
                     assert!(galley.job.sections.iter().all(|section|section.format.font_id==expected),"{:?}",galley.job);
                 }
                 let form=management_control_text_galley(ui,"폼",Color32::WHITE);
-                assert_eq!(form.job.sections[0].format.font_id,FontId::proportional(14.0));
+                assert_eq!(form.job.sections[0].format.font_id,FontId::proportional(16.0));
+                assert_eq!(body_font(),FontId::proportional(14.0));
             });
         });
     }

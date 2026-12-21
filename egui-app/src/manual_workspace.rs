@@ -2751,6 +2751,10 @@ impl ManualWorkspace {
                                                     }
                                                     sheet.add_space(crate::ui_layout::RECEPTION_STACKED_CARD_GAP);
                                                     let mut header_add_item=false;
+                                                    let quote=quote_index.as_deref();
+                                                    let freight_vat=crate::indexed_freight_vat(quote,row);
+                                                    let vat_editable=can_mutate&&self.edit_text==self.current_value();
+                                                    let mut vat_change=None;
                                                     crate::card::reception_section_with_header(
                                                         sheet,"품목 및 운임",theme::MANUAL_ITEMS_CARD_MIN_HEIGHT,
                                                         |header|{
@@ -2758,23 +2762,13 @@ impl ManualWorkspace {
                                                                 crate::button::reception_item_header_action(
                                                                     header,false,can_mutate
                                                                 ).clicked();
+                                                            vat_change=manual_vat_menu(header,row,quote,freight_vat,vat_editable);
                                                         },|items_ui|{
                                                             crate::ui_layout::reception_worksheet_items_body(items_ui);
-                                                            let quote=quote_index.as_deref();
-                                                            let freight_vat=crate::indexed_freight_vat(quote,row);
-                                                            let freight_included=freight_vat.and_then(crate::configured_line_vat);
-                                                            let item_ids=list(row,"items").iter().filter_map(|item|{
-                                                                let id=item["id"].as_str()?;
-                                                                crate::configured_line_vat(quote?.item(id)?)?;
-                                                                Some(id.to_owned())
-                                                            }).collect::<Vec<_>>();
-                                                            let has_vat=!item_ids.is_empty()||freight_included.is_some();
-                                                            let mut all_included=has_vat&&freight_included!=Some(false)&&item_ids.iter().all(|id|
-                                                                quote.and_then(|q|q.item(id)).is_some_and(|line|line["vatIncluded"]==true));
-                                                            let previous_all=all_included;
-                                                            let vat_editable=can_mutate&&self.edit_text==self.current_value();
-                                                            crate::table::inline(items_ui,crate::table::InlineHeader::ReceptionVat{
-                                                                editable:true,rail:None,all:has_vat.then_some(&mut all_included),enabled:vat_editable
+                                                            // The enclosing worksheet owns scrolling; this table has no additional rail.
+                                                            let rail=crate::table::ReceptionInlineRail::new(items_ui,0.0);
+                                                            crate::table::inline(items_ui,crate::table::InlineHeader::ReceptionMoney{
+                                                                editable:true,rail:&rail,
                                                             },|items_ui|{
                                                             for item in list(row,"items"){
                                                                 let item_id=text(item,"id");
@@ -2783,11 +2777,8 @@ impl ManualWorkspace {
                                                                     .map(|n|format!("{n}개"))
                                                                     .unwrap_or_else(||"—".to_owned());
                                                                 // Exactly the same native line amount as reception.
-                                                                let price=quote_index.as_deref()
-                                                                    .and_then(|quote|quote.item(item_id))
-                                                                    .and_then(|line|line["transactionAmount"].as_i64().or_else(||line["amount"].as_i64()))
-                                                                    .map(crate::display_format::display_won)
-                                                                    .unwrap_or_else(||"—".into());
+                                                                let money=quote.and_then(|quote|quote.item(item_id))
+                                                                    .map(crate::reception_item_money).unwrap_or_default();
                                                                 let product_key=source_highlight::key(
                                                                     rid,item_id,"product"
                                                                 );
@@ -2805,18 +2796,10 @@ impl ManualWorkspace {
                                                                         active_link.as_ref(),&key
                                                                     )
                                                                 );
-                                                                let cells=crate::composite_reception::reception_item_row_with_vat(
+                                                                let cells=crate::composite_reception::reception_item_money_row(
                                                                     items_ui,crate::reception_service::item_title_ref(item),
-                                                                    &quantity,&price,active_fields,can_switch,true,
-                                                                    Some(crate::composite_reception::ReceptionLineVat{id:item_id,
-                                                                        included:quote.and_then(|q|q.item(item_id)).and_then(crate::configured_line_vat),
-                                                                        enabled:vat_editable,charge:quote.and_then(|q|q.item(item_id)).and_then(|line|line["totalAmount"].as_i64())})
+                                                                    &quantity,money,active_fields,can_switch,true,
                                                                 );
-                                                                if let Some(included)=cells.vat_changed{
-                                                                    chosen=Some(("set_manual_delivery_option".into(),json!({
-                                                                        "cell":{"recipientId":rid,"field":"lineVatIncluded"},
-                                                                        "value":crate::reception_line_vat_value(vec![item_id.to_owned()],false,included)})));
-                                                                }
                                                                 if cells.remove_clicked && can_mutate{
                                                                     remove_item=Some((rid.to_owned(),item_id.to_owned()));
                                                                 }
@@ -2948,21 +2931,17 @@ impl ManualWorkspace {
                                                                     paint_manual_assignment_recommendation(items_ui,response.rect,hovered);
                                                                 }
                                                             }
-                                                            let amount=freight_vat.and_then(|line|line["transactionAmount"].as_i64())
-                                                                .or_else(||crate::indexed_billable_freight(quote,row));
+                                                            let mut money=freight_vat.map(crate::composite_reception::ReceptionLineMoney::from_native)
+                                                                .unwrap_or_default();
+                                                            if freight_vat.is_none_or(|line|line.get("supplyAmount").is_none()){
+                                                                money.supply=crate::indexed_billable_freight(quote,row);
+                                                            }
                                                             let can_fee=self.manual_freight_allowed()&&!crate::uses_item_origins(row)
                                                                 &&(text(row,"freightCode")!="020"||row["quickDelivery"]==true)
                                                                 &&(!crate::indexed_freight_exempt(quote,row)||self.order_type=="RETAIL");
                                                             let editing=self.selected_item.is_none()&&self.selected_field=="shippingCharge"&&self.cell_editor_open();
-                                                            let (hit,changed)=crate::composite_reception::reception_freight_table_row(
-                                                                items_ui,amount,can_mutate&&can_fee,editing,true,
-                                                                crate::composite_reception::ReceptionLineVat{id:rid,included:freight_included,enabled:vat_editable,
-                                                                    charge:freight_vat.and_then(|line|line["totalAmount"].as_i64())});
-                                                            if let Some(included)=changed{
-                                                                chosen=Some(("set_manual_delivery_option".into(),json!({
-                                                                    "cell":{"recipientId":rid,"field":"lineVatIncluded"},
-                                                                    "value":crate::reception_line_vat_value(vec![],true,included)})));
-                                                            }
+                                                            let hit=crate::composite_reception::reception_freight_money_row(
+                                                                items_ui,rid,money,can_mutate&&can_fee,editing,true);
                                                             if hit.clicked(){
                                                                 self.queue_cell_selection(ManualCellTarget{row:index,item:None,field:"shippingCharge".into()},
                                                                     hit.interact_pointer_pos(),&mut submit_direct);
@@ -2975,11 +2954,6 @@ impl ManualWorkspace {
                                                                 }
                                                             }
                                                             });
-                                                            if all_included!=previous_all{
-                                                                chosen=Some(("set_manual_delivery_option".into(),json!({
-                                                                    "cell":{"recipientId":rid,"field":"lineVatIncluded"},
-                                                                    "value":crate::reception_line_vat_value(item_ids,freight_included.is_some(),all_included)})));
-                                                            }
                                                             crate::ui_layout::reception_items_to_freight_gap(items_ui);
                                                             let current_method=crate::indexed_fulfillment_method(quote_index.as_deref(),row);
                                                             let collect_visible=current_method!=Some("DIRECT_HANDOVER");
@@ -3042,6 +3016,10 @@ impl ManualWorkspace {
                                                     );
                                                     if header_add_item {
                                                         add_product=Some(rid.to_owned());
+                                                    }
+                                                    if let Some(value)=vat_change{
+                                                        chosen=Some(("set_manual_delivery_option".into(),json!({
+                                                            "cell":{"recipientId":rid,"field":"lineVatIncluded"},"value":value})));
                                                     }
                                                 }
                                             });
@@ -3578,6 +3556,45 @@ impl ManualWorkspace {
             crate::floating_notice::Tone::Error,(!notice.is_empty()).then_some(notice.as_str()));
         None
     }
+}
+
+fn manual_vat_menu(
+    header:&mut egui::Ui,row:&Value,quote:Option<&crate::QuoteDisplayIndex>,freight:Option<&Value>,editable:bool,
+)->Option<Value>{
+    let freight=freight.and_then(crate::configured_line_vat);
+    let items=list(row,"items").iter().filter_map(|item|{
+        let id=item["id"].as_str()?;
+        let included=crate::configured_line_vat(quote?.item(id)?)?;
+        Some((id,crate::reception_service::item_title_ref(item),included))
+    }).collect::<Vec<_>>();
+    let has_choices=freight.is_some()||!items.is_empty();
+    let button=crate::button::action(header,"부가세 관리",ButtonRole::Standard,editable&&has_choices);
+    crate::overlay::show_menu(&button,Some(egui::RectAlign::BOTTOM_END),|ui|{
+        let width=button.rect.width().max(220.0).min((ui.ctx().content_rect().width()-theme::SPACE_24).max(1.0));
+        ui.apply_shared_width(crate::ui_layout::geometry::CardWidthPolicy::Bounded,width);
+        let count=1+items.len()+usize::from(freight.is_some());
+        let height=(count as f32*(theme::ACTION_STANDARD_HEIGHT+theme::SPACE_4)).min(280.0);
+        let selected=crate::ui_layout::fixed_result_viewport(ui,"manual-vat-options",height,|ui|{
+                let mut all=freight!=Some(false)&&items.iter().all(|(_,_,included)|*included);
+                if crate::checkbox::checkbox(ui,&mut all,"전체 부가세 포함",true).changed(){
+                    return Some(crate::reception_line_vat_value(
+                        items.iter().map(|(id,_,_)|(*id).to_owned()).collect(),freight.is_some(),all));
+                }
+                for (id,name,mut included) in items.iter().copied(){
+                    if ui.push_id(id,|ui|crate::checkbox::checkbox(ui,&mut included,name,true)).inner.changed(){
+                        return Some(crate::reception_line_vat_value(vec![id.to_owned()],false,included));
+                    }
+                }
+                if let Some(mut included)=freight{
+                    if crate::checkbox::checkbox(ui,&mut included,"운임 부가세 포함",true).changed(){
+                        return Some(crate::reception_line_vat_value(Vec::new(),true,included));
+                    }
+                }
+                None
+            }).1;
+        if selected.is_some(){ui.close();}
+        selected
+    }).and_then(|popup|popup.inner)
 }
 
 /// Both the source document and destination cells resolve to the same
@@ -4204,7 +4221,7 @@ mod manual_workspace_modal_routing_tests {
             "all cards must be in the right independent scroll area");
         assert!(layout.contains("crate::ui_layout::fixed_result_viewport("),
             "the shared fixed viewport owns the right card scroll and body height");
-        assert!(layout.contains("reception_freight_table_row(") && layout.contains("reception_carrier_controls("),
+        assert!(layout.contains("reception_freight_money_row(") && layout.contains("reception_carrier_controls("),
             "the price row and carrier selectors must both use the shared Reception components in the scroll");
         assert!(layout.contains("reception_item_origin_action_editable("),
             "dispatch origin must stay inside the product/freight card");
@@ -4234,9 +4251,9 @@ mod manual_workspace_modal_routing_tests {
         for common in [
             "crate::composite_reception::reception_recipient_fields_with_search(",
             "crate::table::inline(",
-            "reception_item_row_with_vat(",
+            "reception_item_money_row(",
             "reception_item_header_action(",
-            "reception_freight_table_row(",
+            "reception_freight_money_row(",
             "reception_item_origin_action_editable(",
             "reception_recipient_navigator_with_feedback("
         ] {
@@ -4250,8 +4267,8 @@ mod manual_workspace_modal_routing_tests {
         assert!(shared_recipient.contains(")->([Response;5],bool,bool){"));
         assert!(render.contains("let (responses,search_clicked,base_hovered)=crate::composite_reception::reception_recipient_fields_with_search("));
         assert!(intake.contains("let (responses,search_clicked,base_hovered) = crate::composite_reception::reception_recipient_fields_with_search("));
-        for shared in ["crate::table::inline(","reception_item_row_with_vat(",
-            "reception_item_numeric_editor(","reception_freight_table_row(",
+        for shared in ["crate::table::InlineHeader::ReceptionMoney{","reception_item_money_row(",
+            "reception_item_numeric_editor(","reception_freight_money_row(",
             "show_selection_modal("]{
             assert!(intake.contains(shared)&&source.contains(shared),
                 "intake/manual editable contract drift: {shared}");

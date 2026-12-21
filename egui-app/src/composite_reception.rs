@@ -127,7 +127,7 @@ use serde_json::Value as Party;
 pub(crate) fn sender_fields(ui:&mut Ui,value:&mut Party,base:&mut String,parts:&mut Option<String>,
     source:&str,editing:bool,editable:bool,parcel:bool,available:bool,custom:bool)
     ->(Option<Party>,bool,bool,bool){
-        use crate::popup::{worksheet_labeled_grid_with_gap,worksheet_labeled_grid_row};
+        use crate::popup::{worksheet_contact_labeled_grid,worksheet_labeled_grid_row};
         let mut search=false;
         let mut save=None;
         let enabled=editing&&editable;
@@ -137,7 +137,7 @@ pub(crate) fn sender_fields(ui:&mut Ui,value:&mut Party,base:&mut String,parts:&
         let gap=theme::RECIPIENT_LABEL_GAP;
         let contact_missing=||crate::input::contact_pair_missing(value["phone"].as_str().unwrap_or_default(),value["mobile"].as_str().unwrap_or_default());
         let required=parcel.then(||contact_missing()).filter(|_|enabled);
-        worksheet_labeled_grid_with_gap(ui,w,theme::RECIPIENT_LABEL_GAP,|body|{
+        worksheet_contact_labeled_grid(ui,w,|body|{
             delivery_contact_row(body,"sender-contact-row","이름",required,|line,index,width|{
                 let key=match index{0=>"name",2=>"mobile",_=>"phone"};
                 let mut text=value[key].as_str().unwrap_or_default().to_owned();
@@ -206,7 +206,7 @@ pub(crate) fn reception_recipient_fields_with_search(
     ui:&mut Ui,name:&mut String,address:&mut String,mobile:&mut String,phone:&mut String,note:&mut String,
     active:impl Into<crate::highlight::FieldHighlights<5>>,binding:Option<(Option<(String,String)>,bool)>,
 )->([Response;5],bool,bool){
-    use crate::popup::{worksheet_labeled_grid_with_gap,worksheet_labeled_grid_row};
+    use crate::popup::{worksheet_contact_labeled_grid,worksheet_labeled_grid_row};
     let (parts,enabled)=binding.unwrap_or_default();
     let (mut base,mut detail)=parts.unwrap_or_else(||(address.clone(),String::new()));
     let active=active.into();
@@ -214,7 +214,7 @@ pub(crate) fn reception_recipient_fields_with_search(
     let mut search_clicked=false;
     let mut base_hovered=false;
     let label_width=delivery_party_label_width(ui);
-    let responses=worksheet_labeled_grid_with_gap(ui,label_width,theme::RECIPIENT_LABEL_GAP,|fields|{
+    let responses=worksheet_contact_labeled_grid(ui,label_width,|fields|{
         let [name,mobile,phone]=delivery_contact_row(fields,"recipient-contact-row","이름",contact_required,|line,index,width|{
             let value=match index{0=>&mut *name,2=>&mut *mobile,_=>&mut *phone};
             let active=if matches!(index,2|3)&&contact_required==Some(true){active.without_required(index)}else{active};
@@ -301,6 +301,7 @@ pub struct ReceptionItemCells {
     pub quantity: Response,
     pub amount: Response,
     pub remove_clicked: bool,
+    #[cfg(test)]
     pub vat_changed:Option<bool>,
 }
 
@@ -313,9 +314,11 @@ pub fn reception_item_row(
     reception_item_row_with_vat(ui,name,quantity,amount,active,editable,remove_slot,None)
 }
 
+#[cfg(test)]
 #[derive(Clone,Copy)]
 pub(crate) struct ReceptionLineVat<'a>{pub id:&'a str,pub included:Option<bool>,pub enabled:bool,pub charge:Option<i64>}
 
+#[cfg(test)]
 pub(crate) fn reception_item_row_with_vat(
     ui: &mut Ui, name: &str, quantity: &str, amount: &str,
     active: impl Into<crate::highlight::FieldHighlights<3>>,editable:bool,remove_slot:bool,
@@ -340,15 +343,18 @@ pub(crate) fn reception_item_money_row(
 )->ReceptionItemCells{
     let supply=values.supply.map(crate::display_format::display_won)
         .unwrap_or_else(||RECEPTION_MONEY_PENDING.to_owned());
-    reception_item_row_inner(ui,name,Some(quantity),&supply,active,editable,remove_slot,None,Some(values))
+    reception_item_row_inner(ui,name,Some(quantity),&supply,active,editable,remove_slot,#[cfg(test)] None,Some(values))
 }
 fn reception_item_row_inner(
     ui:&mut Ui,name:&str,quantity:Option<&str>,amount:&str,
     active:impl Into<crate::highlight::FieldHighlights<3>>,editable:bool,remove_slot:bool,
-    vat:Option<ReceptionLineVat<'_>>,money:Option<ReceptionLineMoney>,
+    #[cfg(test)] vat:Option<ReceptionLineVat<'_>>,money:Option<ReceptionLineMoney>,
 )->ReceptionItemCells{
     let active=active.into();
-    let geometry=crate::table::reception_item_row_layout(ui,remove_slot,vat.is_some()||money.is_some());
+    let with_amounts=money.is_some();
+    #[cfg(test)]
+    let with_amounts=with_amounts||vat.is_some();
+    let geometry=crate::table::reception_item_row_layout(ui,remove_slot,with_amounts);
     let rect=geometry.rect;
     let cells=geometry.cells;
     let mut item_overflow=[false;3];
@@ -401,21 +407,26 @@ fn reception_item_row_inner(
     }
     let mark_freight_amount=freight&&stage.freight();
     if let Some(cell)=geometry.charge{
-        crate::table::reception_charge_value(ui,cell,money.and_then(|line|line.charge).or_else(||vat.and_then(|line|line.charge)),mark_freight_amount);
+        let charge=money.and_then(|line|line.charge);
+        #[cfg(test)]
+        let charge=charge.or_else(||vat.and_then(|line|line.charge));
+        crate::table::reception_charge_value(ui,cell,charge,mark_freight_amount);
     }
     if let (Some(values),Some(cell))=(money,geometry.vat){
         crate::table::reception_charge_value(ui,cell,values.vat,mark_freight_amount);
     }
+    #[cfg(test)]
     let vat_changed=vat.zip(geometry.vat).and_then(|(vat,cell)|{
         let mut included=vat.included?;
         crate::checkbox::management_table_checkbox(ui,cell,rect,&mut included,vat.enabled,("line-vat",vat.id))
             .changed().then_some(included)
     });
-    ReceptionItemCells { product, quantity, amount, remove_clicked, vat_changed }
+    ReceptionItemCells { product, quantity, amount, remove_clicked, #[cfg(test)] vat_changed }
 }
 
 /// Keep the freight price in the worksheet columns and leave carrier
 /// options in the delivery form. Only the price cell can enter edit mode.
+#[cfg(test)]
 pub(crate) fn reception_freight_table_row(
     ui:&mut Ui,amount:Option<i64>,editable:bool,editing:bool,remove_slot:bool,
     vat:ReceptionLineVat<'_>,
@@ -424,15 +435,7 @@ pub(crate) fn reception_freight_table_row(
         .unwrap_or_else(||RECEPTION_MONEY_PENDING.to_owned());
     let active=crate::highlight::FieldHighlights::new([false;3],[false;3],[false,false,editing]);
     let cells=reception_item_row_inner(ui,"운임",None,&amount,active,false,remove_slot,Some(vat),None);
-    let hit=crate::table::editable_cell_hit(ui,cells.amount.rect,
-        ui.make_persistent_id(("reception-freight-table-edit",vat.id)),editable,
-        egui::CursorIcon::Text,false,&amount);
-    crate::one_touch::reveal_target(ui,crate::one_touch::Stage::Freight,hit.rect);
-    #[cfg(test)]
-    {
-        crate::ui_test_support::record("freight amount",hit.rect);
-        crate::ui_test_support::record_control_response("freight value hit",&hit,ui.clip_rect(),None);
-    }
+    let hit=reception_freight_amount_hit(ui,cells.amount.rect,vat.id,editable,&amount);
     (hit,cells.vat_changed)
 }
 
@@ -447,9 +450,13 @@ pub(crate) fn reception_freight_money_row_with_requirement(
     let active=crate::highlight::FieldHighlights::new([false;3],[false,false,required],[false,false,editing]);
     let text=values.supply.map(crate::display_format::display_won)
         .unwrap_or_else(||RECEPTION_MONEY_PENDING.to_owned());
-    let cells=reception_item_row_inner(ui,"운임",None,&text,active,false,remove_slot,None,Some(values));
-    let hit=crate::table::editable_cell_hit(ui,cells.amount.rect,
-        ui.make_persistent_id(("reception-freight-table-edit",id)),editable,egui::CursorIcon::Text,false,&text);
+    let cells=reception_item_row_inner(ui,"운임",None,&text,active,false,remove_slot,#[cfg(test)] None,Some(values));
+    reception_freight_amount_hit(ui,cells.amount.rect,id,editable,&text)
+}
+
+fn reception_freight_amount_hit(ui:&mut Ui,rect:Rect,id:&str,editable:bool,text:&str)->Response{
+    let hit=crate::table::editable_cell_hit(ui,rect,
+        ui.make_persistent_id(("reception-freight-table-edit",id)),editable,egui::CursorIcon::Text,false,text);
     crate::one_touch::reveal_target(ui,crate::one_touch::Stage::Freight,hit.rect);
     #[cfg(test)]
     {
@@ -930,30 +937,38 @@ mod delivery_layout_tests{
     #[test]
     fn reception_item_and_freight_money_use_identical_pending_glyphs(){
         use crate::ui_test_support::{painted_text_rects,test_context};
-        let ctx=test_context();
-        let draw=ctx.run(egui::RawInput::default(),|ctx|{
-            egui::CentralPanel::default().show(ctx,|ui|{
-                ui.set_width(600.0);
-                reception_item_money_row(ui,"test-item","3개",ReceptionLineMoney::default(),[false;3],false,true);
-                reception_freight_money_row(ui,"freight",ReceptionLineMoney::default(),false,false,true);
+        for width in [595.0,760.0]{
+            let ctx=test_context();
+            let screen=Rect::from_min_size(egui::Pos2::ZERO,Vec2::new(width,460.0));
+            let draw=ctx.run(egui::RawInput{screen_rect:Some(screen),..Default::default()},|ctx|{
+                egui::CentralPanel::default().show(ctx,|ui|{
+                    ui.set_width(width);
+                    reception_item_money_row(ui,"set-item","3개",ReceptionLineMoney{
+                        supply:Some(2_222),vat:Some(333),charge:Some(2_555)
+                    },[false;3],false,true);
+                    reception_item_money_row(ui,"waiting-item","3개",ReceptionLineMoney::default(),[false;3],false,true);
+                    reception_freight_money_row(ui,"freight",ReceptionLineMoney::default(),false,false,true);
+                });
             });
-        });
-        let marks=painted_text_rects(&draw,RECEPTION_MONEY_PENDING);
-        assert_eq!(marks.len(),6);
-        let first=marks[0].0;
-        for group in marks.chunks_exact(3){
-            for (rect,_) in group{
-                assert_eq!(rect.size(),first.size());
-                assert_eq!(rect.center().y,group[0].0.center().y,"{group:?}");
+            let marks=painted_text_rects(&draw,RECEPTION_MONEY_PENDING);
+            assert_eq!(marks.len(),6);
+            let first=marks[0].0;
+            let figures=["2,222","333","2,555"].map(|value|painted_text_rects(&draw,value)[0].0);
+            for group in marks.chunks_exact(3){
+                let mut group=group.to_vec();
+                group.sort_by(|a,b|a.0.right().total_cmp(&b.0.right()));
+                for ((rect,clip),figures) in group.iter().zip(figures){
+                    assert_eq!(rect.size(),first.size());
+                    assert_eq!(rect.center().y,group[0].0.center().y,"{group:?}");
+                    assert_eq!(rect.right(),figures.right(),"{width}: {rect:?} vs {figures:?}");
+                    assert!(clip.contains_rect(*rect),"{width}: {rect:?} vs {clip:?}");
+                }
             }
-        }
-        for (a,b) in marks[..3].iter().zip(&marks[3..]){
-            assert_eq!(a.0.right(),b.0.right());
         }
     }
     #[test]
     fn delivery_contacts_show_complete_numbers_with_shared_rules(){
-        for width in [609.0,615.0,760.0]{
+        for width in [609.0,615.0,730.0,760.0]{
             let ctx=test_context();
             let mut field_sizes=None;
             for sender in [false,true]{
@@ -990,6 +1005,21 @@ mod delivery_layout_tests{
                 let main=rules.iter().max_by(|a,b|a.height().total_cmp(&b.height())).unwrap();
                 assert!(main.height()>theme::INPUT_HEIGHT*3.0);
                 assert_eq!(rules.iter().filter(|r|(r.height()-theme::INPUT_HEIGHT).abs()<1.0).count(),2);
+                // Check painted captions, not just their wider layout slots.
+                for (caption,value) in [("이름","팔렬고등학교"),("기본주소","가상로 1"),
+                    ("상세주소","2층"),("휴대폰","010-1111-2222"),("전화","010-3333-4444")]{
+                    let caption=painted_text_rects(&drawn,caption)[0].0;
+                    let ink=painted_text_rects(&drawn,value)[0].0.center();
+                    let input=traced.iter().filter(|entry|entry.role=="input"&&entry.rect.contains(ink))
+                        .min_by(|a,b|a.rect.area().total_cmp(&b.rect.area())).expect("delivery input").rect;
+                    let rule=rules.iter().filter(|rule|rule.top()<=caption.center().y&&rule.bottom()>=caption.center().y
+                        &&rule.left()>=caption.right()&&rule.right()<=input.left())
+                        .max_by(|a,b|a.center().x.total_cmp(&b.center().x)).expect("delivery divider");
+                    let before=rule.left()-caption.right();
+                    let after=input.left()-rule.right();
+                    assert!(before>=theme::SPACE_6-0.5&&after>=theme::SPACE_6-0.5&&(before-after).abs()<=1.0,
+                        "{width} sender={sender}, {value}: {before:.2}pt left vs {after:.2}pt right");
+                }
                 for text in ["010-1111-2222","010-3333-4444"]{
                     let number=painted_text_rects(&drawn,text)[0].0.center();
                     let input=traced.iter().filter(|entry|entry.role=="input"&&entry.rect.contains(number))
@@ -1170,7 +1200,8 @@ mod delivery_layout_tests{
             if width>=590.0{assert_eq!(labels.len(),2);}
             if width<=310.0{assert_eq!(labels.len(),3);}
             let spacing=theme::INPUT_HEIGHT+theme::SPACING;
-            assert!(labels.windows(2).all(|pair|(pair[1].center().y-pair[0].center().y-spacing).abs()<1.0));
+            assert!(labels.windows(2).all(|pair|(pair[1].center().y-pair[0].center().y-spacing).abs()<1.0),
+                "freight rows at {width}: {labels:?}; controls: {samples:?}");
             assert!((dividers[0].top()-labels[0].top()).abs()<1.0);
             assert!((dividers[0].bottom()-labels.last().unwrap().bottom()).abs()<1.0);
             let get=|name|samples.iter().find(|s|s.0==name).unwrap().1;
@@ -1183,6 +1214,8 @@ mod delivery_layout_tests{
             assert_eq!(dropdown.len(),1);
             assert!((price.right()-dropdown[0].left()).abs()<1.0,"amount must meet the selector");
             assert_eq!(compound,price.union(dropdown[0]));
+            assert!((dropdown[0].top()-price.top()).abs()<=0.5&&(dropdown[0].bottom()-price.bottom()).abs()<=0.5,
+                "joined amount and selector must share the same row height at {width}: {price:?} vs {:?}",dropdown[0]);
             if labels.len()==2{
                 assert!((price.center().y-quick.center().y).abs()<1.0);
                 assert!(quick.left()-compound.right()>=theme::SPACE_12);

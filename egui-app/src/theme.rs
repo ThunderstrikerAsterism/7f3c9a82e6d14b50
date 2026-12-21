@@ -449,7 +449,7 @@ pub const RECEPTION_ORDER_TOTAL_SECTION_GAP: f32 = SPACE_8;
 // VAT modal recipient list is a distinct bounded scroll region with a
 // visible surface; always reserve five 42pt rows, grow up to ten before scroll.
 pub const RECEPTION_VAT_LIST_MIN_VISIBLE_ROWS: usize = 5;
-pub const RECEPTION_VAT_LIST_VISIBLE_ROWS: usize = 10;
+pub const RECEPTION_VAT_MODAL_WIDTH: f32 = 720.0;
 pub const RECEPTION_VAT_LIST_ROW_HEIGHT: f32 = MANAGEMENT_COMPACT_ROW_HEIGHT;
 
 pub const RECEPTION_TOTAL_HEIGHT: f32 = 56.0;

@@ -768,6 +768,16 @@ pub(crate) fn paint_dock_splitter(ui: &Ui, rect: Rect, vertical: bool, active: b
     paint_dock_axis_line(ui, rect, vertical, active);
 }
 
+/// Paint the navigation mark and wordmark; snap sampling only, not the header slot.
+pub(crate) fn paint_navigation_artwork(
+    ui:&Ui,mark:(egui::TextureId,Rect),wordmark:(egui::TextureId,Rect),mark_uv_left:f32,
+){
+    for ((texture,rect),left) in [(mark,mark_uv_left),(wordmark,0.0)]{
+        let sample=Rect::from_min_max(egui::pos2(left,0.0),egui::pos2(1.0,1.0));
+        pixel_paint::paint_device_aligned_image(ui,texture,rect,sample,theme::image_tint());
+    }
+}
+
 /// Pixel-exact axis line within a gutter rectangle. A 6-*physical*-pixel
 /// gutter has a center between two pixels, so its normal line must occupy
 /// the middle TWO pixels. A one-pixel line can only sit to one side.

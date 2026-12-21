@@ -850,6 +850,7 @@ fn show_interview_sender(ui:&mut Ui,modal:&mut ChannelModal,draft:&Value){
         modal.parcel_sender_draft=Some(selected.strip_prefix("registered:").unwrap_or_default().to_owned());
         let kind=interview_order_type(&modal.row);
         modal.refresh_interview_sender(&kind);
+        ui.ctx().request_repaint();
     }
 }
 fn apply_channel_sender_choice(row:&mut Value,selected:&str){
@@ -907,7 +908,10 @@ fn step_one_parcel_sender_waits_for_selected_origin_without_losing_the_choice(){
     modal.row["policy"]["pricing"]=json!("CLIENT_TIER");
     assert!(channel_offers_interview_sender(&modal,&locations));
     assert!(!channel_offers_interview_sender(&modal,&locations[1..]));
+    assert!(!channel_can_answer_intake(&modal,&locations,false),"new parcel route needs an explicit sender answer");
+    assert!(channel_can_answer_intake(&modal,&locations[1..],false),"quick-only route must not wait for a parcel sender");
     modal.parcel_sender_draft=Some("chosen".into());
+    assert!(channel_can_answer_intake(&modal,&locations,false));
     modal.refresh_interview_sender("DEALER");
     assert!(modal.row.get("senderId").is_none());
     let project=|modal:&mut ChannelModal,id:&str,kind:&str|{
@@ -928,6 +932,7 @@ fn step_one_parcel_sender_waits_for_selected_origin_without_losing_the_choice(){
     ]});
     bando_data_access::validate_channel_policy_refs(&settings,&modal.row).unwrap();
     modal.parcel_sender_draft=Some(String::new());
+    assert!(channel_can_answer_intake(&modal,&locations,false),"per-order is explicit even without a stored sender");
     modal.refresh_interview_sender("DEALER");
     assert!(modal.row.get("senderId").is_none());
     bando_data_access::validate_channel_policy_refs(&settings,&modal.row).unwrap();
@@ -2739,23 +2744,25 @@ impl SettingsView{
                                         modal.refresh_interview_sender(&kind);
                                     }
                                 });
+                                // Freeze the prerequisite before drawing its control, so a click
+                                // cannot activate the sender and the next question in one frame.
+                                let intake_available=channel_can_answer_intake(modal,&locations,editing);
                                 if channel_offers_interview_sender(modal,&locations){
                                     sections.interview_question(!editing&&modal.parcel_sender_draft.is_none(),|ui|{
                                         show_interview_sender(ui,modal,&self.draft);
                                     });
                                 }
-                                let intake_available=channel_can_answer_intake(modal,&locations,editing);
                                 if intake_available{
                                     let kind=sections.interview_question(!editing&&modal.intake_kind.is_empty(),|ui|show_intake_kind(ui,modal));
                                     if !kind.is_empty(){
                                         sections.interview_question(!editing&&!modal.intake_committed,|ui|{show_intake_sources(ui,modal,&kind);});
                                     }
-                                }
-                                if intake_available&&modal.intake_committed{
-                                    sections.interview_question(!editing&&!modal.registration_committed,|ui|{
-                                        crate::popup::interview_multi_title(ui,"이 경로로 받은 주문은 어떻게 등록하나요?");
-                                        show_registration_methods(ui,modal,editing);
-                                    });
+                                    if modal.intake_committed{
+                                        sections.interview_question(!editing&&!modal.registration_committed,|ui|{
+                                            crate::popup::interview_multi_title(ui,"이 경로로 받은 주문은 어떻게 등록하나요?");
+                                            show_registration_methods(ui,modal,editing);
+                                        });
+                                    }
                                 }
                             }
                             let parcel_price=channel_uses_parcel_policy(&modal.row);

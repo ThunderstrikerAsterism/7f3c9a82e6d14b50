@@ -872,9 +872,8 @@ pub(crate) fn management_date_text_field(
 pub(crate) fn management_date_text_field_impl(
     ui:&mut Ui,value:&mut String,width:f32,height:f32,hint:&str,limit:Option<usize>
 )->Response{
-    let mut edit=singleline_editor(value,typography::data_value_font(
-            typography::DataValueKind::Date,typography::DataValueContext::Form
-        ),width,Align::Center,typography::management_date_text_margin())
+    let mut edit=singleline_editor(value,typography::date_control_font(),
+        width,Align::Center,typography::management_date_text_margin())
         .frame(false).hint_text(input_placeholder(hint));
     if let Some(limit)=limit{edit=edit.char_limit(limit);}
     allocate_singleline_field(ui,Vec2::new(width,height),edit,None)

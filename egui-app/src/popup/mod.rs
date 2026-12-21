@@ -911,7 +911,9 @@ pub(crate) fn modal_body_height_budget(work_area_height:f32,has_footer:bool)->f3
         .min(theme::MANAGEMENT_MODAL_BODY_MAX_HEIGHT)
 }
 
-fn modal_available_body_height(work_area_height:f32,has_footer:bool)->f32{
+/// Full body allowance for a content table that can grow until it reaches
+/// the actual work area. Headers and the action footer still use master geometry.
+pub(crate) fn modal_available_body_height(work_area_height:f32,has_footer:bool)->f32{
     let fixed=2.0*theme::MODAL_PANEL_PADDING_Y
         +2.0*theme::FRAME_STROKE_WIDTH
         +theme::MODAL_HEADER_HEIGHT
@@ -1286,7 +1288,8 @@ fn record_modal_grid_run(grid:&ModalGrid,bounds:Rect,clip:Rect,start_y:f32,next_
 
 fn paint_modal_grid_dividers(ui:&Ui,runs:&[ModalGridRun],gap:f32){
     for run in runs{
-        let x=run.bounds.left()+gap*0.5-theme::SOFT_DIVIDER_WIDTH;
+        // Center the entire stroke between the label and the control.
+        let x=run.bounds.left()+(gap-theme::SOFT_DIVIDER_WIDTH).max(0.0)*0.5;
         let rect=crate::ui_layout::geometry::aligned_rect(Rect::from_min_size(
             egui::pos2(x,run.bounds.top()),Vec2::new(theme::SOFT_DIVIDER_WIDTH,run.bounds.height())));
         let clip=run.clip.intersect(ui.clip_rect());
@@ -1854,8 +1857,17 @@ pub(crate) fn worksheet_labeled_grid<R>(
 )->R{
     worksheet_labeled_grid_with_gap(ui,label_width,theme::MODAL_FORM_GRID_GAP,contents)
 }
-/// Contact worksheets share one compact gap for the main and inline dividers.
-pub(crate) fn worksheet_labeled_grid_with_gap<R>(
+/// The main delivery divider and both inline contact dividers reserve
+/// 6pt of clear space per side, exclusive of the rule's stroke.
+const WORKSHEET_CONTACT_LABEL_GAP:f32=2.0*theme::SPACE_6+theme::SOFT_DIVIDER_WIDTH;
+
+pub(crate) fn worksheet_contact_labeled_grid<R>(
+    ui:&mut Ui,label_width:f32,contents:impl FnOnce(&mut Ui)->R
+)->R{
+    worksheet_labeled_grid_with_gap(ui,label_width,WORKSHEET_CONTACT_LABEL_GAP,contents)
+}
+
+fn worksheet_labeled_grid_with_gap<R>(
     ui:&mut Ui,label_width:f32,gap:f32,contents:impl FnOnce(&mut Ui)->R
 )->R{
     let right=ui.available_rect_before_wrap().right().min(ui.clip_rect().right());
@@ -1895,19 +1907,19 @@ pub(crate) fn worksheet_labeled_grid_row<'a,R>(
 /// A secondary label/input pair in an already horizontal worksheet row.
 /// Keep the shared form label and divider with the compact contact-row spacing.
 pub(crate) fn worksheet_inline_labeled_width(label_width:f32,control_width:f32)->f32{
-    label_width+theme::RECIPIENT_LABEL_GAP+control_width
+    label_width+WORKSHEET_CONTACT_LABEL_GAP+control_width
 }
 
 pub(crate) fn worksheet_inline_labeled_control<'a,R>(
     line:&mut Ui,label:impl Into<crate::ui_primitives::FormLabel<'a>>,label_width:f32,control:impl FnOnce(&mut Ui)->R
 )->R{
     let spacing=line.spacing().item_spacing.x;
-    line.spacing_mut().item_spacing.x=theme::RECIPIENT_LABEL_GAP;
+    line.spacing_mut().item_spacing.x=WORKSHEET_CONTACT_LABEL_GAP;
     let rect=form_field_label_sized(line,label,label_width).rect;
     line.spacing_mut().item_spacing.x=spacing;
     let result=control(line);
     let bounds=Rect::from_min_max(rect.right_top(),rect.right_bottom());
-    paint_modal_grid_dividers(line,&[ModalGridRun{bounds,clip:line.clip_rect(),next_y:rect.bottom()}],theme::RECIPIENT_LABEL_GAP);
+    paint_modal_grid_dividers(line,&[ModalGridRun{bounds,clip:line.clip_rect(),next_y:rect.bottom()}],WORKSHEET_CONTACT_LABEL_GAP);
     result
 }
 

@@ -436,7 +436,10 @@ pub fn workflow_shipment_row(
     let mut entries_height=0.0;
     for item in products{
         let (label,qty)=workflow_product_parts(item);
-        let quantity=qty.map(|q|ui.painter().layout_no_wrap(q.to_owned(),typography::body_font(),product_ink));
+        let quantity=qty.map(|q|ui.painter().layout_no_wrap(q.to_owned(),
+            typography::data_value_font(
+                typography::DataValueKind::Quantity,typography::DataValueContext::CompactCard),
+            product_ink));
         let available=(inner-quantity.as_ref().map_or(0.0,|q|q.size().x+gap)).max(1.0);
         let label=shipment_detail_product_galley(ui,available,label,product_ink);
         let height=label.size().y.max(quantity.as_ref().map_or(0.0,|q|q.size().y));

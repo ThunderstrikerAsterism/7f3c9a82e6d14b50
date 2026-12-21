@@ -4,19 +4,15 @@
 
 pub const PANEL_COUNT: usize = 4;
 pub const SPLITTER: f32 = crate::ui_tokens::WORKSPACE_SPLITTER_WIDTH;
-// Original 1920x1080 React reference: 390/531/529/418 physical pixels.
-// The current default below deliberately transfers width from the source
-// pane to the details pane; the reference remains useful for minimums.
-// The previous last-pane 420pt minimum forced it to ~25.4% on this screen
-// despite a reference width of only 22.4%. 350pt clears that clamp while
-// retaining a readable minimum on smaller windows.
-// React HubShell's Kakao minimum is 392 CSS px at 100% UI scale.
-// Do not reserve only 200pt then ask the employee to resize Kakao manually.
-pub const MIN_WIDTHS: [f32; PANEL_COUNT] = [392.0, 250.0, 250.0, 350.0];
-// Reception's three work panes follow Kakao: source, details, orders.
-// Widen details by 15% relative to its previous 28.3 share, funded solely
-// from source (4.245 percentage points). Kakao and orders stay unchanged.
-pub const DEFAULT_RATIOS: [f32; PANEL_COUNT] = [20.9, 24.155, 32.545, 22.4];
+// Kakao, source and order-card minimums are unchanged. The detail pane must
+// fit its heading plus both 16pt item actions and a compact delivery header.
+// Its larger fixed-column goods table still owns its own horizontal viewport.
+pub const MIN_WIDTHS: [f32; PANEL_COUNT] = [392.0, 250.0, 370.0, 350.0];
+// Relative weights from the approved 1920x1080 reference, excluding the
+// two outer margins and three 6pt gutters: Kakao, source, details, orders.
+// Store these as weights, the same unit-free representation as manual splits.
+pub const DEFAULT_RATIOS: [f32; PANEL_COUNT] = [395.0, 415.0, 730.0, 350.0];
+const PRIOR_DEFAULT_RATIOS: [f32; PANEL_COUNT] = [20.9, 24.155, 32.545, 22.4];
 const PREVIOUS_DEFAULT_RATIOS: [f32; PANEL_COUNT] = [20.9, 28.4, 28.3, 22.4];
 const LEGACY_DEFAULT_RATIOS: [f32; PANEL_COUNT] = [20.0, 29.0, 29.0, 22.0];
 // Default middle-column geometry keeps the approved recipient and total sizes.
@@ -106,7 +102,7 @@ impl LayoutState {
         }
         // Migrate saved unmodified defaults, including the preceding preset.
         // Keep manually resized column widths and the source/message splitter.
-        let unmodified_legacy_preset = [LEGACY_DEFAULT_RATIOS, PREVIOUS_DEFAULT_RATIOS]
+        let unmodified_legacy_preset = [LEGACY_DEFAULT_RATIOS, PREVIOUS_DEFAULT_RATIOS, PRIOR_DEFAULT_RATIOS]
             .iter()
             .any(|preset| ratios.iter().zip(preset.iter())
                 .all(|(value, legacy)| (*value - *legacy).abs() < 0.00001));
@@ -321,7 +317,7 @@ mod geometry_contract {
                 [MIN_WIDTHS[0], remaining * DEFAULT_RATIOS[1] / weight,
                     remaining * DEFAULT_RATIOS[2] / weight, MIN_WIDTHS[3]]
             } else {
-                DEFAULT_RATIOS.map(|ratio| target * ratio / 100.0)
+                [395.0, 415.0, 730.0, 350.0]
             };
             for i in 0..PANEL_COUNT {
                 assert!((columns[i] - expected[i]).abs() < 0.02,
@@ -329,6 +325,15 @@ mod geometry_contract {
                 assert!(columns[i] >= MIN_WIDTHS[i]);
             }
         }
+    }
+
+    #[test]
+    fn compact_workspace_protects_the_middle_controls_with_horizontal_scroll_budget() {
+        let available=1280.0-12.0;
+        assert!(LayoutState::minimum_width()>available);
+        let rendered=LayoutState::default().widths(available);
+        assert_eq!(rendered,[392.0,250.0,370.0,350.0]);
+        assert_eq!(rendered.iter().sum::<f32>()+3.0*SPLITTER,LayoutState::minimum_width());
     }
 
     #[test]
@@ -355,6 +360,11 @@ mod geometry_contract {
         ));
         assert_eq!(legacy.ratios, DEFAULT_RATIOS);
         assert!((legacy.source_ratio - 0.65).abs() < 0.00001);
+
+        let prior=LayoutState::from_string(Some("20.9,24.155,32.545,22.4,0.63,0.15,0.56".into()));
+        assert_eq!(prior.ratios,DEFAULT_RATIOS);
+        assert_eq!(prior.detail_ratios,Some([0.15,0.56]));
+        assert!((prior.source_ratio-0.63).abs()<0.00001);
 
         let custom = LayoutState::from_string(Some(
             "350,440,500,380,0.65".to_owned()

@@ -1895,16 +1895,20 @@ mod navigation_brand_tests {
         assert_eq!(brand.bottom(), strips[0].bottom());
         let image_rects = textures.map(|id| {
             let items: Vec<_> = output.shapes.iter().filter_map(|clipped| match &clipped.shape {
-                egui::Shape::Mesh(mesh) if mesh.texture_id == id => Some(mesh.calc_bounds()),
+                egui::Shape::Mesh(mesh) if mesh.texture_id == id => {
+                    let left = mesh.vertices.iter().map(|vertex| vertex.uv.x).fold(f32::INFINITY,f32::min);
+                    Some((mesh.calc_bounds(),left))
+                },
                 _ => None,
             }).collect();
             assert_eq!(items.len(), 1);
             items[0]
         });
-        let mark = image_rects[0];
+        let [(mark,mark_uv_left),(wordmark,wordmark_uv_left)] = image_rects;
+        assert!((mark_uv_left - NAV_MARK_LEFT_TRIM / NAV_BRAND_ART[0].x).abs() < f32::EPSILON);
+        assert_eq!(wordmark_uv_left,0.0);
         assert!(mark.min.distance(egui::pos2(16.0, 7.0)) < 0.51);
         assert!((mark.size() - egui::vec2(57.5, 48.0)).length() < 0.51);
-        let wordmark = image_rects[1];
         assert!((wordmark.left() - 69.0).abs() < 0.51);
         assert!((wordmark.center().y - 31.0).abs() < 0.51);
         assert!((wordmark.width() - 107.35).abs() < 0.51);
@@ -5337,14 +5341,11 @@ fn vat_body_chrome_height()->f32{
 }
 
 fn vat_recipient_list_height(count:usize,work_area_height:f32)->f32{
-    // The largest mode sets the height when the popup opens. Only the table
-    // may scroll if it exceeds the safe body height or the standard row cap.
-    let visible_rows=count.clamp(
-        theme::RECEPTION_VAT_LIST_MIN_VISIBLE_ROWS,
-        theme::RECEPTION_VAT_LIST_VISIBLE_ROWS
-    );
+    // Reserve the same table in every mode. Only use a scroll viewport
+    // after the complete table can no longer fit in the shared modal budget.
+    let visible_rows=count.max(theme::RECEPTION_VAT_LIST_MIN_VISIBLE_ROWS);
     let wanted=theme::MANAGEMENT_TABLE_HEADER_HEIGHT+visible_rows as f32*theme::RECEPTION_VAT_LIST_ROW_HEIGHT;
-    (wanted.min((crate::popup::modal_editor_body_max_height(work_area_height)-
+    (wanted.min((crate::popup::modal_available_body_height(work_area_height,true)-
         Self::vat_body_chrome_height()).max(1.0))).floor()
 }
 
@@ -5394,19 +5395,18 @@ fn vat_recipient_list_height(count:usize,work_area_height:f32)->f32{
         let mut apply=false;
         let mut cancel=false;
         crate::popup::bounded_modal_window(ctx,"부가세 관리","egui-order-vat-settings",work_area,
-            theme::MODAL_DECISION_MAX_WIDTH).default_height(window_height).min_height(window_height).max_height(window_height)
+            theme::RECEPTION_VAT_MODAL_WIDTH).default_height(window_height).min_height(window_height).max_height(window_height)
             .show(ctx,|modal|{
             let (closed,_,_)=crate::popup::modal_editor_workspace(
                 modal,"부가세 관리","닫기",!busy,|workspace|{
-            workspace.body_region(|body|{
-                let width=body.available_width();
-                crate::ui_layout::geometry::fixed_detached_row(
-                    body,Vec2::new(width,body_height),egui::Layout::top_down(egui::Align::Min),|ui|{
+            workspace.body_region(|body|
+                crate::ui_layout::fixed_row(
+                    body,Vec2::new(body.available_width(),body_height),egui::Layout::top_down(egui::Align::Min),|ui|{
                     crate::popup::modal_master_controlled_spacing(ui);
                     let width=ui.available_width();
                     crate::ui_layout::geometry::fixed_detached_row(
                         ui,Vec2::new(width,Self::VAT_QUESTION_HEIGHT),egui::Layout::left_to_right(egui::Align::Center),|label|{
-                            crate::ui_primitives::form_field_label(label,"이 발주서에 부가세를 청구할까요?");
+                            label.label(typography::management_table_header_galley(label,"이 발주서에 부가세를 청구할까요?"));
                         });
                     ui.add_space(theme::SPACE_8);
                     let options=[
@@ -5439,7 +5439,7 @@ fn vat_recipient_list_height(count:usize,work_area_height:f32)->f32{
                                 ui,"reception-vat-table",["청구","수취인 및 품목","부가세"],
                                 crate::table::RegistryColumns::from([56.0,140.0,116.0])
                                     .redistribute_to([0.25,1.0,1.0],1),
-                                table_rows.len().clamp(theme::RECEPTION_VAT_LIST_MIN_VISIBLE_ROWS,theme::RECEPTION_VAT_LIST_VISIBLE_ROWS),Some(row_budget),
+                                table_rows.len().max(theme::RECEPTION_VAT_LIST_MIN_VISIBLE_ROWS),Some(row_budget),
                                 table_rows.len(),None,|_|crate::table::RowTone::Alternating,
                                 |row_ui,[check,name_cell,tax_cell],index,area|{
                                     let (does_change,label)=match &table_rows[index]{
@@ -5483,8 +5483,7 @@ fn vat_recipient_list_height(count:usize,work_area_height:f32)->f32{
                                     let name_cell=if matches!(&table_rows[index],VatRow::Recipient(_)){name_cell}else{
                                         Rect::from_min_max(egui::pos2(name_cell.left()+theme::SPACE_8,name_cell.top()),name_cell.max)
                                     };
-                                    crate::table::registry_cell(row_ui,name_cell,&label,
-                                        typography::ManagementTableCellRole::Text,false,("vat-caption",index));
+                                    crate::table::registry_fitted_text_cell(row_ui,name_cell,&label,("vat-caption",index));
                                     let tax=match &table_rows[index]{
                                         VatRow::Recipient(row)=>before_table.recipient_tax.get(reception_service::text(row,"id")),
                                         VatRow::Item(rid,item)=>before_table.tax.get(&(*rid,Some(reception_service::text(item,"id")))),
@@ -5501,8 +5500,7 @@ fn vat_recipient_list_height(count:usize,work_area_height:f32)->f32{
                     let error=dialog.error.as_deref();
                     crate::ui_layout::fixed_status_slot(ui,width,Self::VAT_ERROR_HEIGHT,error,error,
                         theme::message_ink(theme::MessageInkRole::Danger));
-                });
-            });
+                }));
             workspace.footer(
                 |buttons|footer_cancel=crate::button::action(buttons,"취소",ButtonRole::Standard,!busy).clicked(),
                 |buttons|apply=crate::button::action(
@@ -7420,15 +7418,11 @@ fn vat_recipient_list_height(count:usize,work_area_height:f32)->f32{
                             theme::HEADER_HEIGHT,
                         ));
                         crate::ui_layout::apply_spacing_role(bar,crate::ui_layout::SpacingRole::Toolbar);
-                        let (_, art) = navigation_brand_rects(brand_slot);
-                        if let Some(textures) = &self.brand_textures {
-                            let uv = [NAV_MARK_LEFT_TRIM / NAV_BRAND_ART[0].x, 0.0];
-                            for ((texture, rect), left) in textures.iter().zip(art).zip(uv) {
-                                let sample = Rect::from_min_max(egui::pos2(left, 0.0), egui::pos2(1.0, 1.0));
-                                crate::ui_layout::pixel_paint::paint_device_aligned_image(
-                                    bar, texture.id(), rect, sample, theme::image_tint(),
-                                );
-                            }
+                        let (_, [mark_rect,wordmark_rect]) = navigation_brand_rects(brand_slot);
+                        if let Some([mark,wordmark]) = &self.brand_textures {
+                            crate::ui_layout::paint_navigation_artwork(
+                                bar,(mark.id(),mark_rect),(wordmark.id(),wordmark_rect),
+                                NAV_MARK_LEFT_TRIM / NAV_BRAND_ART[0].x);
                         }
                         let brand_drag_rect=Rect::from_min_max(
                             egui::pos2(brand_slot.left(),brand_slot.top().max(strip.bottom())),
@@ -12934,7 +12928,7 @@ impl eframe::App for BandoEgui {
 mod vat_settings_ui_tests {
     use super::*;
     #[test]
-    fn recipient_list_reserves_five_rows_and_scrolls_after_ten(){
+    fn recipient_list_reserves_five_rows_then_grows_to_shared_window_budget(){
         let row=theme::RECEPTION_VAT_LIST_ROW_HEIGHT;
         let header=theme::MANAGEMENT_TABLE_HEADER_HEIGHT;
         for count in [0,1,2,3,4,5]{
@@ -12942,8 +12936,9 @@ mod vat_settings_ui_tests {
         }
         assert_eq!(BandoEgui::vat_recipient_list_height(6,900.0),header+6.0*row);
         assert_eq!(BandoEgui::vat_recipient_list_height(10,900.0),header+10.0*row);
-        assert_eq!(BandoEgui::vat_recipient_list_height(11,900.0),header+10.0*row);
-        assert_eq!(BandoEgui::vat_recipient_list_height(25,900.0),header+10.0*row);
+        assert_eq!(BandoEgui::vat_recipient_list_height(11,900.0),header+11.0*row);
+        assert_eq!(BandoEgui::vat_recipient_list_height(25,900.0),
+            (crate::popup::modal_available_body_height(900.0,true)-BandoEgui::vat_body_chrome_height()).floor());
         // Compact windows must still leave room for header and action row.
         let compact_height=(crate::popup::modal_editor_body_max_height(460.0)-BandoEgui::vat_body_chrome_height()).floor();
         assert_eq!(BandoEgui::vat_recipient_list_height(2,460.0),compact_height);
@@ -12991,11 +12986,11 @@ mod vat_settings_ui_tests {
     #[test]
     fn vat_management_keeps_window_and_actions_fixed_when_choices_are_clicked(){
         use crate::ui_test_support::{test_context,painted_text_rects};
-        for (w,h,item_count) in [(1920.0,1080.0,3),(1920.0,1080.0,8),(1920.0,1080.0,15),(680.0,460.0,15)]{
+        for (w,h,item_count) in [(1920.0,1080.0,3),(1920.0,1080.0,8),(1920.0,1080.0,12),(1920.0,1080.0,15),(680.0,460.0,15)]{
             let ctx=test_context();
             let screen=Rect::from_min_size(egui::Pos2::ZERO,egui::vec2(w,h));
             let area=screen.shrink(12.0);
-            let items=(0..item_count).map(|i|serde_json::json!({"id":format!("item-{i}"),"name":format!("품목 {i}")})).collect::<Vec<_>>();
+            let items=(0..item_count).map(|i|serde_json::json!({"id":format!("item-{i}"),"name":format!("별무리 대형 접이식 지휘자 보면대 / 블랙 / 추가 사양 {i}")})).collect::<Vec<_>>();
             let analysis=serde_json::json!({"recipients":[{"id":"r","name":"테스트 수취인","vatOverride":true,"items":items}]});
             let mut app=BandoEgui::default();
             app.active_id=Some("order".into());
@@ -13033,6 +13028,13 @@ mod vat_settings_ui_tests {
             if item_count==3{
                 assert!(!painted_text_rects(&initial,"33,000").is_empty(),
                     "show the priced items while freight is still pending");
+                for label in ["별무리 대형 접이식 지휘자 보면대 / 블랙 / 추가 사양 0",
+                    "이 발주서에 부가세를 청구할까요?","33,000","3,000","30,000"] {
+                    let rendered=painted_text_rects(&initial,label);
+                    assert!(!rendered.is_empty(),"{label} is missing or truncated");
+                    assert!(rendered.iter().all(|(glyph,clip)|clip.contains_rect(*glyph)),
+                        "{label} must fit horizontally and vertically: {rendered:?}");
+                }
             }
             let geometry=|out:&egui::FullOutput|{
                 let panel=ctx.memory(|mem|mem.area_rect(egui::Id::new("egui-order-vat-settings"))).unwrap();
@@ -13068,7 +13070,9 @@ mod vat_settings_ui_tests {
                     assert_eq!(detail_frame.rect.bottom(),footer.rect.top(),"footer must begin at the table bottom");
                     assert_eq!((detail_frame.rect.left(),detail_frame.rect.right()),(footer.rect.left(),footer.rect.right()));
                     assert!(footer.clip.contains_rect(footer.rect),"summary clipped below table");
-                    if h==1080.0 && item_count<=8{
+                    let full_table=theme::MANAGEMENT_TABLE_HEADER_HEIGHT+
+                        (item_count+2) as f32*theme::RECEPTION_VAT_LIST_ROW_HEIGHT;
+                    if BandoEgui::vat_recipient_list_height(item_count+2,area.height())>=full_table{
                         let freight=painted_text_rects(&previous,"운임").first().expect("freight visible without scrolling").0;
                         assert!(viewport.rect.contains_rect(freight),"freight row clipped: {freight:?} vs {:?}",viewport.rect);
                     }

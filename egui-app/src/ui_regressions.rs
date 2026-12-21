@@ -1738,12 +1738,23 @@ pub(crate) mod general_screen_geometry_tests {
         assert!(page.geometry_current_channel_state().1.is_some());
         assert_eq!(page.geometry_current_channel_state().0,&original);
         page.geometry_select_channel_transaction("B2C");
-        let (sender,_)=draw(&mut page,vec![]);
-        assert!(!painted_text_rects(&sender,"택배 송장의 보내는 사람은").is_empty());
+        let (sender,sender_geometry)=draw(&mut page,vec![]);
+        assert_blocks(&sender_geometry,2);
+        let sender_prompt=painted_text_rects(&sender,"택배 송장의 보내는 사람은")[0].0;
+        let sender_block=sender_geometry.iter().filter(|s|s.role=="editor interview question").nth(1).unwrap();
+        assert!(sender_block.rect.contains(sender_prompt.center()),"sender is the second shared question on tab 1");
         assert!(painted_text_rects(&sender,"이 경로의 주문은").is_empty(),"intake waits for the sender answer");
         assert!(painted_text_rects(&sender,"매 주문마다 직접 선택합니다.").is_empty(),"fresh draft has no preselected answer");
         click(&mut page,"누구로 미리 선택할까요?");
-        click(&mut page,"매 주문마다 직접 선택합니다.");
+        let (sender_menu,_)=draw(&mut page,vec![]);
+        let answer=painted_text_rects(&sender_menu,"매 주문마다 직접 선택합니다.")[0].0.center();
+        let click_answer=|pressed|egui::Event::PointerButton{pos:answer,button:egui::PointerButton::Primary,
+            pressed,modifiers:egui::Modifiers::NONE};
+        let _=draw(&mut page,vec![egui::Event::PointerMoved(answer)]);
+        let _=draw(&mut page,vec![click_answer(true)]);
+        let (sender_release,_)=draw(&mut page,vec![click_answer(false)]);
+        assert!(painted_text_rects(&sender_release,"이 경로의 주문은").is_empty(),
+            "the sender click frame must not introduce the following current question");
         let (sources,geometry)=draw(&mut page,vec![]);
         assert!(!painted_text_rects(&sources,"이 경로의 주문은").is_empty(),"per-order answer unlocks intake");
         let after=geometry.iter().find(|sample|sample.role=="stable form viewport").and_then(|s|s.form).unwrap().outer;
@@ -3540,6 +3551,13 @@ pub(crate) mod general_screen_geometry_tests {
             let base=draw(false);
             let pending=draw(true);
             assert_layout_rects_invariant(&base,&pending);
+            if screen.x==1920.0{
+                let reference=[(6.0,401.0),(407.0,822.0),(828.0,1558.0),(1564.0,1914.0)];
+                for ((name,rect),(left,right)) in base.iter().zip(reference){
+                    assert!((rect.left()-left).abs()<=0.5&&(rect.right()-right).abs()<=0.5,
+                        "{name} does not match approved 1920 reference {left}..{right}: {rect:?}");
+                }
+            }
             for pair in base.windows(2){
                 assert!(pair[0].1.is_positive() && pair[1].1.is_positive());
                 assert!((pair[1].1.left()-pair[0].1.right()-crate::layout::SPLITTER).abs()<=0.5,
@@ -4419,16 +4437,19 @@ mod shared_composite_control_contract_tests{
     #[test]
     fn migrated_composite_controls_use_their_shared_owners(){
         let reception=include_str!("composite_reception.rs");
-        let item=reception.split("pub(crate) fn reception_item_row_with_vat(").nth(1).unwrap()
+        let item=reception.split("fn reception_item_row_inner(").nth(1).unwrap()
             .split("pub(crate) fn reception_freight_table_row(").next().unwrap();
         let freight=reception.split("pub(crate) fn reception_freight_table_row(").nth(1).unwrap()
-            .split("pub(crate) fn reception_carrier_grid").next().unwrap();
+            .split("const RECEPTION_CARRIER_LABEL").next().unwrap();
         assert!(item.contains("crate::button::remove_at("));
         assert_eq!(item.matches("crate::table::editable_cell_hit(").count(),3);
         assert!(item.contains("crate::table::reception_item_value("));
         assert!(item.contains("crate::checkbox::management_table_checkbox("));
-        assert!(freight.contains("reception_item_row_with_vat("));
-        assert_eq!(freight.matches("crate::table::editable_cell_hit(").count(),1);
+        let (paths,hit_owner)=freight.split_once("fn reception_freight_amount_hit(").unwrap();
+        assert_eq!(paths.matches("reception_item_row_inner(ui,").count(),2);
+        assert_eq!(paths.matches("reception_freight_amount_hit(ui,").count(),2);
+        assert!(!paths.contains("crate::table::editable_cell_hit("));
+        assert_eq!(hit_owner.matches("crate::table::editable_cell_hit(").count(),1);
         let table=include_str!("table/mod.rs");
         let value=table.split("pub(crate) fn reception_item_value(").nth(1).unwrap()
             .split("pub(crate) fn reception_items_header(").next().unwrap();
