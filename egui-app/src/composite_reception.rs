@@ -1297,6 +1297,8 @@ mod delivery_layout_tests{
             let compound=get("compound freight");
             let dropdown=rects("dropdown");
             assert_eq!(dropdown.len(),1);
+            assert_eq!(dropdown[0].height(),theme::ACTION_STANDARD_HEIGHT);
+            assert_eq!(origin.height(),dropdown[0].height());
             assert!((price.right()-dropdown[0].left()).abs()<1.0,"amount must meet the selector");
             assert_eq!(compound,price.union(dropdown[0]));
             assert!((dropdown[0].top()-price.top()).abs()<=0.5&&(dropdown[0].bottom()-price.bottom()).abs()<=0.5,

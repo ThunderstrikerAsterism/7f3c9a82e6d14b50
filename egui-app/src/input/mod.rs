@@ -1324,7 +1324,8 @@ impl From<(bool,Option<crate::highlight::Role>,bool,bool)> for FreightAmountStat
 pub(crate) fn reception_freight_money_readonly(ui:&mut Ui,value:&mut String,state:impl Into<FreightAmountState>)->Response{
     let FreightAmountState{exempt,role,editor_owns,joined}=state.into();
     let role=if editor_owns{None}else{role};
-    let size=Vec2::new(RECEPTION_FREIGHT_MONEY_WIDTH,theme::INPUT_HEIGHT);
+    // Match the adjoining payment selector, even when its slot is hidden.
+    let size=Vec2::new(RECEPTION_FREIGHT_MONEY_WIDTH,theme::ACTION_STANDARD_HEIGHT);
     if let Some(role)=role{
         crate::highlight::field_background(ui,Rect::from_min_size(ui.cursor().min,size),role,true);
     }

@@ -11,10 +11,6 @@ const MANAGEMENT_DROPDOWN_MENU_MAX_HEIGHT: f32 = 320.0;
 const MANAGEMENT_SEARCHABLE_POPUP_MIN_WIDTH: f32 = 280.0;
 const MANAGEMENT_DROPDOWN_OPTION_HEIGHT: f32 = 28.0;
 
-fn trigger_height(ui: &Ui) -> f32 {
-    theme::ACTION_STANDARD_HEIGHT.max(ui.spacing().interact_size.y)
-}
-
 const TRIGGER_ARROW_WIDTH:f32=30.0;
 const TRIGGER_CAPTION_INSET:f32=theme::SPACE_8;
 
@@ -53,7 +49,7 @@ pub(crate) fn management_sentence_text<'a>(ui:&mut Ui,prefix:impl Into<SentenceP
     let state = if ui.is_enabled() { TextState::Normal } else { TextState::Disabled };
     let ink = text_ink(TextRole::Value,state);
     let galley=prefix.galley(ui,ink);
-    let (rect,response) = ui.shared_allocate_exact_size(Vec2::new(galley.size().x,trigger_height(ui)),egui::Sense::hover());
+    let (rect,response) = ui.shared_allocate_exact_size(Vec2::new(galley.size().x,theme::ACTION_STANDARD_HEIGHT),egui::Sense::hover());
     response.widget_info(||egui::WidgetInfo::labeled(egui::WidgetType::Label,ui.is_enabled(),text));
     ui.painter().galley(egui::pos2(rect.left(),caption_top(rect,&galley)),galley,ink);
 }
@@ -167,9 +163,8 @@ fn management_dropdown_trigger_inner(
     let mut corners=crate::highlight::Geometry::Control.corners();
     if joined{corners.nw=0;corners.sw=0;}
     let arrow_ink=theme::icon_ink(theme::IconRole::Secondary,theme::VisualState::enabled(interactive));
-    // Inline modal rows opt into the 36pt form interaction height;
-    // standard management toolbars retain their 34pt minimum.
-    let height=trigger_height(ui);
+    // A dropdown keeps the same geometry in toolbar and form rows.
+    let height=theme::ACTION_STANDARD_HEIGHT;
     let trigger=ui.scope(|ui|{
         // The invisible native caption and its padding must not enlarge
         // the control beyond the row chosen by the caller.

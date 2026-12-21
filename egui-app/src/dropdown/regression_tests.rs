@@ -216,21 +216,25 @@ mod management_dropdown_unification_tests {
     }
 
     #[test]
-    fn modal_form_dropdown_matches_input_height_without_changing_toolbar(){
+    fn dropdown_height_does_not_inherit_form_or_parent_height(){
         let ctx=egui::Context::default();
         crate::typography::install(&ctx);
         let mut toolbar=Rect::NOTHING;
         let mut form=Rect::NOTHING;
+        let mut tall_parent=Rect::NOTHING;
         let _=ctx.run(egui::RawInput::default(),|ctx|{
             egui::CentralPanel::default().show(ctx,|ui|{
                 toolbar=management_dropdown(ui,"toolbar",140.0,true,|_|{}).rect;
                 modal_labeled_row(ui,"홈페이지 상품 연결",|line|{
                     form=management_dropdown(line,"form",140.0,true,|_|{}).rect;
                 });
+                ui.spacing_mut().interact_size.y=48.0;
+                tall_parent=management_dropdown(ui,"tall parent",140.0,true,|_|{}).rect;
             });
         });
         assert_eq!(toolbar.height(),theme::ACTION_STANDARD_HEIGHT);
-        assert_eq!(form.height(),theme::INPUT_HEIGHT);
+        assert_eq!(form.height(),theme::ACTION_STANDARD_HEIGHT);
+        assert_eq!(tall_parent.height(),theme::ACTION_STANDARD_HEIGHT);
     }
     #[test]
     fn suffix_money_field_keeps_money_edit_size_and_does_not_write_unit(){
