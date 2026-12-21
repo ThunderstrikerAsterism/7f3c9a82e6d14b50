@@ -1744,7 +1744,6 @@ struct BandoEgui {
     client_names: HashMap<String,String>,
     client_summaries: HashMap<String,crate::composite_client::ClientDisplaySummary>,
     business_directory:serde_json::Value,
-    client_business_defaults:HashMap<String,String>,
 
     analysis_request: u64,
     analysis_pending: bool,
@@ -2057,7 +2056,6 @@ impl BandoEgui {
             client_names: HashMap::new(),
             client_summaries: HashMap::new(),
             business_directory:serde_json::Value::Null,
-            client_business_defaults:HashMap::new(),
 
             analysis_request: 0,
             analysis_pending: false,
@@ -2262,7 +2260,6 @@ impl BandoEgui {
                         if let Ok(clients)=metadata.clients{
                             let mut names=HashMap::new();
                             let mut summaries=HashMap::new();
-                            let mut business_defaults=HashMap::new();
                             for client in clients{
                                 if client.get("deletedAt").is_some_and(|v|!v.is_null()){continue;}
                                 let id=client["id"].as_str().unwrap_or("");
@@ -2270,15 +2267,11 @@ impl BandoEgui {
                                 let summary=crate::composite_client::ClientDisplaySummary::from_client_with_settings(&client,&tier_settings);
                                 if client["active"]!=serde_json::Value::Bool(false) && !summary.name.is_empty(){
                                     names.insert(id.to_owned(),summary.name.clone());
-                                    if let Some(business)=client["defaultBusinessId"].as_str().filter(|id|!id.is_empty()){
-                                        business_defaults.insert(id.to_owned(),business.to_owned());
-                                    }
                                 }
                                 summaries.insert(id.to_owned(),summary);
                             }
                             if self.client_names!=names{self.client_names=names;}
                             if self.client_summaries!=summaries{self.client_summaries=summaries;}
-                            self.client_business_defaults=business_defaults;
                         }
                     }
                     ctx.request_repaint();

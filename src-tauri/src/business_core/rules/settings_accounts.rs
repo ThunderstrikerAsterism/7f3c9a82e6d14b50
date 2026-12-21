@@ -17,12 +17,6 @@ pub fn validate(state: &Value) -> Result<(), String> {
 pub fn validate_client_directory(settings:&Value,client:&Value)->Result<(),String>{
     let exists=|key:&str,id:&str|settings[key].as_array().is_some_and(|rows|
         rows.iter().any(|row|row["id"].as_str()==Some(id)));
-    if let Some(value)=client.get("defaultBusinessId").filter(|v|!v.is_null()){
-        let id=value.as_str().ok_or("거래처 기본 사업자 형식 오류")?;
-        if !id.is_empty()&&!exists("businessProfiles",id){
-            return Err("거래처의 기본 사업자가 등록되어 있지 않습니다.".into());
-        }
-    }
     if let Some(value)=client.get("businessAccountIds").filter(|v|!v.is_null()){
         let map=value.as_object().ok_or("사업자별 추천 계좌 형식 오류")?;
         for (business,account) in map{

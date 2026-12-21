@@ -64,9 +64,16 @@ pub fn snapshot(state:&Value,client:&Value,order:&Value)->Value{
         channel["policy"]["version"].as_u64()==Some(crate::gateway::rules::sales_channel_policy::CURRENT_VERSION));
     let policy=current.map(|c|&c["policy"]);
     let pricing=policy.map(|p|&p["pricing"]).unwrap_or(&Value::Null);
+    let registered=pricing["kind"]=="REGISTERED_TIER";
+    let b2b=policy.is_some_and(|p|p["transactionType"]=="B2B");
+    let registered_tier=text(pricing,"tierId");
     let tier=if pricing=="RETAIL_PRICE"{"retail"}
-        else if pricing["kind"]=="REGISTERED_TIER"{text(pricing,"tierId")}
-        else{text(client,"tier")};
+        else if registered{
+            crate::gateway::rules::effective_registered_reception_price_tier(registered_tier,b2b,
+                &state["settings"],client)
+        }else{text(client,"tier")};
+    let special=tier=="special"||(registered&&crate::gateway::rules::registered_reception_uses_client_special_prices(
+        b2b,pricing["respectClientSpecialPrices"].as_bool(),client));
     let products=list(state,"products");
     let shipping=value(state,"shipping");
     let mut used=BTreeMap::<String,BTreeSet<String>>::new();
@@ -115,7 +122,7 @@ pub fn snapshot(state:&Value,client:&Value,order:&Value)->Value{
             // invalidate on changes to the catalog-priced line.
             let manual=!catalog_priced.contains(&(pid.clone(),vid.clone()));
             let aliases=variant.map(|v|value(v,"legacyIds")).unwrap_or(&Value::Null);
-            let override_prices=if tier=="special" && !manual {
+            let override_prices=if special && !manual {
                 let mut map=serde_json::Map::new();
                 map.insert(vid.clone(),value(value(client,"overrides"),&vid).clone());
                 for legacy in aliases.as_array().into_iter().flatten(){
@@ -134,7 +141,7 @@ pub fn snapshot(state:&Value,client:&Value,order:&Value)->Value{
                 "wholesaleFallback":if tier=="special" && !manual {
                     variant.map(|v|value(v,"wholesale").clone()).unwrap_or(Value::Null)
                 }else{Value::Null},
-                "legacyIds":if tier=="special" && !manual {aliases.clone()}
+                "legacyIds":if (tier=="special"||registered&&special) && !manual {aliases.clone()}
                     else{Value::Null},
                 "overrides":override_prices
             }));
@@ -214,7 +221,8 @@ pub fn snapshot(state:&Value,client:&Value,order:&Value)->Value{
                 .map(|r|json!({"id":id,"active":value(r,"active"),"current":value(r,"current")}))
                 .unwrap_or(Value::Null);
         }
-        basis["salesChannelPriceTierActive"]=json!(if pricing["kind"]=="REGISTERED_TIER"{
+        basis["salesChannelPriceTierActive"]=json!(if registered{
+            if tier!=registered_tier{basis["clientPriceTierTakesPriority"]=json!(tier);}
             bando_data_access::price_tiers::active(&state["settings"],tier)
         }else{true});
     }
@@ -224,6 +232,32 @@ pub fn snapshot(state:&Value,client:&Value,order:&Value)->Value{
 #[cfg(test)]
 mod tests{
     use super::*;
+
+    #[test]
+    fn customer_grade_on_wholesale_route_tracks_effective_price_only(){
+        let mut state=json!({"settings":{"salesChannels":[{"id":"channel",
+            "policy":{"version":2,"transactionType":"B2B","pricing":{"kind":"REGISTERED_TIER","tierId":"wholesale"}}}]},
+            "products":[{"id":"p","variants":[{"id":"v","retail":35000,"wholesale":10000,"semi":20000}]}]});
+        let order=json!({"orderType":"AGENCY","salesChannelId":"channel","recipients":[
+            {"items":[{"productId":"p","variantId":"v","quantity":1}]}]});
+        let client=json!({"id":"c","tier":"retail"});
+        let original=snapshot(&state,&client,&order);
+        assert_eq!(original["clientPriceTierTakesPriority"],"retail");
+        assert_eq!(original["products"][0]["variants"][0]["tierPrice"],35000);
+        state["products"][0]["variants"][0]["wholesale"]=json!(11111);
+        assert_eq!(snapshot(&state,&client,&order),original);
+        state["products"][0]["variants"][0]["retail"]=json!(36000);
+        assert_ne!(snapshot(&state,&client,&order),original);
+        let wholesale=snapshot(&state,&json!({"id":"c","tier":"wholesale"}),&order);
+        assert_eq!(wholesale["products"][0]["variants"][0]["tierPrice"],11111);
+        assert!(wholesale.get("clientPriceTierTakesPriority").is_none());
+        let semi=snapshot(&state,&json!({"id":"c","tier":"semi"}),&order);
+        assert_eq!(semi["clientPriceTierTakesPriority"],"semi");
+        assert_eq!(semi["products"][0]["variants"][0]["tierPrice"],20000);
+        let special=snapshot(&state,&json!({"id":"c","tier":"special","overrides":{"v":15000}}),&order);
+        assert_eq!(special["products"][0]["variants"][0]["overrides"]["v"],15000);
+        assert_eq!(special["products"][0]["variants"][0]["tierPrice"],11111);
+    }
 
     #[test]
     fn old_route_first_quote_is_stale_only_when_registered_client_vat_differs(){

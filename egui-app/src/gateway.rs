@@ -387,14 +387,6 @@ fn reception_catalog_projection(full:&Value)->Result<Value,String>{
     let directory=directory_metadata(&full["settings"]);
     catalog["settings"]["businessProfiles"]=directory["businessProfiles"].clone();
     catalog["settings"]["salesChannels"]=directory["salesChannels"].clone();
-    let preferred=full["clients"].as_array().into_iter().flatten().filter_map(|client|
-        Some((client["id"].as_str()?,client.get("defaultBusinessId")?)))
-        .collect::<std::collections::HashMap<_,_>>();
-    for client in catalog["clients"].as_array_mut().into_iter().flatten(){
-        if let Some(value)=client["id"].as_str().and_then(|id|preferred.get(id)){
-            client["defaultBusinessId"]=(**value).clone();
-        }
-    }
     Ok(catalog)
 }
 // Staff review must use the same channel identity and policy as intake.
@@ -410,7 +402,6 @@ fn reception_review_catalog_projection(full:&Value,client_id:Option<&str>)->Resu
             .find(|client|client["id"].as_str()==Some(id)){
             if let Some(row)=catalog["clients"].as_array_mut().and_then(|rows|
                 rows.iter_mut().find(|row|row["id"].as_str()==Some(id))){
-                row["defaultBusinessId"]=client["defaultBusinessId"].clone();
                 if let Some(list)=client.get("dispatchSenders"){
                     row["dispatchSenders"]=list.clone();
                 }
@@ -1753,7 +1744,9 @@ mod reception_metadata_tests {
         let catalog=reception_review_catalog_projection(&full,Some("c")).unwrap();
         let intake=json!({"settings":directory_metadata(&full["settings"])});
         assert_eq!(catalog["settings"]["salesChannels"],intake["settings"]["salesChannels"]);
-        assert_eq!(catalog["clients"][0]["defaultBusinessId"],"other");
+        assert!(catalog["clients"][0].get("defaultBusinessId").is_none());
+        let intake_catalog=reception_catalog_projection(&full).unwrap();
+        assert!(intake_catalog["clients"][0].get("defaultBusinessId").is_none());
         let review=|state:&Value,order:&Value|{
             rules::execute("order_issues_with_actions",json!({"state":state,"order":order})).unwrap()
         };

@@ -458,11 +458,6 @@ impl ReviewPanel {
                     }
                     let target_catalog=gateway.shipping_write_enabled()
                         .then(||notice::freight_target_catalog(&request["state"],&order));
-                    let greeting_client=request["state"]["clients"].as_array().into_iter().flatten()
-                        .find(|client|saved.client_id.as_deref().is_some_and(|id|client["id"].as_str()==Some(id))
-                            &&client["active"]!=false&&client["deletedAt"].is_null())
-                        .map(|client|json!({"defaultBusinessId":client["defaultBusinessId"]}))
-                        .unwrap_or(Value::Null);
                     let channel=request["state"]["settings"]["salesChannels"].as_array().into_iter().flatten()
                         .find(|c|saved.sales_channel_id.as_deref()==c["id"].as_str());
                     use crate::gateway::rules::sales_channel_policy::{ChannelPolicy,SenderPolicy,read_location_channel_policy};
@@ -513,7 +508,7 @@ impl ReviewPanel {
                             directory["directShipmentVersion"]=json!(1);
                             saved.attach_directory(&mut directory);
                             let decision=crate::gateway::rules::resolve_reception_sales_channel(
-                                &settings,&mut directory,&greeting_client)?;
+                                &settings,&mut directory,&Value::Null)?;
                             if !matches!(decision["status"].as_str(),Some("AUTO"|"MANUAL")){
                                 // An obsolete explicit selection must not
                                 // supply a channel greeting after rejection.
@@ -522,7 +517,7 @@ impl ReviewPanel {
                         }else{
                             saved.attach_effective_directory(&mut directory);
                         }
-                        let greeting=crate::gateway::resolve_automatic_greeting(&settings,&directory,&greeting_client);
+                        let greeting=crate::gateway::resolve_automatic_greeting(&settings,&directory,&Value::Null);
                         Ok((body,greeting))
                     })()}else{Ok((String::new(),String::new()))};
                     if let Some(target_catalog)=target_catalog.as_ref(){

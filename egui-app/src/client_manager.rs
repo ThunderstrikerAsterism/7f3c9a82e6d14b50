@@ -94,7 +94,7 @@ fn client_vat_default_edit(ui:&mut Ui,draft:&mut Value){
     let index=match draft["defaultApplyVat"].as_bool(){None=>0,Some(false)=>1,Some(true)=>2};
     let (id,caption)=choices[index];
     let mut selected=id.to_owned();
-    if settings_layout::form_selection_controls(ui,"부가세 거래 방식",FieldRow::WidePage,
+    if settings_layout::form_selection_controls(ui,"부가세 기본 선택",FieldRow::WidePage,
         FormSelectionRole::Full,caption,&mut selected,choices.into_iter().map(|(id,label)|(id.into(),label.into()))){
         draft["defaultApplyVat"]=match selected.as_str(){
             "separate"=>Value::Bool(false),
@@ -703,20 +703,6 @@ impl ClientManager {
         if next_selected!=selected {
             draft["preferredAccountId"]=if next_selected.is_empty(){Value::Null}
                 else{json!(next_selected)};
-        }
-        let businesses=self.state.pointer("/settings/businessProfiles")
-            .and_then(Value::as_array).cloned().unwrap_or_default();
-        if !businesses.is_empty(){
-            let mut business_choices=vec![(String::new(),"미지정 (프로그램 기본 사업자)".to_owned())];
-            for business in &businesses{
-                let id=field(business,"id");
-                if !id.is_empty()&&business["active"].as_bool()!=Some(false){
-                    business_choices.push((id.to_owned(),field(business,"name").to_owned()));
-                }
-            }
-            let selected=field(draft,"defaultBusinessId");
-            let next=client_reference_picker(ui,"주 거래 사업자",selected,&business_choices);
-            if next!=selected{draft["defaultBusinessId"]=json!(next);}
         }
         client_vat_default_edit(ui,draft);
         client_form_row(ui,"",|value|{
@@ -1365,8 +1351,8 @@ mod client_inline_form_tests{
             let inputs=samples.iter().filter(|s|s.role=="input").map(|s|s.rect).collect::<Vec<_>>();
             assert_eq!(inputs.len(),5,"name, mobile, telephone, base and detail address");
             let labels=if width==840.0{
-                vec![("거래처명",0),("휴대폰",1),("전화",2),("기본주소",3),("상세주소",4)]
-            }else{vec![("거래처명",0),("기본주소",3),("상세주소",4)]};
+                vec![("거래처명",0),("휴대폰",1),("전화",2),("기존주소",3),("상세주소",4)]
+            }else{vec![("거래처명",0),("기존주소",3),("상세주소",4)]};
             for (label,index) in labels{
                 let rect=inputs[index];
                 let ink=crate::ui_test_support::painted_text_rects(&output,label)[0].0;

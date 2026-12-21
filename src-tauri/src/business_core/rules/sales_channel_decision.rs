@@ -143,7 +143,7 @@ pub fn validate_first_confirmation_terms(state:&Value,order:&Value,draft:&Value,
 
 /// Whole-reception attribution; payment accounts and supplier origins
 /// are not evidence of the seller. Unresolved legacy drafts remain editable.
-pub fn reception_sales_channel_decision(state:&Value,order:&Value,client:&Value)->Value{
+pub fn reception_sales_channel_decision(state:&Value,order:&Value,_client:&Value)->Value{
     let retail=super::direct_shipment_policy::enabled(order);
     if (!retail&&!matches!(str_field(order,"orderType"),"AGENCY"|"DEALER")) || has_value(field(order,"confirmedAt"))
         ||flag(order,"pricesLocked"){return Value::Null;}
@@ -266,11 +266,6 @@ pub fn reception_sales_channel_decision(state:&Value,order:&Value,client:&Value)
     if !explicit_business.is_empty(){
         common.retain(|id|eligible[*id]==explicit_business);
         if common.is_empty(){decision["status"]=json!("INVALID_SELECTION");return decision;}
-    }else if common.len()>1{
-        let preferred=str_field(client,"defaultBusinessId");
-        let preferred_ids=common.iter().copied().filter(|id|eligible[*id]==preferred)
-            .collect::<BTreeSet<_>>();
-        if !preferred_ids.is_empty(){common=preferred_ids;}
     }
     decision["candidates"]=json!(candidate_rows(&common));
     if common.len()==1{
@@ -286,6 +281,25 @@ pub fn reception_sales_channel_decision(state:&Value,order:&Value,client:&Value)
 #[cfg(test)]
 mod current_channel_tests{
     use super::*;
+    #[test]
+    fn obsolete_client_business_cannot_choose_between_legacy_reception_routes(){
+        let state=json!({"settings":{
+            "businessProfiles":[{"id":"a","active":true},{"id":"b","active":true}],
+            "salesChannels":[
+                {"id":"one","businessId":"a","platform":"B2B","active":true},
+                {"id":"two","businessId":"b","platform":"B2B","active":true}]},
+            "products":[{"id":"p","salesChannelIds":["one","two"]}]});
+        let mut order=json!({"orderType":"AGENCY","recipients":[{"items":[{"productId":"p"}]}]});
+        let client=json!({"id":"c","defaultBusinessId":"a"});
+        let ambiguous=reception_sales_channel_decision(&state,&order,&client);
+        assert_eq!(ambiguous["status"],"AMBIGUOUS");
+        assert_eq!(ambiguous["candidates"].as_array().unwrap().len(),2);
+        assert_eq!(ambiguous,reception_sales_channel_decision(&state,&order,&Value::Null));
+        order["salesChannelId"]=json!("two");
+        let selected=reception_sales_channel_decision(&state,&order,&client);
+        assert_eq!(selected["status"],"MANUAL");
+        assert_eq!(selected["businessId"],"b");
+    }
     #[test]
     fn explicit_current_identity_is_independent_of_platform_and_product_membership(){
         // This unit test exercises attribution only; the settings writer

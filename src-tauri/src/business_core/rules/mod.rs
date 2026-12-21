@@ -150,7 +150,8 @@ pub mod terminology {
     }
 }
 
-pub use pricing::{ReceptionEditQuoteCache,vat_applies,reception_vat_coverage,billing_item_amount};
+pub use pricing::{ReceptionEditQuoteCache,vat_applies,reception_vat_coverage,billing_item_amount,
+    effective_registered_reception_price_tier,registered_reception_uses_client_special_prices};
 pub mod settings_accounts;
 mod reconciliation;
 pub use reconciliation::{sender_for_export,refresh_pending_freight_preview};

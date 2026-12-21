@@ -526,6 +526,8 @@ fn prepare_legacy_sales_routes_with_refs(state:&Value,auxiliary_refs:&HashSet<St
                 let Some(owner)=profiles.iter().find(|r|r["legacyCatalogKey"]==group&&r["active"]!=false)else{continue;};
                 let business_id=dispatch_text(owner,"id");
                 let id=legacy_scoped_intake_id(group,key).ok_or("기존 판매 경로 식별 정보 오류")?;
+                if group=="BANDOMALL"&&december_bando_migration::omit_unlinked_mall_route(
+                    state,&next["settings"],&id,auxiliary_refs){continue;}
                 let name=format!("{group_label} {label}");
                 let mut mapped=false;
                 for row in &channels{
@@ -1807,11 +1809,13 @@ pub fn business_registration_error(rows:&[Value],row:&Value)->Option<&'static st
     }
     None
 }
+// The retired client default is not a business reference. The independent
+// program default is checked separately in business_usage_counts.
 fn business_record_reference(value:&Value,id:&str)->bool{
     match value{
         Value::Array(rows)=>rows.iter().any(|r|business_record_reference(r,id)),
         Value::Object(fields)=>fields.iter().any(|(key,child)|
-            (matches!(key.as_str(),"businessId"|"defaultBusinessId")&&child.as_str()==Some(id))
+            (key=="businessId"&&child.as_str()==Some(id))
                 ||(key=="businessAccountIds"&&child.as_object().is_some_and(|m|m.contains_key(id)))
                 ||business_record_reference(child,id)),
         _=>false
@@ -2215,6 +2219,17 @@ mod legacy_channel_migration_tests{
             "salesChannels":[{"id":"c","name":"기존 경로","businessId":"b","platform":"B2B 접수","active":true}]},
             "orders":[],"shipping":{}})
     }
+    #[test]
+    fn retired_client_business_default_is_not_a_live_business_reference(){
+        let mut state=json!({"settings":{"businessProfiles":[{"id":"b","name":"Example"}]},
+            "clients":[{"id":"client","defaultBusinessId":"b"}],
+            "orders":[{"id":"confirmed","confirmedAt":"2026-12-05","businessId":"b"}]});
+        let row=state["settings"]["businessProfiles"][0].clone();
+        assert_eq!(business_usage_counts(&state,&row,&[]),[0,0,0,0,1]);
+        state["settings"]["defaultBusinessId"]=json!("b");
+        assert_eq!(business_usage_counts(&state,&row,&[]),[1,0,0,0,1]);
+    }
+
     #[test]
     fn migration_keeps_channel_identity_and_rejects_working_order(){
         let state=fixture();

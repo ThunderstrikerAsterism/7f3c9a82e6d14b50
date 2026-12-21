@@ -23,7 +23,6 @@ pub(crate) struct Decision {
     pub(crate) span: Option<(usize, usize)>,
     trace: Option<Vec<Value>>,
     pub(super) relation_candidates: Vec<ProductRelationCandidate>,
-    pub(super) business_tie: Vec<String>,
 }
 #[derive(Clone,Debug,PartialEq,Eq)]
 pub(super) struct ProductRelationCandidate{
@@ -1847,28 +1846,6 @@ pub(super) fn evaluate_with_profile(text:&str,hypotheses:&ProductHypotheses<'_>,
     let relation_candidates=evaluated.relation_candidates.clone();
     let ProductHypotheses{verified,aliases,color_codes,semantic,semantic_allowed,proof,branded,..}=hypotheses;
     let compatible_for=|p:&Value,color:Option<&str>|configuration_compatible(p,proof,verified,color);
-    // A business default is not independent source proof. Export an internal,
-    // complete equal-literal tie only; resolve it after record/quantity selection.
-    let business_tie=if kind=="CATEGORY"&&chosen.is_none()&&!color_conflict
-        &&evaluated.review_conflict.is_none()&&aliases.is_empty()
-        &&available.len()>1&&available.len()<=20
-        &&relation_candidates.len()==available.len()
-        &&(!hypotheses.known_brand||!branded.is_empty())
-        &&!(hypotheses.facts.bando&&available.iter().any(|e|str_field(e.p,"catalog")=="BANDOSTAND"))
-        &&available.first().is_some_and(|first|available.iter().all(|e|{
-            e.priority>=2&&e.priority==first.priority&&e.span==first.span
-                &&category_compatible_for_tie(hypotheses,e.p)
-                &&(e.priority==3||model_names(e.p).iter().any(|name|
-                    model_key(name)==model_key(&text[e.span.0..e.span.1])))
-                &&compatible_for(e.p,explicit.as_deref())
-                &&single_sale_variant(e.p,explicit.as_deref()).is_some()
-                &&relation_candidates.iter().any(|r|
-                    r.product_id==str_field(e.p,"id")&&r.span==e.span
-                        &&r.relation_status==IdentityRelationStatus::Competing&&r.configuration.is_empty())
-        }))
-    {
-        available.iter().map(|e|str_field(e.p,"id").to_owned()).collect::<Vec<_>>()
-    }else{Vec::new()};
     let mut candidate_json = HashMap::<String, Value>::new();
     for e in &available {
         let p = e.p;
@@ -1943,7 +1920,7 @@ pub(super) fn evaluate_with_profile(text:&str,hypotheses:&ProductHypotheses<'_>,
             .unwrap_or_else(|| span.map(|(a,b)| source[a..b].to_owned())
                 .unwrap_or_else(|| source.to_owned())),
         reason, candidates, alias_id: first_alias.map(|a|str_field(a,"id").to_owned()),
-        span,trace:candidate_trace,relation_candidates,business_tie,
+        span,trace:candidate_trace,relation_candidates,
     }
 }
 pub(crate) fn decision_json(decision: &Decision) -> Value {

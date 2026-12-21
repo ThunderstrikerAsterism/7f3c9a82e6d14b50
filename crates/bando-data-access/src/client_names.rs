@@ -47,12 +47,17 @@ pub fn normalize(client:&mut Value)->bool{
     true
 }
 
-/// Import/edit entrypoint: strips legacy override before any new catalog
+fn remove_obsolete_business(client:&mut Value)->bool{
+    client.as_object_mut().is_some_and(|row|row.remove("defaultBusinessId").is_some())
+}
+
+/// Import/edit entrypoint: strips legacy overrides before any new catalog
 /// value reaches the v2 writer. Existing historical order snapshots remain
 /// immutable and are never rewritten by this function.
 pub fn normalized(client:&Value)->Value{
     let mut next=client.clone();
     normalize(&mut next);
+    remove_obsolete_business(&mut next);
     next
 }
 
@@ -114,11 +119,12 @@ fn migrate_v2_inner(conn:&mut Connection,backup_base:Option<&Path>,seed_master:b
             let (id,old)=entry.map_err(|e|e.to_string())?;
             let mut client:Value=serde_json::from_str(&old).map_err(|e|e.to_string())?;
             let renamed=normalize(&mut client);
+            let removed_business=remove_obsolete_business(&mut client);
             // A restore that already rewrites a legacy displayName can seed
             // the profile atomically. Otherwise defer seeding to the next
             // backed-up master migration to preserve the restore revision.
             let seeded=(seed_master||renamed)&&seed_dispatch_sender(&mut client);
-            if seeded||renamed{
+            if seeded||renamed||removed_business{
                 let new=serde_json::to_string(&client).map_err(|e|e.to_string())?;
                 changes.push((id,old,new));
             }
@@ -196,6 +202,15 @@ mod tests{
     }
 
     #[test]
+    fn retired_client_business_does_not_return_through_edit_or_import(){
+        let prior=json!({"id":"c","defaultBusinessId":"retired","preferredAccountId":"account",
+            "tier":"retail","businessAccountIds":{"seller":"different"}});
+        let next=normalized(&prior);
+        assert!(next.get("defaultBusinessId").is_none());
+        for key in ["id","preferredAccountId","tier","businessAccountIds"]{assert_eq!(next[key],prior[key]);}
+        assert_eq!(normalized(&next),next);
+    }
+    #[test]
     fn sqlite_client_migration_is_backed_up_idempotent_and_keeps_orders(){
         let nanos=std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
@@ -222,6 +237,7 @@ mod tests{
                 "settings":{"accounts":[]}}).to_string()]).unwrap();
         let original_client=json!({
             "id":"c","name":"테스트상사","displayName":"내부상호",
+            "defaultBusinessId":"obsolete","preferredAccountId":"keep-account",
             "tier":"wholesale","address":"서울","phone":"02-1234",
             "shortNames":"기존태그","identifiers":"식별코드"
         }).to_string();
@@ -233,7 +249,7 @@ mod tests{
         let original_order=json!({
             "id":"o","clientId":"c","status":"REVIEW",
             "createdAt":"2026-11-20T00:00:00","recipients":[],
-            "clientSnapshot":{"name":"테스트상사",
+            "businessId":"frozen-business","clientSnapshot":{"defaultBusinessId":"historical","name":"테스트상사",
                 "displayName":"역사적 송장 상호"}
         }).to_string();
         conn.execute(
@@ -257,6 +273,8 @@ mod tests{
         assert_eq!(client["dispatchSenders"][0]["address"],"서울");
         assert_eq!(client["shortNames"],"기존태그, 내부상호");
         assert!(client.get("displayName").is_none());
+        assert!(client.get("defaultBusinessId").is_none());
+        assert_eq!(client["preferredAccountId"],"keep-account");
         let envelope:String=conn.query_row("SELECT payload FROM app_state WHERE id=1",
             [],|r|r.get(0)).unwrap();
         assert_eq!(serde_json::from_str::<Value>(&envelope).unwrap()["revision"],8);
@@ -282,6 +300,8 @@ mod tests{
         assert_eq!(restored["dispatchSenders"][0]["address"],"서울");
         assert_eq!(restored["shortNames"],"기존태그, 내부상호");
         assert!(restored.get("displayName").is_none());
+        assert!(restored.get("defaultBusinessId").is_none());
+        assert_eq!(restored["preferredAccountId"],"keep-account");
         let order_after:String=conn.query_row(
             "SELECT payload FROM core_orders WHERE id='o'",[],
             |r|r.get(0)

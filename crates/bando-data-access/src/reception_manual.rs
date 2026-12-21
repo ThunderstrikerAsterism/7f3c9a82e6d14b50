@@ -388,7 +388,8 @@ fn edit_fields(
         }
         if let Some(vat)=row.get("lineVatOverrides"){
             let decoded=vat.as_object().ok_or("품목 및 운임 거래 방식을 확인해 주세요.")?;
-            if decoded.keys().any(|key|!["items","freight"].contains(&key.as_str())){
+            if decoded.keys().any(|key|!["items","freight","managed"].contains(&key.as_str()))||
+                decoded.get("managed").is_some_and(|value|value.as_bool()!=Some(true)){
                 return Err("품목 및 운임 거래 방식을 확인해 주세요.".into());
             }
             let mut included=Vec::new();
@@ -403,14 +404,33 @@ fn edit_fields(
                 }
             }
             let freight=decoded.get("freight").map(|v|v.as_bool().ok_or("운임 거래 방식을 확인해 주세요.")).transpose()?;
-            for (choice,item_ids) in [(true,included),(false,separate)]{
-                let apply_freight=freight==Some(choice);
-                if !item_ids.is_empty()||apply_freight{
-                    apply_step("set_manual_delivery_option",native,keys,json!({
-                        "cell":{"recipientId":rid,"field":"lineVatIncluded"},
-                        "value":{"itemIds":item_ids,"freight":apply_freight,"included":choice},
-                        "state":state,"order":order
-                    }))?;
+            if decoded.get("managed").and_then(Value::as_bool)==Some(true){
+                // The VAT management popup saves a sparse set of explicit
+                // choices. Replay through the same Rust reducer; legacy
+                // presentation edits never opt into payable VAT on their own.
+                let mut items=serde_json::Map::new();
+                for (choice,item_ids) in [(true,included),(false,separate)]{
+                    for iid in item_ids{
+                        if items.insert(iid,json!(choice)).is_some(){
+                            return Err("품목 거래 방식을 확인해 주세요.".into());
+                        }
+                    }
+                }
+                let edit=json!({"recipientId":rid,"items":items,"freight":freight});
+                apply_step("set_manual_vat_settings",native,keys,json!({
+                    "value":{"scope":"none","recipientIds":[],"rateBps":1000,
+                        "recipientEdits":[],"lineEdits":[edit],"managedChoices":true}
+                }))?;
+            }else{
+                for (choice,item_ids) in [(true,included),(false,separate)]{
+                    let apply_freight=freight==Some(choice);
+                    if !item_ids.is_empty()||apply_freight{
+                        apply_step("set_manual_delivery_option",native,keys,json!({
+                            "cell":{"recipientId":rid,"field":"lineVatIncluded"},
+                            "value":{"itemIds":item_ids,"freight":apply_freight,"included":choice},
+                            "state":state,"order":order
+                        }))?;
+                    }
                 }
             }
         }
@@ -709,27 +729,49 @@ mod tests{
         let state=json!({"products":[{"id":"p","active":true,
             "variants":[{"id":"v","wholesale":12000}]}],
             "clients":[{"id":"c","tier":"wholesale"}],"shipping":{"epoch":1}});
-        let verified=verify_apply(
+        let submit=|m:&Value|verify_apply(
             &order,&state,&state["clients"][0],
-            &json!({"sourceRaw":"가상 발주","orderType":"AGENCY",
-                "clientId":"c","model":model,
-                "assignmentOrder":initialized["assignmentOrder"]})
-        ).unwrap();
-        let item=&verified["recipients"][0]["items"][0];
-        assert_eq!(item["quantity"],3);
-        assert_eq!(item["manualUnitPrice"],9900);
-        assert_eq!(item["unitPrice"],9900);
-        assert_eq!(verified["recipients"][0]["shippingCharges"]["FACTORY"],3000);
-        assert_eq!(verified["recipients"][0]["lineVatOverrides"],
-            json!({"items":{(iid):true},"freight":false}));
-        let quote=rules::execute("calculate_reception_quote",json!({
-            "order":verified,"state":state,"client":state["clients"][0]
-        })).unwrap();
-        assert_eq!(quote["linePrices"][0]["amount"],29700);
-        assert_eq!(quote["linePrices"][0]["vatIncluded"],true);
-        assert_eq!(quote["freightLines"][0]["vatIncluded"],false);
-        assert_eq!(quote["freightLines"][0]["appliedCharge"],6000);
-        assert_eq!(quote["totals"]["total"],35700);
+            &json!({"sourceRaw":order["raw"],"orderType":"AGENCY",
+                "clientId":"c","model":m,"assignmentOrder":initialized["assignmentOrder"]})
+        );
+        // Modern UI uses recipient scope for the freight default and
+        // saves only product choices that differ from that default.
+        let mut popup_model=model.clone();
+        popup_model["rows"][0].as_object_mut().unwrap().remove("lineVatOverrides");
+        let managed=rule("set_manual_vat_settings",json!({"model":popup_model,
+            "value":{"scope":"none","recipientIds":[],"rateBps":1000,
+                "recipientEdits":[{"recipientId":rid,"included":false}],
+                "lineEdits":[{"recipientId":rid,"items":{(iid):true}}],
+                "managedChoices":true}})).unwrap()["model"].clone();
+        for (input,managed,total,vat) in [(&model,false,35700,0),(&managed,true,38670,2970)]{
+            let verified=submit(input).unwrap();
+            let item=&verified["recipients"][0]["items"][0];
+            assert_eq!(item["quantity"],3);
+            assert_eq!(item["manualUnitPrice"],9900);
+            assert_eq!(item["unitPrice"],9900);
+            assert_eq!(verified["recipients"][0]["shippingCharges"]["FACTORY"],3000);
+            let overrides=&verified["recipients"][0]["lineVatOverrides"];
+            assert_eq!(overrides["items"][iid],true);
+            if managed{
+                assert!(overrides.get("freight").is_none());
+                assert_eq!(verified["recipients"][0]["vatOverride"],false);
+            }else{
+                assert_eq!(overrides["freight"],false);
+            }
+            assert_eq!(overrides.get("managed").and_then(Value::as_bool),managed.then_some(true));
+            let quote=rules::execute("calculate_reception_quote",json!({
+                "order":verified,"state":state,"client":state["clients"][0]
+            })).unwrap();
+            assert_eq!(quote["linePrices"][0]["amount"],29700);
+            assert_eq!(quote["linePrices"][0]["vatIncluded"],managed);
+            assert_eq!(quote["freightLines"][0]["vatIncluded"],false);
+            assert_eq!(quote["freightLines"][0]["appliedCharge"],6000);
+            assert_eq!(quote["totals"]["vat"],vat);
+            assert_eq!(quote["totals"]["total"],total);
+        }
+        let mut invalid=managed;
+        invalid["rows"][0]["lineVatOverrides"]["managed"]=json!("true");
+        assert!(submit(&invalid).is_err());
     }
     #[test]
     fn only_new_employee_ids_bypass_existing_scoped_ids(){

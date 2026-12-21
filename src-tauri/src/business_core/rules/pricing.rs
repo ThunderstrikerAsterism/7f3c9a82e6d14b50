@@ -514,6 +514,19 @@ pub(super) fn should_refresh(payload: &Value) -> Result<bool, String> {
         && !persisted)
 }
 
+/// A registered customer's active tier wins over a fixed B2B list.
+/// Special prices remain per-product, with the route as their fallback.
+pub fn effective_registered_reception_price_tier<'a>(route_tier:&'a str,b2b:bool,
+    settings:&Value,client:&'a Value)->&'a str{
+    let tier=str_field(client,"tier");
+    if b2b&&!str_field(client,"id").is_empty()&&super::price_tiers::active(settings,tier){tier}
+    else{route_tier}
+}
+
+pub fn registered_reception_uses_client_special_prices(b2b:bool,respect_special:Option<bool>,client:&Value)->bool{
+    respect_special.unwrap_or(b2b)&&!str_field(client,"id").is_empty()&&str_field(client,"tier")=="special"
+}
+
 pub(super) fn reprice_order(payload: &Value) -> Result<Value, String> {
     let mut order = req(payload, "order")?.clone();
     if has_value(field(&order, "confirmedAt")) || flag(&order, "pricesLocked") {
@@ -542,8 +555,13 @@ pub(super) fn reprice_order(payload: &Value) -> Result<Value, String> {
     let direct=super::direct_shipment_policy::enabled(&order);
     let state=field(payload,"state");
     let current=super::sales_channel_decision::current_reception_policy(state,&order,client)?;
-    if let Some(super::sales_channel_policy::PricingPolicy::RegisteredTier(id))=
-        current.as_ref().map(|p|&p.pricing){
+    use super::sales_channel_policy::{PricingPolicy,TransactionType};
+    let registered_tier=current.as_ref().and_then(|p|match &p.pricing{
+        PricingPolicy::RegisteredTier(route_tier)=>Some(effective_registered_reception_price_tier(
+            route_tier,p.transaction_type==TransactionType::B2B,&state["settings"],client)),
+        _=>None,
+    });
+    if let Some(id)=registered_tier{
         if !super::price_tiers::active(&state["settings"],id){
             return Err("등록된 가격 단계를 선택하세요.".into());
         }
@@ -563,7 +581,6 @@ pub(super) fn reprice_order(payload: &Value) -> Result<Value, String> {
                 continue;
             }
             if let Some(product) = find_by_id(products, &pid) {
-                use super::sales_channel_policy::{PricingPolicy,TransactionType};
                 let unit_price = match current.as_ref().map(|p|&p.pricing){
                     Some(PricingPolicy::ClientTier)=>resolve_unit_price(product,&vid,client)?,
                     Some(PricingPolicy::ManualQuote)=>Value::Null,
@@ -571,14 +588,14 @@ pub(super) fn reprice_order(payload: &Value) -> Result<Value, String> {
                     Some(PricingPolicy::RegisteredTier(id))=>{
                         let variant=rows(field(product,"variants")).iter().find(|v|str_field(v,"id")==vid);
                         // Restore legacy B2B special-price priority when the route has no override.
-                        let special=current.as_ref().filter(|p|
-                            p.respect_client_special_prices.unwrap_or(p.transaction_type==TransactionType::B2B))
-                            .filter(|_|!str_field(client,"id").is_empty()&&str_field(client,"tier")=="special")
+                        let special=current.as_ref().filter(|p|registered_reception_uses_client_special_prices(
+                            p.transaction_type==TransactionType::B2B,p.respect_client_special_prices,client))
                             .and_then(|_|client_special_price(variant,&vid,client))
                             .and_then(safe).filter(|n|*n>0);
+                        let tier=registered_tier.unwrap_or(id);
                         if let Some(n)=special{json!(n)}
-                        else if id=="retail"{super::direct_shipment_policy::catalog_price(product,&vid)}
-                        else{variant.and_then(|v|safe(field(v,id))).filter(|n|*n>0).map_or(Value::Null,|n|json!(n))}
+                        else if tier=="retail"{super::direct_shipment_policy::catalog_price(product,&vid)}
+                        else{variant.and_then(|v|safe(field(v,tier))).filter(|n|*n>0).map_or(Value::Null,|n|json!(n))}
                     },
                     None if direct=>super::direct_shipment_policy::catalog_price(product,&vid),
                     None=>resolve_unit_price(product,&vid,client)?,
@@ -1520,6 +1537,68 @@ mod current_channel_pricing_tests{
         assert!(quote(&state,&order,&client).unwrap()["order"]["recipients"][0]["items"][0]["unitPrice"].is_null());
     }
     #[test]
+    fn registered_b2b_route_prefers_identified_customer_tier_without_changing_route(){
+        let mut state=state();
+        let order=order();
+        let policy=&mut state["settings"]["salesChannels"][0]["policy"];
+        policy["pricing"]=json!({"kind":"REGISTERED_TIER","tierId":"wholesale"});
+        state["settings"]["priceTiers"]=json!([{"id":"price4","active":true}]);
+        state["products"][0]["variants"][0]["price4"]=json!(24000);
+        for (client,expected) in [
+            (json!({"id":"retail-customer","tier":"retail"}),35000),
+            (json!({"id":"wholesale-customer","tier":"wholesale"}),10000),
+            (json!({"id":"semi-customer","tier":"semi"}),20000),
+            (json!({"id":"custom-customer","tier":"price4"}),24000),
+            (json!({"id":"unassigned-customer"}),10000),
+            (json!({"id":"inactive-tier-customer","tier":"price5"}),10000),
+            (json!({"tier":"retail"}),10000),
+            (Value::Null,10000),
+        ]{
+            let result=quote(&state,&order,&client).unwrap();
+            let quoted=&result["order"];
+            assert_eq!(quoted["salesChannelId"],"chosen");
+            assert_eq!(quoted["orderType"],"AGENCY");
+            assert_eq!(quoted["recipients"][0]["items"][0]["unitPrice"],expected);
+            assert_eq!(quoted["recipients"][0]["items"][1]["unitPrice"],0);
+        }
+        let client=json!({"id":"retail-customer","tier":"retail"});
+        state["products"][0]["variants"][0]["retail"]=Value::Null;
+        assert!(quote(&state,&order,&client).unwrap()["order"]["recipients"][0]["items"][0]["unitPrice"].is_null());
+        state["settings"]["salesChannels"][0]["policy"]["pricing"]=json!("MANUAL_QUOTE");
+        assert!(quote(&state,&order,&client).unwrap()["order"]["recipients"][0]["items"][0]["unitPrice"].is_null());
+        let mut locked=order.clone();
+        locked["pricesLocked"]=json!(true);
+        assert_eq!(quote(&state,&locked,&client).unwrap()["order"],locked);
+    }
+
+    #[test]
+    fn agency_reception_quote_bills_customer_grade_with_same_route_and_freight(){
+        let mut state=state();
+        state["settings"]["dispatchLocations"]=json!([{"id":"FACTORY","mode":"REQUEST",
+            "active":true,"fulfillmentMethods":["PARCEL","QUICK"]}]);
+        let route=&mut state["settings"]["salesChannels"][0];
+        route["defaultDispatchLocationId"]=json!("FACTORY");
+        route["policy"]["fulfillmentMethod"]=json!("PARCEL_QUICK");
+        route["policy"]["sender"]=json!("RECOGNIZED_CLIENT");
+        route["policy"]["freight"]=json!("DELIVERY_GROUP");
+        route["policy"]["pricing"]=json!({"kind":"REGISTERED_TIER","tierId":"wholesale"});
+        state["products"][0]["origin"]=json!("FACTORY");
+        let order=json!({"id":"o","orderType":"AGENCY","salesChannelId":"chosen","businessId":"b",
+            "salesChannelSelection":"MANUAL","recipients":[{"id":"r","dispatchOrigin":"FACTORY",
+                "quickDelivery":true,"fulfillmentMethod":"QUICK","freightCode":"010",
+                "shippingCharges":{"FACTORY":3500},"items":[{"id":"i","productId":"p","variantId":"v","quantity":1}]}]});
+        for (tier,subtotal) in [("retail",35000),("wholesale",10000),("semi",20000),("",10000)]{
+            let client=json!({"id":"customer","tier":tier});
+            let result=reception_quote(&json!({"state":state,"order":order,"client":client})).unwrap();
+            assert_eq!(result["order"]["salesChannelId"],"chosen");
+            assert_eq!(result["totals"]["subtotal"],subtotal);
+            assert_eq!(result["totals"]["shipping"],3500);
+            assert_eq!(result["totals"]["vat"],0);
+            assert_eq!(result["totals"]["total"],subtotal+3500);
+        }
+    }
+
+    #[test]
     fn registered_b2b_route_uses_special_price_by_default_and_keeps_fallback(){
         let mut state=state();
         let order=order();
@@ -1531,7 +1610,7 @@ mod current_channel_pricing_tests{
             (json!({"id":"c","tier":"special","overrides":{"old-v":13000}}),13000),
             (json!({"id":"c","tier":"special","overrides":{}}),20000),
             (json!({"id":"c","tier":"special","overrides":{"v":0}}),20000),
-            (json!({"id":"c","tier":"wholesale","overrides":{"v":12345}}),20000),
+            (json!({"id":"c","tier":"wholesale","overrides":{"v":12345}}),10000),
             (Value::Null,20000)
         ]{
             let result=quote(&state,&order,&client).unwrap();

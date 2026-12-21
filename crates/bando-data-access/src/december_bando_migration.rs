@@ -5,20 +5,36 @@ use serde_json::json;
 const SOURCES:[&str;6]=["kakao","sms","phone","in_person","paper","email"];
 const METHODS:[&str;3]=["clipboard","file","direct"];
 
+/// This exception applies only to the first legacy Bando store upgrade.
+pub(super) fn omit_unlinked_mall_route(before:&Value,settings:&Value,id:&str,refs:&HashSet<String>)->bool{
+    if !first_upgrade_candidate(before,settings){return false;}
+    use crate::rules::sales_channel_policy::{LEGACY_DIRECT_ROUTE,legacy_scoped_intake_id};
+    let stand_ids=[legacy_scoped_intake_id("BANDOSTAND","AGENCY").unwrap_or_default(),
+        legacy_scoped_intake_id("BANDOSTAND","DEALER").unwrap_or_default(),
+        legacy_intake_id(LEGACY_DIRECT_ROUTE)];
+    !stand_ids.iter().any(|stand|stand.is_empty()||legacy_route_has_receipts(before,stand,refs))&&
+        !legacy_route_has_receipts(before,id,refs)&&channel_usage_counts(before,id,&[])==[0,0]
+}
+
+fn first_upgrade_candidate(before:&Value,settings:&Value)->bool{
+    let old=&before["settings"];
+    if old.get("salesChannels").is_some()||old.get("businessProfiles").is_some()||
+        old["legacySalesRoutesMigrated"]==true||legacy_bando_stand_owner(settings).is_none(){return false;}
+    let locations=dispatch_rows(settings);
+    ["FACTORY","STORE"].iter().all(|id|locations.iter().any(|row|
+        row["id"]==*id&&row["active"]!=false&&
+        crate::rules::sales_channel_policy::dispatch_supports_fulfillment(row,"PARCEL")))
+}
+
 /// Run only while creating the Bando store routes from the old directory.
 /// Never rewrite a route from a previously upgraded or explicitly configured DB.
 pub(super) fn apply_first_upgrade(before:&Value,next:&mut Value,refs:&HashSet<String>)->Result<(),String>{
     use crate::rules::sales_channel_policy::{LEGACY_DIRECT_ROUTE,legacy_scoped_intake_id,
         project_channel_location_methods,read_channel_policy,current_legacy_template_policy};
-    let old=&before["settings"];
-    if old.get("salesChannels").is_some()||old.get("businessProfiles").is_some()||
-        old["legacySalesRoutesMigrated"]==true{return Ok(());}
     let settings=&next["settings"];
+    if !first_upgrade_candidate(before,settings){return Ok(());}
     let Some(owner)=legacy_bando_stand_owner(settings)else{return Ok(());};
     let locations=dispatch_rows(settings);
-    if !["FACTORY","STORE"].iter().all(|id|locations.iter().any(|row|
-        row["id"]==*id&&row["active"]!=false&&
-        crate::rules::sales_channel_policy::dispatch_supports_fulfillment(row,"PARCEL"))){return Ok(());}
     let route_ids=[
         (legacy_scoped_intake_id("BANDOSTAND","AGENCY").unwrap_or_default(),"AGENCY","대리발송"),
         (legacy_scoped_intake_id("BANDOSTAND","DEALER").unwrap_or_default(),"DEALER","대리점 납품"),
@@ -65,18 +81,6 @@ pub(super) fn apply_first_upgrade(before:&Value,next:&mut Value,refs:&HashSet<St
         row["active"]=json!(slot=="AGENCY"||sender.is_some());
         if row["active"]==true{validate_channel_policy_refs(settings,row)?;}
     }
-    // The generic upgrade can also synthesize two BandoMall channel buttons
-    // from a catalog root. This store uses its three approved buttons. Keep
-    // the other catalog's settings and links available without advertising
-    // those generated routes in reception; never touch a referenced route.
-    for slot in ["AGENCY","DEALER"]{
-        let Some(id)=legacy_scoped_intake_id("BANDOMALL",slot)else{continue;};
-        if legacy_route_has_receipts(before,&id,refs){continue;}
-        if let Some(row)=rows.iter_mut().find(|row|row["id"]==id&&
-            row["businessId"]=="legacy-intake:business:BANDOMALL"){
-            row["showInReception"]=json!(false);
-        }
-    }
     next["settings"]["salesChannels"]=json!(rows);
     Ok(())
 }
@@ -112,11 +116,43 @@ mod tests {
                 {"id":"other","bank":"하나은행","number":"789000","holder":"테스트"}],
             "defaultAccountId":"old","brandAccounts":{"BANDOSTAND":"old"}},
             "products":[{"id":"p","catalog":"BANDOSTAND","modelKey":"X","name":"테스트","active":true,"origin":"FACTORY","categories":[],"variants":[]}],
-            "clients":[{"id":"c","accountId":"old"}],
+            "clients":[{"id":"c","preferredAccountId":"other","payment":"POSTPAID"}],
             "orders":[{"id":"closed","senderSnapshot":{"address":"보존 주소"}}],"shipping":{}});
         if ambiguous{old["settings"]["brandAccounts"]["BANDOMALL"]=json!("other");}
         repair_legacy_location_capabilities(&mut old).unwrap();
         old
+    }
+
+    #[test]
+    fn december_bando_upgrade_does_not_create_unused_mall_routes(){
+        let mut old=fixture(true);
+        // The legacy deployment seed has the mall category even with zero mall products.
+        old["categories"]=json!([{"id":"catalog-root:BANDOMALL","name":"Mall","parentId":null}]);
+        let next=prepare_legacy_sales_routes(&old).unwrap().unwrap();
+        let settings=&next["settings"];
+        let routes=dispatch_list(&settings["salesChannels"]);
+        assert_eq!(routes.len(),3,"{routes:?}");
+        assert!(routes.iter().all(|row|!dispatch_text(row,"id").contains("BANDOMALL")));
+        assert!(dispatch_list(&settings["businessProfiles"]).iter().any(|r|r["legacyCatalogKey"]=="BANDOMALL"));
+        assert_eq!(settings["brandAccounts"],old["settings"]["brandAccounts"]);
+        assert_eq!(settings["accounts"],old["settings"]["accounts"]);
+        assert_eq!(next["categories"],old["categories"]);
+        assert_eq!(next["orders"],old["orders"]);
+        assert!(pending_account_route(settings).is_some());
+        assert!(prepare_legacy_sales_routes(&next).unwrap().is_none());
+    }
+
+    #[test]
+    fn december_bando_upgrade_does_not_drop_explicit_mall_links(){
+        let mut old=fixture(true);
+        old["categories"]=json!([{"id":"catalog-root:BANDOMALL","name":"Mall","parentId":null}]);
+        let mall="legacy-intake:BANDOMALL:AGENCY";
+        old["products"][0]["salesChannelIds"]=json!([mall]);
+        let next=prepare_legacy_sales_routes(&old).unwrap().unwrap();
+        let routes=dispatch_list(&next["settings"]["salesChannels"]);
+        assert!(routes.iter().any(|row|row["id"]==mall));
+        assert!(!routes.iter().any(|row|row["id"]=="legacy-intake:BANDOMALL:DEALER"));
+        assert_eq!(next["products"][0],old["products"][0]);
     }
 
     #[test]

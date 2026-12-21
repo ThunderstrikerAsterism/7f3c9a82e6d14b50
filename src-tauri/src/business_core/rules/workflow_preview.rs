@@ -476,3 +476,90 @@ mod workflow_performance_benchmark{
         }
     }
 }
+
+#[cfg(test)]
+mod b2b_trade_terms_tests{
+    use super::*;
+
+    fn state(payment:&str,preferred:&str)->Value{
+        json!({
+            "settings":{
+                "accounts":[
+                    {"id":"route-account","bank":"Route Bank","number":"100","holder":"Route Holder"},
+                    {"id":"client-account","bank":"Client Bank","number":"200","holder":"Client Holder"},
+                    {"id":"tax-account","bank":"Tax Bank","number":"300","holder":"Tax Holder"}
+                ],
+                "businessProfiles":[{"id":"b","name":"Seller","active":true,"accountId":"tax-account"}],
+                "dispatchLocations":[{"id":"FACTORY","name":"Factory","mode":"REQUEST",
+                    "active":true,"fulfillmentMethods":["PARCEL","QUICK"]}],
+                "salesChannels":[{"id":"route","businessId":"b","name":"Agency","platform":"order_document",
+                    "active":true,"accountId":"route-account","defaultDispatchLocationId":"FACTORY",
+                    "policy":{"version":2,"transactionType":"B2B","fulfillmentMethod":"PARCEL_QUICK",
+                        "pricing":{"kind":"REGISTERED_TIER","tierId":"wholesale"},
+                        "sender":"RECOGNIZED_CLIENT","freight":"DELIVERY_GROUP",
+                        "vat":{"enabled":false,"rateBps":1000}}}]
+            },
+            "clients":[{"id":"c","name":"Client","tier":"wholesale",
+                "phone":"02-1234-5678","payment":payment,"preferredAccountId":preferred}],
+            "products":[{"id":"p","name":"Product","active":true,"origin":"FACTORY",
+                "variants":[{"id":"v","wholesale":10000,"retail":13000}]}],
+            "shipping":{"epoch":1},
+            "orders":[{"id":"o","orderType":"AGENCY","clientId":"c",
+                "salesChannelId":"route","salesChannelSelection":"MANUAL","businessId":"b",
+                "raw":"Product 1","receptionVersion":1,"freightCode":"010",
+                "recipients":[{"id":"r","name":"Receiver","address":"서울특별시 중구 세종대로 110",
+                    "phone":"010-1234-5678","dispatchOrigin":"FACTORY","quickDelivery":true,
+                    "fulfillmentMethod":"QUICK","freightCode":"010","shippingCharges":{"FACTORY":3000},
+                    "items":[{"id":"i","name":"Product","origin":"FACTORY","productId":"p",
+                        "variantId":"v","quantity":1,"quantityConfirmed":true}]}]}],
+            "workflow":{"groups":[{"id":"g","dealerId":"c","notices":[],"needsNotice":false}],
+                "shipments":[{"id":"s","groupId":"g","orderId":"o","recipientId":"r","step":0,
+                    "charges":{"FACTORY":3000},"completedAt":{},"transferred":false}],
+                "events":[],"confirmations":[],"payments":[],"queue":[]}
+        })
+    }
+    fn advance(state:&Value,step:i64)->Result<Value,String>{
+        workflow::apply(&json!({"state":state,"action":"advance_group","groupId":"g",
+            "eventId":format!("event-{step}"),"noticeId":"notice-1",
+            "paymentMessage":"Synthetic bank notice","now":"2026-12-21T01:00:00Z"}))
+            .map(|result|result["state"].clone())
+    }
+
+    #[test]
+    fn current_agency_receipt_freezes_client_payment_and_uses_preferred_bank_in_notice(){
+        for (payment,preferred,expected) in [
+            ("POSTPAID","client-account","client-account"),
+            ("PREPAID","","route-account"),
+        ]{
+            let mut state=state(payment,preferred);
+            let quote=super::super::execute("calculate_reception_quote",json!({
+                "state":state,"order":state["orders"][0],"client":state["clients"][0]
+            })).unwrap();
+            state["orders"][0]=quote["order"].clone();
+            assert_eq!(quote["totals"]["total"],13000);
+            assert_eq!(super::super::workflow_issues::payment_copy_basis(&state,"g").unwrap()["account"]["id"],expected);
+
+            state=advance(&state,1).unwrap();
+            assert_eq!(state["orders"][0]["clientSnapshot"]["payment"],payment);
+            assert_eq!(state["orders"][0]["clientSnapshot"]["preferredAccountId"],preferred);
+            assert_eq!(state["orders"][0]["confirmationSnapshot"]["salesChannelTerms"]["transactionType"],"B2B");
+            state["clients"][0]["payment"]=json!(if payment=="POSTPAID" {"PREPAID"}else{"POSTPAID"});
+            state["clients"][0]["preferredAccountId"]=json!("tax-account");
+            assert_eq!(super::super::workflow_issues::payment_copy_basis(&state,"g").unwrap()["account"]["id"],expected);
+
+            state=advance(&state,2).unwrap();
+            state=advance(&state,3).unwrap();
+            let notice=&state["workflow"]["groups"][0]["notices"][0];
+            assert_eq!(notice["account"]["id"],expected);
+            assert_eq!(notice["total"],13000);
+            let projection=project(&json!({"state":state})).unwrap();
+            if payment=="POSTPAID"{
+                assert_eq!(projection["groups"][0]["stage4Action"],"POSTPAID");
+                assert_eq!(advance(&state,4).unwrap()["workflow"]["shipments"][0]["step"],4);
+            }else{
+                assert!(projection["groups"][0]["stage4Action"].is_null());
+                assert!(advance(&state,4).is_err());
+            }
+        }
+    }
+}

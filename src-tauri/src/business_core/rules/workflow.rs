@@ -258,12 +258,12 @@ pub fn resolve_reception_sales_channel(state:&Value,order:&mut Value,client:&Val
 
 /// Keep directory-backed orders independent of legacy catalog account policy.
 pub(crate) fn directory_context<'a>(
-    state:&'a Value,order:&Value,client:&Value
+    state:&'a Value,order:&Value,_client:&Value
 )->Option<(Option<&'a Value>,Option<&'a Value>)>{
-    directory_context_with_draft_lock(state,order,client,false)
+    directory_context_with_draft_lock(state,order,false)
 }
 fn directory_context_with_draft_lock<'a>(
-    state:&'a Value,order:&Value,client:&Value,allow_locked_draft:bool
+    state:&'a Value,order:&Value,allow_locked_draft:bool
 )->Option<(Option<&'a Value>,Option<&'a Value>)>{
     let settings=field(state,"settings");
     let channel_id=str_field(order,"salesChannelId");
@@ -281,8 +281,7 @@ fn directory_context_with_draft_lock<'a>(
         }else if has_value(field(order,"confirmedAt"))||(!allow_locked_draft&&flag(order,"pricesLocked")){
             ""
         }else{
-            let preferred=str_field(client,"defaultBusinessId");
-            if preferred.is_empty(){str_field(settings,"defaultBusinessId")}else{preferred}
+            str_field(settings,"defaultBusinessId")
         };
     if business_id.is_empty()&&channel_id.is_empty(){return None;}
     let business=if business_id.is_empty(){None}
@@ -292,14 +291,14 @@ fn directory_context_with_draft_lock<'a>(
 
 /// Freeze the selected business before first confirmation, so a later
 /// default change or legacy account fallback cannot reassign the order.
-pub(crate) fn capture_order_directory(state:&Value,order:&mut Value,client:&Value)->Result<(),String>{
+pub(crate) fn capture_order_directory(state:&Value,order:&mut Value,_client:&Value)->Result<(),String>{
     // This helper runs only on a new/working order, including a repriced
     // draft whose prices have already been locked. Do not treat it as legacy.
     if !has_value(field(order,"confirmedAt"))&&!order.is_object(){
         // Preserve the original malformed-order error from the setter.
         return set(order,"pricesLocked",json!(false));
     }
-    let Some((business,channel))=directory_context_with_draft_lock(state,order,client,true)else{
+    let Some((business,channel))=directory_context_with_draft_lock(state,order,true)else{
         if !has_value(field(order,"confirmedAt")){
             order.as_object_mut().ok_or("주문 형식 오류")?.remove("businessName");
         }
@@ -1058,6 +1057,7 @@ pub(super) fn apply(payload:&Value)->Result<Value,String> {
                 // First confirmation and validation use the same projection.
                 // The caller cannot supply a separate sender decision.
                 let mut selected_order=state["orders"][oi].clone();
+                if let Some(row)=client.as_object_mut(){row.remove("defaultBusinessId");}
                 capture_order_directory(&state,&mut selected_order,&client)?;
                 if str_field(&selected_order,"orderType")=="RETAIL"{
                     if let Some(company)=super::reconciliation::directory_company_party(&state,&selected_order){
@@ -2801,6 +2801,23 @@ fn current_payment_stage_uses_existing_allocations_not_legacy_flags(){
 #[cfg(test)]
 mod v4_directory_account_tests{
     use super::*;
+
+    #[test]
+    fn legacy_client_default_is_ignored_but_explicit_order_history_is_retained(){
+        let state=json!({"settings":{"defaultBusinessId":"program",
+            "businessProfiles":[{"id":"program","name":"program"},{"id":"obsolete","name":"old"}],
+            "salesChannels":[{"id":"selected","businessId":"program"}]}});
+        let client=json!({"id":"c","defaultBusinessId":"obsolete","preferredAccountId":"a"});
+        let mut open=json!({"orderType":"AGENCY"});
+        assert!(capture_order_directory(&state,&mut open,&client).is_ok());
+        assert_eq!(open["businessId"],"program");
+        let mut no_program=state.clone();
+        no_program["settings"].as_object_mut().unwrap().remove("defaultBusinessId");
+        let no_link=json!({"orderType":"AGENCY"});
+        assert!(directory_context(&no_program,&no_link,&client).is_none());
+        let old=json!({"businessId":"obsolete","businessName":"frozen","confirmedAt":"2026-12-05"});
+        assert_eq!(directory_business_name(&state,&old,&client),Some("frozen"));
+    }
 
     #[test]
     fn detached_paths_admit_orders_and_resolve_explicit_accounts(){
