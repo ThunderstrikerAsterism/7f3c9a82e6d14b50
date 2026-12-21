@@ -340,7 +340,7 @@ fn numbered_address_terms(base:&str)->bool{
 struct Query{
     base:String,detail:String,terms:Vec<String>,number:Option<String>,
     number_parts:Option<(u32,u32)>,level:Option<String>,
-    postal:bool,confirmed_road:Option<String>,
+    postal:bool,postcode_hint:Option<String>,confirmed_road:Option<String>,
     joined_regions:BTreeSet<String>,
 }
 impl Query{
@@ -443,7 +443,7 @@ impl Query{
         terms.sort();terms.dedup();
         let number_parts=numbers.pop();
         let number=number_parts.map(|(main,sub)|numbered(main,sub));
-        Ok(Self{base:base.to_owned(),detail:detail.to_owned(),terms,number,number_parts,level,postal,confirmed_road:None,joined_regions:BTreeSet::new()})
+        Ok(Self{base:base.to_owned(),detail:detail.to_owned(),terms,number,number_parts,level,postal,postcode_hint:None,confirmed_road:None,joined_regions:BTreeSet::new()})
     }
 }
 #[derive(Clone,Eq,PartialEq,Ord,PartialOrd)]
@@ -685,6 +685,7 @@ fn number_matches(c:&Candidate,q:&Query)->(bool,bool){
 }
 fn rank(c:&Candidate,q:&Query,exact_keys:&BTreeSet<String>,base_key:&str)->Option<u8>{
     if q.postal{return (c.postcode==q.base).then_some(2)}
+    if q.postcode_hint.as_deref().is_some_and(|code|code!=c.postcode){return None}
     // An official road join is a condition on every result, including exact
     // address spellings. A lot spelling alone cannot establish that road.
     let confirmed_numbers=if let Some(confirmed)=q.confirmed_road.as_deref(){
@@ -768,7 +769,8 @@ fn candidate_name(c:&Candidate,source:Source)->String{
         Source::Building=>&c.building,Source::Postcode=>""})
 }
 fn expanded_rank(c:&Candidate,q:&Query,source:Source,index:usize,near:bool)->Option<u8>{
-    if q.joined_regions.contains(&q.terms[index]){return None}
+    if q.joined_regions.contains(&q.terms[index])||
+        q.postcode_hint.as_deref().is_some_and(|code|code!=c.postcode){return None}
     let score=if near{6}else{5};
     // The name has already passed the partial or edit-distance check.
     let road=source==Source::Road;
@@ -1031,19 +1033,19 @@ fn building_conflict(tx:&Transaction<'_>,base:&str)->Result<bool,String>{
     }
     Ok(false)
 }
-fn collect_building_literal(tx:&Transaction<'_>,base:&str,
+fn collect_building_literal(tx:&Transaction<'_>,base:&str,postcode:Option<&str>,
     ranked:&mut BTreeMap<AddressKey,(u8,Candidate)>,refine:&mut bool)->Result<(),String>{
     let (found,limited)=exact_buildings(tx,base)?;
     if limited{*refine=true;return Ok(())}
     for c in found{
-        if !c.road.is_empty(){
+        if !c.road.is_empty()&&postcode.is_none_or(|code|code==c.postcode){
             if !merge_ranked(ranked,3,c){*refine=true;break}
         }
     }
     Ok(())
 }
 
-fn collect(tx:&Transaction<'_>,q:Option<&Query>,literal:Option<&str>)->Result<(Vec<(u8,Candidate)>,bool),String>{
+fn collect(tx:&Transaction<'_>,q:Option<&Query>,literal:Option<&str>,postcode:Option<&str>)->Result<(Vec<(u8,Candidate)>,bool),String>{
     let mut ranked=BTreeMap::<AddressKey,(u8,Candidate)>::new();
     let mut refine=false;
     if let Some(q)=q{
@@ -1146,7 +1148,7 @@ fn collect(tx:&Transaction<'_>,q:Option<&Query>,literal:Option<&str>)->Result<(V
     }
     if ranked.is_empty()&&!search.refine{
         if let Some(base)=literal{
-            collect_building_literal(tx,base,&mut ranked,&mut search.refine)?;
+            collect_building_literal(tx,base,postcode,&mut ranked,&mut search.refine)?;
         }
     }
     let mut work=0;
@@ -1158,7 +1160,7 @@ fn collect(tx:&Transaction<'_>,q:Option<&Query>,literal:Option<&str>)->Result<(V
     }
     refine=search.refine;
     }else if let Some(base)=literal{
-        collect_building_literal(tx,base,&mut ranked,&mut refine)?;
+        collect_building_literal(tx,base,postcode,&mut ranked,&mut refine)?;
     }
     let mut out=ranked.into_values().collect::<Vec<_>>();
     out.sort_by(|(ar,a),(br,b)| (ar,&a.province,&a.district,a.road_name(),a.id.3,a.id.4,&a.id)
@@ -1236,16 +1238,40 @@ fn search_snapshot(tx:&Transaction<'_>)->Result<(String,String),String>{
     Ok((date,chain))
 }
 
+// A leading five-digit marker is separate from the building or lot number.
+fn split_search_postcode(raw:&str)->(Option<&str>,&str){
+    let input=raw.trim_start();
+    let marker=match input.as_bytes().first(){
+        Some(b'(')=>input[1..].split_once(')'),
+        Some(b'[')=>input[1..].split_once(']'),
+        _=>input.split_once(char::is_whitespace),
+    };
+    if let Some((code,rest))=marker{
+        let rest=rest.trim_start();
+        if code.len()==5&&digits(code)&&rest.chars().next().is_some_and(char::is_alphabetic){
+            return (Some(code),rest);
+        }
+    }
+    (None,raw)
+}
+
 /// Called by the shared chooser's existing read-job mechanism, not paint.
 pub(crate) fn search(raw:&str)->Result<SearchResult,String>{
-    let (original,joins,literal)=Query::parse(raw)?;
     let mut conn=open_read()?;
     let tx=conn.transaction().map_err(db_error)?;
-    let (data_date,archive_chain)=search_snapshot(&tx)?;
-    let resolved=match joins{Some(joins)=>joins.resolve(&tx,&original)?,None=>None};
+    search_in_snapshot(&tx,raw)
+}
+pub(super) fn search_in_snapshot(tx:&Transaction<'_>,raw:&str)->Result<SearchResult,String>{
+    if raw.chars().count()>160||raw.chars().any(char::is_control){
+        return Err("검색어를 확인하세요.".into());
+    }
+    let (postcode,input)=split_search_postcode(raw);
+    let (original,joins,literal)=Query::parse(input)?;
+    let (data_date,archive_chain)=search_snapshot(tx)?;
+    let resolved=match joins{Some(joins)=>joins.resolve(tx,&original)?,None=>None};
     let parsed=match resolved{Some(q)=>Ok(q),None=>original};
     let (q,failed_literal)=match parsed{
-        Ok(q)=>(Some(q),None),
+        Ok(mut q)=>{q.postcode_hint=postcode.map(str::to_owned);(Some(q),None)},
         Err(ParseFailure::MultipleNumbers) if literal.is_some()=>(None,literal),
         Err(e)=>return Err(e.message()),
     };
@@ -1255,7 +1281,7 @@ pub(crate) fn search(raw:&str)->Result<SearchResult,String>{
             !(q.number_parts.is_some()&&q.terms.iter().any(|t|road_word(t)||lot_word(t)||region_word(t)));
         (permitted&&building_literal(&q.base,&q.detail)).then_some(q.base.as_str())
     }else{failed_literal.as_deref()};
-    let (mut rows,refine)=collect(&tx,q.as_ref(),literal)?;
+    let (mut rows,refine)=collect(tx,q.as_ref(),literal,postcode)?;
     if q.is_none()&&rows.is_empty()&&!refine{return Err(ParseFailure::MultipleNumbers.message())}
     // Keep the existing scope limitation: a short fragment with no hit
     // is not proof that no address exists.
@@ -1263,7 +1289,7 @@ pub(crate) fn search(raw:&str)->Result<SearchResult,String>{
     // The chooser previously discarded rows without an official road.
     rows.retain(|(_,c)|!c.road.is_empty());
     let (detail_address,detail_pending)=match q.as_ref(){
-        Some(q)=>resolve_detail(&tx,raw,q,&rows,refine)?,
+        Some(q)=>resolve_detail(tx,input,q,&rows,refine)?,
         None=>(String::new(),false),
     };
     Ok(SearchResult{rows,data_date,archive_chain,detail_address,detail_pending,refine})

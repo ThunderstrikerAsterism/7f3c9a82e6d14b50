@@ -1269,6 +1269,44 @@ mod fragment_tests{
     use super::*;
 
     #[test]
+    fn delivery_address_search_separates_leading_postcode_from_building_number(){
+        let mut db=Connection::open_in_memory().unwrap();
+        db.execute_batch(SCHEMA).unwrap();
+        let tx=db.transaction().unwrap();
+        set_meta(&tx,"date","20261220").unwrap();
+        set_meta(&tx,"archiveChain","fixture").unwrap();
+        tx.execute("INSERT INTO addresses VALUES('sample','road',0,51,0,
+            '인천광역시 남동구 구월말로 51','인천광역시 남동구 구월동 1259-15',
+            '21534','legal','인천광역시','남동구','구월동','','늘사랑교회',1)",[]).unwrap();
+        ensure_search_indexes(&tx).unwrap();
+        crate::address_search::install_indexes(&tx).unwrap();
+        for raw in ["인천 남동구 구월말로 51","(21534) 인천 남동구 구월말로 51",
+            "[21534]인천 남동구 구월말로 51","21534 인천 남동구 구월말로 51","21534"]{
+            let result=crate::address_search::search_in_snapshot(&tx,raw).unwrap();
+            assert_eq!(result.rows.len(),1,"{raw}");
+            let selected=result.rows[0].1.json(result.rows[0].0);
+            assert_eq!(selected["postcode"],"21534","{raw}: {selected}");
+        }
+        let wrong=crate::address_search::search_in_snapshot(&tx,"(00001) 인천 남동구 구월말로 51").unwrap();
+        assert!(wrong.rows.is_empty());
+        let detail=crate::address_search::search_in_snapshot(&tx,"(21534) 인천 남동구 구월말로 51 202호").unwrap();
+        assert_eq!(detail.detail_address,"202호");
+    }
+
+    #[test]
+    fn delivery_address_analysis_separates_reported_postcode_and_office_detail(){
+        let base="인천 남동구 구월말로 51";
+        for prefix in ["","(21534) "] {
+            let raw=format!("수령자: 김가상\n휴대전화: 010-0000-0000\n주소: {prefix}{base} 늘사랑교회 늘사랑교회 사무실");
+            let out=crate::gateway::analyze_learning_for_test(&raw,&json!({"products":[],"aliases":[],"clients":[]})).unwrap();
+            let row=&out["recipients"][0];
+            assert_eq!(row["address"],format!("{base} 늘사랑교회 늘사랑교회 사무실"),"{row}");
+            if !prefix.is_empty(){assert_eq!(row["postcode"],"21534","{row}");}
+            assert_eq!(recognized_base(row).map(|(b,_)|b),Some(base),"{row}");
+        }
+    }
+
+    #[test]
     fn address_fragment_recognizer_keeps_source_and_only_suggests_directory_rows(){
         let original="경기도 의정부시 민락동 한빛아파트4단지I-PARK 410동 804호";
         let raw=format!("수령자: 김가상\n휴대전화 : 010-0000-0000\n주소 : (11806) {original}");
