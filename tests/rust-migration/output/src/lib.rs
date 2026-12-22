@@ -620,6 +620,77 @@ mod tests {
         assert_eq!(next["unallocatedCash"],0);
     }
     #[test]
+    fn operational_sales_channel_filter_connects_history_and_daily_cash(){
+        let mut s=operational_history_fixture();
+        // Same client/day, distinct frozen routes. A modern order must win
+        // over a stale migration link; a legacy order uses its migrated link.
+        s["orders"][0]["salesChannelId"]=json!("agency");
+        s["settings"]=json!({"salesChannels":[{"id":"agency"},{"id":"dealer"}],
+            "decemberBandoHistoricalOrderChannels":{"o1":"dealer","o2":"dealer"}});
+        let mut second=s["orders"][0].clone();
+        second.as_object_mut().unwrap().remove("salesChannelId");
+        second["id"]=json!("o2");
+        second["recipients"][0]["id"]=json!("r2");
+        second["recipients"][0]["items"][0]["id"]=json!("i2");
+        second["recipients"][0]["items"][0]["quantity"]=json!(1);
+        second["shippingFee"]=json!(2000);
+        second["vatAmount"]=json!(5200);
+        s["orders"].as_array_mut().unwrap().push(second);
+        s["workflow"]["groups"].as_array_mut().unwrap().push(json!({"id":"g2"}));
+        s["workflow"]["shipments"].as_array_mut().unwrap().push(json!({
+            "id":"s2","orderId":"o2","recipientId":"r2","groupId":"g2",
+            "transferred":true,"actualFreight":{"FACTORY":1500}}));
+        s["workflow"]["queue"].as_array_mut().unwrap().push(json!({
+            "shipmentId":"s2","origin":"FACTORY","status":"EXPORTED",
+            "snapshot":{"subtotal":50000,"shipping":2000,"vat":5200,"total":57200}}));
+        s["workflow"]["payments"]=json!([{"id":"bank","paidAt":"2026-11-14T01:00:00Z",
+            "dealerId":"c1","amount":50000,"allocations":[
+                {"shipmentId":"s1","amount":20000},{"shipmentId":"s2","amount":15000}]}]);
+        let original=s.clone();
+        let date="2026-11-14";
+        for (channel,ids,billed,cost,cash,unallocated) in [
+            (json!(null),vec!["o1","o2"],170500,4000,50000,json!(15000)),
+            (json!("agency"),vec!["o1"],113300,2500,20000,Value::Null),
+            (json!("dealer"),vec!["o2"],57200,1500,15000,Value::Null),
+            (json!("absent"),vec![],0,0,0,Value::Null),
+        ]{
+            let scope=json!({"salesChannelId":channel});
+            let expected=json!(ids);
+            let history_ids=|h:&Value|{
+                let mut ids=h.as_array().unwrap().iter().map(|r|r["order"]["id"].as_str().unwrap()).collect::<Vec<_>>();
+                ids.sort_unstable();json!(ids)
+            };
+            // Both history date modes receive the same scope as the UI.
+            for basis in ["RECEPTION","PAYMENT"]{
+                let view=super::rules::execute("list_order_history_view",json!({"state":&s,
+                    "query":"","dateFrom":date,"dateTo":date,"dateBasis":basis,
+                    "businessScope":&scope,"trackingOrder":[]})).unwrap();
+                assert_eq!(history_ids(&view),expected,"{channel} {basis}");
+            }
+            let history=super::rules::execute("list_order_history",json!({"state":&s,
+                "query":"","date":date,"businessScope":&scope})).unwrap();
+            assert_eq!(history_ids(&history),expected);
+            let report=output::execute("prepare_settlement",json!({"state":&s,"date":date,
+                "businessScope":&scope,"historyRows":history})).unwrap();
+            let mut report_ids=report["orderRows"].as_array().unwrap().iter()
+                .map(|r|r["orderId"].as_str().unwrap()).collect::<Vec<_>>();
+            report_ids.sort_unstable();
+            assert_eq!(json!(report_ids),expected);
+            assert_eq!(report["billedKnown"],billed);
+            assert_eq!(report["actualFreightKnown"],cost);
+            assert_eq!(report["paidCash"],cash);
+            assert_eq!(report["unallocatedCash"],unallocated);
+            assert_eq!(report["paymentRows"].as_array().unwrap().len(),usize::from(cash>0));
+            if cash>0{assert_eq!(report["paymentRows"][0]["amount"],cash);}
+            // The output boundary also rejects unrelated rows if a caller
+            // supplies the unfiltered history rather than its scoped view.
+            let unfiltered=output::execute("prepare_settlement",json!({"state":&s,"date":date,
+                "businessScope":&scope,"historyRows":operational_history(&s,date)})).unwrap();
+            assert_eq!(report,unfiltered);
+        }
+        assert_eq!(s,original);
+    }
+    #[test]
     fn operational_settlement_approval_and_legacy_paid_flag_are_not_cash(){
         let mut s=operational_history_fixture();
         s["orders"][0]["paid"]=json!(true);
