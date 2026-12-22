@@ -2911,6 +2911,78 @@ fn native_catalog_group_rename_preserves_confirmed_order_and_billing(){
     assert_eq!(history(&restored),prior_history);
 }
 
+/// A product management bulk edit must reach a freshly quoted order, not
+/// retroactively change the previously confirmed shipment.
+#[test]
+fn native_product_dispatch_assignment_reaches_new_receipt_and_preserves_history(){
+    let (isolated,mut conn)=IsolatedDatabase::open();
+    let mut base=stage_three(&get_snapshot(&conn).unwrap(),"POSTPAID");
+    base["products"][0]["origin"]=json!("FACTORY");
+    base["products"][0]["variants"][0]["wholesale"]=json!(30000);
+    base["settings"]["dispatchLocations"]=json!([
+        {"id":"FACTORY","name":"공장","active":true,"mode":"REQUEST","fulfillmentMethods":["PARCEL"]},
+        {"id":"STORE","name":"매장","active":true,"mode":"DIRECT","fulfillmentMethods":["PARCEL"]}
+    ]);
+    // Existing order stays with its historical route. The new route
+    // permits either location and defaults to the factory.
+    base["settings"]["salesChannels"].as_array_mut().unwrap().push(json!({
+        "id":"channel:dispatch-test","name":"합성 출고지 경로","platform":"발주서 접수","active":true,
+        "businessId":"business:synthetic","defaultDispatchLocationId":"FACTORY",
+        "dispatchLocationIds":["FACTORY","STORE"],"accountId":"synthetic-account",
+        "policy":{"version":2,"transactionType":"B2B","fulfillmentMethods":["PARCEL"],
+            "pricing":"CLIENT_TIER","sender":"RECOGNIZED_CLIENT","freight":"DELIVERY_GROUP",
+            "vat":{"enabled":false,"rateBps":1000}}
+    }));
+    let mut saved=write_snapshot(&mut conn,base,0,true).unwrap();
+    let initial=saved.clone();
+    let product=&initial["products"][0];
+    let client=&initial["clients"][0];
+    let draft=json!({"id":"order:new-dispatch","orderType":"AGENCY","salesChannelId":"channel:dispatch-test",
+        "businessId":"business:synthetic","salesChannelSelection":"MANUAL","clientId":client["id"],
+        "recipients":[{"id":"recipient:new-dispatch","name":"합성 수취인",
+            "address":"서울특별시 강남구 테헤란로 123","freightCode":"010",
+            "shippingCharges":{"FACTORY":3000,"STORE":2500},
+            "items":[{"id":"item:new-dispatch","productId":product["id"],"variantId":product["variants"][0]["id"],
+                "quantity":1,"quantityConfirmed":true}]}]});
+    let quote=|state:&Value,order:&Value,origin:&str,charge:i64|{
+        let q=rust("calculate_reception_quote",json!({"state":state,"order":order,"client":client})).unwrap();
+        assert_eq!(q["order"]["recipients"][0]["dispatchOrigin"],origin);
+        assert_eq!(q["order"]["recipients"][0]["items"][0]["origin"],origin);
+        assert_eq!(q["freightLines"].as_array().unwrap().len(),1);
+        assert_eq!(q["freightLines"][0]["origin"],origin);
+        assert_eq!(q["freightLines"][0]["appliedCharge"],charge);
+        assert_eq!(q["totals"]["subtotal"],30000);
+        assert_eq!(q["totals"]["total"],30000+charge);
+    };
+    quote(&saved,&draft,"FACTORY",3000);
+    for (from,to,effective,charge) in [("FACTORY","STORE","STORE",2500),("STORE","","FACTORY",3000)]{
+        let req=json!({"expectedRevision":saved["revision"],"action":"change_product_dispatch_location","data":{
+            "dispatchLocationId":to,"products":[{"productId":product["id"],"expectedOrigin":from}]
+        }});
+        let reply=bando_data_access::patch_product_v2(&mut conn,&req).expect("product management bulk save");
+        assert_eq!(reply["productDispatchLocationResult"]["changed"],1);
+        saved=get_snapshot(&conn).unwrap();
+        assert_eq!(saved["products"][0]["origin"],to);
+        assert_eq!(saved["products"][0]["variants"],product["variants"]);
+        for field in ["orders","workflow","shipping","clients","settings"]{
+            assert_eq!(saved[field],initial[field],"{field} must remain unchanged");
+        }
+        quote(&saved,&draft,effective,charge);
+        if to=="STORE"{
+            // A manual shipment selection is not silently overwritten by
+            // the product default. Only new automatic orders follow it.
+            let mut manual=draft.clone();
+            manual["recipients"][0]["dispatchOrigin"]=json!("FACTORY");
+            manual["recipients"][0]["dispatchOriginSource"]=json!("MANUAL");
+            quote(&saved,&manual,"FACTORY",3000);
+        }
+        drop(conn);
+        conn=initialize_database(&isolated.root.join("state.sqlite")).unwrap();
+        assert_eq!(get_snapshot(&conn).unwrap(),saved);
+        quote(&get_snapshot(&conn).unwrap(),&draft,effective,charge);
+    }
+}
+
 /// Alias UI -> shared Rust patch_product_v2 -> original catalog_clients::save_alias
 /// -> revision-checked SQLite writer. No fake backend or operating DB mutation.
 #[test]
