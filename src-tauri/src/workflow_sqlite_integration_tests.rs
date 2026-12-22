@@ -1409,15 +1409,20 @@ fn current_sales_channel_receipts_commit_and_reopen_through_existing_lifecycle()
 // Reuse the existing full native SQLite lifecycle rather than construct a
 // separate persistence engine or duplicate the legacy workflow assertions.
 fn receipt_lifecycle_sqlite(transaction:Option<&str>,method:&str,dealer_delivery:bool,external_payment:bool){
-    receipt_lifecycle_with_freight_terms(transaction,method,dealer_delivery,external_payment,false);
+    receipt_lifecycle_with_freight_terms(transaction,method,dealer_delivery,external_payment,false,false);
 }
 
 #[test]
 fn native_client_freight_waiver_preserves_factory_cost_through_settlement(){
-    receipt_lifecycle_with_freight_terms(Some("B2B"),"PARCEL",false,false,true);
+    receipt_lifecycle_with_freight_terms(Some("B2B"),"PARCEL",false,false,true,false);
 }
 
-fn receipt_lifecycle_with_freight_terms(transaction:Option<&str>,method:&str,dealer_delivery:bool,external_payment:bool,waived:bool){
+#[test]
+fn native_corrected_official_address_reaches_factory_export_and_reopen(){
+    receipt_lifecycle_with_freight_terms(Some("B2B"),"PARCEL",false,false,false,true);
+}
+
+fn receipt_lifecycle_with_freight_terms(transaction:Option<&str>,method:&str,dealer_delivery:bool,external_payment:bool,waived:bool,correct_address:bool){
     let current=transaction.is_some();
     let consumer=transaction==Some("B2C");
     let pickup=matches!(method,"PICKUP"|"DIRECT_HANDOVER");
@@ -1728,6 +1733,39 @@ fn receipt_lifecycle_with_freight_terms(transaction:Option<&str>,method:&str,dea
             }
         }
         draft=quote["order"].clone();
+    }
+    let corrected_address="서울특별시 종로구 세종대로 175, 3층";
+    if correct_address{
+        // An unverified source postcode conflicts with a checked candidate.
+        // Supply synthetic lookup evidence, then exercise the same native
+        // address-review and manual-preview commands as the reception screen.
+        let recipient=&mut draft["recipients"][0];
+        recipient["postcode"]=json!("99999");
+        let candidate=json!({"address":corrected_address,"postcode":"03172",
+            "baseAddress":"서울특별시 종로구 세종대로 175"});
+        let review=json!({"kind":"POSTCODE_CONFLICT","sourceAddress":recipient["address"],
+            "sourcePostcode":"99999","officialPostcode":"03172","dataDate":"2026-11-25",
+            "candidates":[candidate]});
+        recipient["addressReview"]=review.clone();
+        let official=json!({"verifiedAddress":corrected_address,"postcode":"03172",
+            "matchedAddress":candidate["baseAddress"],"roadAddress":candidate["baseAddress"],
+            "detailAddress":"3층","dataDate":"2026-11-25"});
+        let mut request=json!({"action":"resolve_address_review","order":draft,
+            "model":{"rows":draft["recipients"],"blocks":[],"assignments":{}},
+            "cell":{"recipientId":"recipient:unconfirmed-draft","field":"address"},
+            "value":{"candidate":candidate,"review":review},
+            "verifiedAddress":{"normalizedAddress":corrected_address,"postcode":"03172","officialAddress":official}});
+        request["verifiedAddress"]["postcode"]=json!("99999");
+        assert!(rust("apply_manual_classification",request.clone()).is_err());
+        request["verifiedAddress"]["postcode"]=json!("03172");
+        let applied=rust("apply_manual_classification",request).expect("verified address correction");
+        let projected=rust("apply_manual_classification",json!({"action":"preview_manual",
+            "state":saved,"order":draft,"model":applied["model"],"assignmentOrder":[]}))
+            .expect("native manual draft projection");
+        draft=projected["order"].clone();
+        assert_eq!(draft["recipients"][0]["address"],corrected_address);
+        assert_eq!(draft["recipients"][0]["postcode"],"03172");
+        assert_eq!(draft["recipients"][0]["officialAddress"]["verifiedAddress"],corrected_address);
     }
     let reconcile_ids=(0..256).map(|i|format!("draft-reconcile-{i}"))
         .collect::<Vec<_>>();
@@ -2142,6 +2180,12 @@ fn receipt_lifecycle_with_freight_terms(transaction:Option<&str>,method:&str,dea
     assert_eq!(preview["rows"][0]["values"][11],
         if dealer_delivery{json!("합성 등록 송하인")}else{client["name"].clone()});
     assert_eq!(preview["rows"][0]["values"][13],client["address"]);
+    if correct_address{
+        assert_eq!(preview["rows"][0]["values"][1],"03172");
+        assert_eq!(preview["rows"][0]["values"][2],corrected_address);
+        assert_eq!(saved["orders"][0]["recipients"][0]["postcode"],"03172");
+        assert_eq!(saved["orders"][0]["recipients"][0]["address"],corrected_address);
+    }
     assert_eq!(preview["rows"][0]["values"][14],client["phone"]);
     assert_eq!(get_snapshot(&reopened).unwrap(),saved);
     // This tests the native export ledger boundary, not XLSX file bytes.
@@ -2191,7 +2235,7 @@ fn receipt_lifecycle_with_freight_terms(transaction:Option<&str>,method:&str,dea
     assert_eq!(before_reply["freightUnknown"],1);
     assert!(before_reply["orderRows"][0]["freightCost"].is_null());
     let reply=rust("analyze_factory_reply",json!({"state":saved,"sourceRowCount":1,"sourceRows":[{
-        "row":2,"name":"김테스트","address":"서울특별시 강남구 테헤란로 123, 4층",
+        "row":2,"name":"김테스트","address":if correct_address{corrected_address}else{"서울특별시 강남구 테헤란로 123, 4층"},
         "phone":"010-1234-5678","mobile":"","rawFreight":"4,000","tracking":"001234567890",
         "trackingNumeric":false,"reservedJ":false,"extraAfterQ":false}],
         "id":"lifecycle:reply","filename":"reply.xlsx","businessDate":"2026-11-25",
