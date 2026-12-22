@@ -1418,6 +1418,7 @@ fn receipt_lifecycle_sqlite(transaction:Option<&str>,method:&str,dealer_delivery
     let registered_sender=consumer||dealer_delivery;
     let charge=if pickup{0}else{3000};
     let total=30000+charge;
+    let verify_customer_tier=transaction==Some("B2B")&&method=="PARCEL"&&!dealer_delivery;
     let (isolated,mut conn)=IsolatedDatabase::open();
     let mut initial=get_snapshot(&conn).expect("initial relational SQLite snapshot");
     let product_id=initial["products"][0]["id"].as_str().unwrap().to_owned();
@@ -1427,7 +1428,7 @@ fn receipt_lifecycle_sqlite(transaction:Option<&str>,method:&str,dealer_delivery
     assert_eq!(initial["products"][0]["variants"].as_array().unwrap().len(),1);
     // The seed is intentionally catalog-only. Give this isolated fixture one
     // valid priced variant and one existing operational client.
-    initial["products"][0]["variants"][0]["wholesale"]=json!(30000);
+    initial["products"][0]["variants"][0]["wholesale"]=json!(if verify_customer_tier{21000}else{30000});
     initial["products"][0]["variants"][0]["retail"]=json!(30000);
     // Reproduce a retail-price dealer requesting AGENCY shipment, with
     // no house sender information registered anywhere in settings.
@@ -1491,7 +1492,7 @@ fn receipt_lifecycle_sqlite(transaction:Option<&str>,method:&str,dealer_delivery
         channel["active"]=json!(false);
         channel["showInReception"]=json!(true);
         channel["policy"]=json!({"version":2,"transactionType":transaction,"fulfillmentMethod":method,
-            "pricing":if consumer{json!({"kind":"REGISTERED_TIER","tierId":"retail"})}else{json!("CLIENT_TIER")},
+            "pricing":if consumer{json!({"kind":"REGISTERED_TIER","tierId":"retail"})}else if verify_customer_tier{json!({"kind":"REGISTERED_TIER","tierId":"wholesale"})}else{json!("CLIENT_TIER")},
             "sender":if pickup{Value::Null}else if registered_sender{json!("REGISTERED_SENDER")}else{json!("RECOGNIZED_CLIENT")},
             "freight":if pickup{Value::Null}else if consumer&&mixed{
                 json!({"kind":"REGISTERED_TARIFF","tariffId":"legacy-direct-amount"})
@@ -1621,6 +1622,22 @@ fn receipt_lifecycle_sqlite(transaction:Option<&str>,method:&str,dealer_delivery
             assert_eq!(old["totals"]["total"],88000);
             assert_eq!(old["freightLines"][0]["appliedCharge"],3000);
             assert_eq!(old["freightLines"][1]["appliedCharge"],25000);
+        }
+        if verify_customer_tier{
+            let stored_client=get_snapshot(&conn).unwrap()["clients"].as_array().unwrap().iter()
+                .find(|c|c["id"]==client["id"]).unwrap().clone();
+            assert_eq!(stored_client["tier"],"retail");
+            draft["recipients"][0]["items"][0].as_object_mut().unwrap().remove("manualUnitPrice");
+            draft["recipients"][0]["items"][0]["unitPrice"]=Value::Null;
+            for (tier,expected) in [("wholesale",21000),("",21000),("retail",30000)]{
+                let mut selected=stored_client.clone();
+                selected["tier"]=json!(tier);
+                let quote=rust("calculate_reception_quote",json!({"state":saved,"order":draft,"client":selected}))
+                    .expect("same route and SKU, different customer grade");
+                assert_eq!(quote["order"]["salesChannelId"],"channel:lifecycle");
+                assert_eq!(quote["order"]["recipients"][0]["items"][0]["unitPrice"],expected);
+                assert_eq!(quote["totals"]["total"],expected+3000);
+            }
         }
         if transaction==Some("B2B")&&method=="PARCEL"&&!dealer_delivery{
             // Same paid parcel and address: only change the employee's
@@ -1765,6 +1782,13 @@ fn receipt_lifecycle_sqlite(transaction:Option<&str>,method:&str,dealer_delivery
     let mut reopened=initialize_database(&isolated.root.join("state.sqlite")).unwrap();
     assert_eq!(get_snapshot(&reopened).unwrap(),committed);
     assert_eq!(committed["workflow"]["shipments"][0]["step"],1);
+    if verify_customer_tier{
+        let reloaded=get_snapshot(&reopened).unwrap();
+        let order=&reloaded["orders"][0];
+        assert_eq!(order["salesChannelId"],"channel:lifecycle");
+        assert_eq!(order["clientSnapshot"]["tier"],"retail");
+        assert_eq!(order["recipients"][0]["items"][0]["unitPrice"],30000);
+    }
     let first_confirmation=committed["orders"][0]["confirmationSnapshot"].clone();
 
     // Continue the exact same order, recipient and shipment through billing,
