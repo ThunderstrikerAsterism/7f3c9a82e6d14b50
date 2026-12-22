@@ -822,8 +822,8 @@ pub fn patch_product_v2(conn:&mut Connection, request:&Value)->Result<Value,Stri
 mod drag_write_replay_tests{
     use super::*;
 
-    fn fixture()->Connection{
-        let conn=Connection::open_in_memory().unwrap();
+    fn fixture()->Connection{fixture_on(Connection::open_in_memory().unwrap())}
+    fn fixture_on(conn:Connection)->Connection{
         conn.execute_batch("CREATE TABLE core_schema(key TEXT,version INTEGER);
             INSERT INTO core_schema VALUES ('business-core',2);
             CREATE TABLE app_state(id INTEGER PRIMARY KEY,payload TEXT);
@@ -987,6 +987,72 @@ mod drag_write_replay_tests{
             assert_eq!(crate::read_v2_snapshot(&conn).unwrap(),before);
             assert_eq!(count(&conn),original);
         }
+    }
+    #[test]
+    fn optional_price_table_cell_save_reaches_native_reception_quote(){
+        struct TestDb(std::path::PathBuf);
+        impl Drop for TestDb{fn drop(&mut self){let _=std::fs::remove_file(&self.0);}}
+        let db=TestDb(std::env::temp_dir().join(format!("asterism-price-table-{}-{}.sqlite",
+            std::process::id(),SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos())));
+        let mut conn=fixture_on(Connection::open(&db.0).unwrap());
+        let raw:String=conn.query_row("SELECT payload FROM app_state WHERE id=1",[],|r|r.get(0)).unwrap();
+        let mut root:Value=serde_json::from_str(&raw).unwrap();
+        root["settings"]["dispatchLocations"]=json!([
+            {"id":"FACTORY","name":"공장","mode":"REQUEST","active":true,"fulfillmentMethods":["PARCEL","QUICK"]},
+            {"id":"STORE","name":"매장","mode":"DIRECT","active":true,"fulfillmentMethods":["PARCEL"]}
+        ]);
+        root["settings"]["salesChannels"]=json!([{"id":"agency","name":"대리발송","active":true,
+            "intakeSources":["kakao"],"defaultDispatchLocationId":"FACTORY",
+            "policy":{"version":2,"transactionType":"B2B","orderType":"AGENCY",
+                "fulfillmentMethods":["PARCEL","QUICK"],"sender":"RECOGNIZED_CLIENT",
+                "pricing":{"kind":"REGISTERED_TIER","tierId":"wholesale"},"freight":"DELIVERY_GROUP",
+                "vat":{"enabled":false,"rateBps":1000}}}]);
+        conn.execute("UPDATE app_state SET payload=?1 WHERE id=1",[root.to_string()]).unwrap();
+        let before=crate::read_v2_snapshot(&conn).unwrap();
+        let cell=|state:&Value,price:Value,expected:Value|json!({"expectedRevision":state["revision"],
+            "action":"set_price","data":{"productId":"p1","variantId":"p1-v","tier":"price4",
+                "price":price,"expected":expected}});
+        assert!(patch_product_v2(&mut conn,&cell(&before,json!(2400),Value::Null)).is_err());
+        assert_eq!(crate::read_v2_snapshot(&conn).unwrap(),before);
+        let mut tiers=crate::price_tiers::slots(&before["settings"]);
+        tiers[3]["active"]=json!(true);
+        tiers[3]["name"]=json!("특별 판매가");
+        let active=crate::patch_settings_v2(&mut conn,true,&json!({"priceTiers":tiers}),
+            &json!({"priceTiers":before["settings"]["priceTiers"]})).unwrap();
+        let order=json!({"id":"o","orderType":"AGENCY","salesChannelId":"agency","salesChannelSelection":"MANUAL",
+            "recipients":[{"id":"r","dispatchOrigin":"FACTORY","quickDelivery":true,
+                "fulfillmentMethod":"QUICK","freightCode":"010","shippingCharges":{"FACTORY":3500},
+                "items":[{"id":"i","productId":"p1","variantId":"p1-v","quantity":2}]}]});
+        let quote=|s:&Value,tier:&str|crate::rules::execute("calculate_reception_quote",json!({
+            "state":s,"order":&order,"client":{"id":"test-client","tier":tier}})).unwrap();
+        let unit=|s:&Value,tier:&str|quote(s,tier)["order"]["recipients"][0]["items"][0]["unitPrice"].clone();
+        assert!(unit(&active,"price4").is_null());
+        assert_eq!(unit(&active,"wholesale"),1000);
+        let saved=patch_product_v2(&mut conn,&cell(&active,json!(2400),Value::Null)).unwrap();
+        drop(conn);
+        let mut conn=Connection::open(&db.0).unwrap();
+        let persisted=crate::read_v2_snapshot(&conn).unwrap();
+        assert_eq!(persisted,saved);
+        assert_eq!(unit(&persisted,"price4"),2400);
+        assert_eq!(quote(&persisted,"price4")["totals"]["subtotal"],4800);
+        assert_eq!(quote(&persisted,"price4")["totals"]["total"],8300);
+        assert_eq!(unit(&persisted,"wholesale"),1000);
+        assert_eq!(persisted["products"][0]["priceHistory"][0]["field"],"p1-v.price4");
+        assert_eq!(persisted["products"][0]["priceHistory"][0]["after"],2400);
+        assert!(patch_product_v2(&mut conn,&cell(&persisted,json!(2600),Value::Null)).is_err());
+        assert_eq!(crate::read_v2_snapshot(&conn).unwrap(),persisted);
+        let changed=patch_product_v2(&mut conn,&cell(&persisted,json!(2600),json!(2400))).unwrap();
+        assert_eq!(quote(&changed,"price4")["totals"]["total"],8700);
+        let cleared=patch_product_v2(&mut conn,&cell(&changed,Value::Null,json!(2600))).unwrap();
+        drop(conn);
+        let conn=Connection::open(&db.0).unwrap();
+        let reopened=crate::read_v2_snapshot(&conn).unwrap();
+        assert_eq!(reopened,cleared);
+        assert!(unit(&reopened,"price4").is_null());
+        assert_eq!(unit(&reopened,"wholesale"),1000);
+        assert_eq!(reopened["products"][0]["priceHistory"].as_array().unwrap().len(),3);
+        assert_eq!(reopened["products"][1],before["products"][1]);
+        assert_eq!(reopened["orders"],before["orders"]);
     }
     #[test]
     fn dispatch_location_and_sales_channel_batches_do_not_erase_each_other(){
