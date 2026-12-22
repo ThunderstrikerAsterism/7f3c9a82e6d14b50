@@ -255,19 +255,61 @@ fn dispatch_basis_uses_production_sqlite_transaction_and_cas(){
     conn.execute_batch("CREATE TABLE core_schema(key TEXT,version INTEGER);
         INSERT INTO core_schema VALUES ('business-core',2);
         CREATE TABLE app_state(id INTEGER PRIMARY KEY,payload TEXT);
-        CREATE TABLE core_products(id TEXT PRIMARY KEY,position INTEGER,payload TEXT);
-        CREATE TABLE core_product_prices(product_id TEXT,payload TEXT);
+        CREATE TABLE core_products(id TEXT PRIMARY KEY,position INTEGER,code TEXT,name TEXT,payload TEXT);
+        CREATE TABLE core_product_prices(product_id TEXT PRIMARY KEY,price_record_id TEXT,color TEXT,wholesale INTEGER,semi INTEGER,retail INTEGER,payload TEXT);
         CREATE TABLE core_clients(id TEXT PRIMARY KEY,position INTEGER,payload TEXT);
         CREATE TABLE core_orders(id TEXT PRIMARY KEY,position INTEGER,payload TEXT);
         CREATE TABLE core_recipients(id TEXT PRIMARY KEY,order_id TEXT,position INTEGER,payload TEXT);
-        CREATE TABLE core_items(id TEXT PRIMARY KEY,recipient_id TEXT,position INTEGER,payload TEXT);").unwrap();
+        CREATE TABLE core_items(id TEXT PRIMARY KEY,recipient_id TEXT,position INTEGER,payload TEXT); CREATE TABLE product_index(id TEXT PRIMARY KEY,code TEXT,name TEXT,payload TEXT);").unwrap();
     let root=json!({"revision":7,"settings":{"accounts":[],"dispatchLocations":[
         {"id":"FACTORY","name":"공장","mode":"REQUEST","active":true},
         {"id":"STORE","name":"매장","mode":"DIRECT","active":true}]},
-        "shipping":{"epoch":1,"groups":[],"combinations":[],"productRules":{},"productHistory":{}},
+        "shipping":{"epoch":1,"groups":[
+            {"id":"gf","dispatchLocationId":"FACTORY","current":{"version":"vf","fees":{"1":3100}}},
+            {"id":"gs","dispatchLocationId":"STORE","current":{"version":"vs","fees":{"1":4100}}}
+        ],"combinations":[],"productRules":{},"productHistory":{}},
         "aliases":[],"queue":[],"exports":[],"workflow":{"shipments":[]}});
     conn.execute("INSERT INTO app_state VALUES (1,?1)",[root.to_string()]).unwrap();
+    for (position,pid,origin,group) in [(0,"f","FACTORY","gf"),(1,"s","STORE","gs")]{
+        let product=json!({"id":pid,"code":pid,"name":pid,"origin":origin,
+            "shippingGroupId":group,"defaultColor":"Black","active":true});
+        conn.execute("INSERT INTO core_products VALUES (?1,?2,?1,?1,?3)",
+            rusqlite::params![pid,position,product.to_string()]).unwrap();
+        let variant=json!({"id":format!("{pid}-v"),"color":"Black","source":"MANUAL","wholesale":30000});
+        conn.execute("INSERT INTO core_product_prices VALUES (?1,?2,'Black',30000,NULL,NULL,?3)",
+            rusqlite::params![pid,variant["id"].as_str().unwrap(),variant.to_string()]).unwrap();
+    }
+    let order=|pid:&str,origin:&str|json!({"orderType":"AGENCY","freightCode":"010",
+        "recipients":[{"id":"r","items":[{"productId":pid,"variantId":format!("{pid}-v"),"origin":origin,"quantity":1}]}]});
+    let factory=order("f","FACTORY");
+    let store=order("s","STORE");
+    let recommend=|state:&Value,order:&Value|
+        crate::rules::execute("calculate_shipping",json!({"state":state,"order":order})).unwrap();
+    // Seed previously observed combinations using the real shipping reducer.
+    let mut seed=crate::read_v2_snapshot(&conn).unwrap();
+    for (order,id,charge) in [(&factory,"cf",3500),(&store,"cs",4500)]{
+        let quote=recommend(&seed,order);
+        seed["shipping"]=crate::rules::execute("apply_shipping_action",json!({
+            "action":"save_combination","shipping":seed["shipping"],"bundle":quote["bundles"][0],
+            "charge":charge,"actual":charge,"combinationId":id,"now":"2026-12-05T09:00:00+09:00"
+        })).unwrap()["shipping"].clone();
+    }
+    let mut envelope=root.clone();
+    envelope["shipping"]=seed["shipping"].clone();
+    conn.execute("UPDATE app_state SET payload=?1 WHERE id=1",[envelope.to_string()]).unwrap();
     let before=crate::read_v2_snapshot(&conn).unwrap();
+    // Read the saved SQLite state through the production projection, not an
+    // independently edited quote. Historical observations remain intact.
+    let check=|conn:&rusqlite::Connection,factory_fee:i64,basis:i64|{
+        let persisted=crate::read_v2_snapshot(conn).unwrap();
+        let f=recommend(&persisted,&factory);
+        assert_eq!(f["total"],factory_fee);
+        assert_eq!(f["bundles"][0]["dispatchBasis"].as_i64().unwrap_or(1),basis);
+        assert_eq!(recommend(&persisted,&store)["total"],4500);
+        assert_eq!(persisted["shipping"]["combinations"],before["shipping"]["combinations"],
+            "switching a basis must retain the previous actual observations");
+    };
+    check(&conn,3500,1);
     let run=|conn:&mut rusqlite::Connection,revision:u64,action:&str,location:&str,id:i64|{
         crate::update_v2_snapshot(conn,revision,true,|state|{
             let data=json!({"dispatchLocationId":location,"basisId":id});
@@ -280,13 +322,16 @@ fn dispatch_basis_uses_production_sqlite_transaction_and_cas(){
     };
     let created=run(&mut conn,7,"create_dispatch_basis","FACTORY",0).unwrap();
     assert_eq!(crate::dispatch_basis(&created["shipping"],"FACTORY"),1);
+    check(&conn,3500,1);
     assert!(run(&mut conn,7,"apply_dispatch_basis","FACTORY",2).is_err());
     assert!(run(&mut conn,8,"apply_dispatch_basis","STORE",2).is_err());
     let active=run(&mut conn,8,"apply_dispatch_basis","FACTORY",2).unwrap();
     assert_eq!(crate::dispatch_basis(&active["shipping"],"FACTORY"),2);
     assert_eq!(crate::dispatch_basis(&active["shipping"],"STORE"),1);
+    check(&conn,3100,2);
     let restored=run(&mut conn,9,"apply_dispatch_basis","FACTORY",1).unwrap();
     assert_eq!(restored,crate::read_v2_snapshot(&conn).unwrap());
+    check(&conn,3500,1);
     assert_eq!(crate::dispatch_basis_rows(&restored["shipping"],"FACTORY")[0]["periods"]
         .as_array().unwrap().len(),2);
     for key in ["orders","workflow","settings"]{assert_eq!(restored[key],before[key]);}
