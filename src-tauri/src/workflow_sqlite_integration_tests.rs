@@ -2442,6 +2442,28 @@ fn receipt_lifecycle_with_freight_terms(transaction:Option<&str>,method:&str,dea
         assert_eq!(history[0]["shipmentIds"],json!([shipment_id]));
         (output("prepare_settlement",json!({"state":state,"date":"2026-11-25","historyRows":history})),history)
     };
+    // Actual order-history copy projection: no number before a committed
+    // reply, then the exact recipient and the text (including leading zeros).
+    let tracking_copy=|state:&Value,registered:bool|{
+        let tracking_order=state["workflow"]["shipments"].as_array().unwrap().iter().map(|ship|{
+            let keys=ship["tracking"].as_object().map(|values|
+                values.keys().cloned().collect::<Vec<_>>()).unwrap_or_default();
+            json!({"shipmentId":ship["id"],"keys":keys})
+        }).collect::<Vec<_>>();
+        let rows=rust("list_order_history_view",json!({"state":state,"query":"",
+            "dateFrom":"2026-11-25","dateTo":"2026-11-25","dateBasis":"RECEPTION",
+            "trackingOrder":tracking_order})).unwrap();
+        assert_eq!(rows[0]["shipmentIds"],json!([shipment_id]));
+        let display=&rows[0]["display"];
+        assert_eq!(display["trackingCopyReady"],registered);
+        let text=if registered{"김테스트 001234567890"}else{"김테스트 운송장 미등록"};
+        assert_eq!(display["trackingMessage"],text);
+        assert_eq!(display["trackingCopyEntries"],json!([{
+            "label":if registered{"김테스트 택배배송 001234567890"}else{"김테스트 택배배송 운송장 미등록"},
+            "message":if registered{text}else{""}
+        }]));
+    };
+    tracking_copy(&saved,false);
     let (before_reply,history)=report(&saved);
     assert_eq!(history[0]["status"],"엑셀 추출 완료");
     assert_eq!(before_reply["freightUnknown"],1);
@@ -2462,6 +2484,7 @@ fn receipt_lifecycle_with_freight_terms(transaction:Option<&str>,method:&str,dea
     assert_eq!(saved["workflow"]["shipments"][0]["charges"]["FACTORY"],if verify_tariff{0}else{3000});
     assert_eq!(saved["workflow"]["shipments"][0]["actualFreight"]["FACTORY"],4000);
     assert_eq!(saved["workflow"]["shipments"][0]["tracking"]["FACTORY"],"001234567890");
+    tracking_copy(&saved,true);
     if dealer_delivery{
         assert_eq!(saved["workflow"]["payments"],json!([]));
         assert_eq!(saved["workflow"]["confirmations"][0]["allocations"],
@@ -2485,6 +2508,7 @@ fn receipt_lifecycle_with_freight_terms(transaction:Option<&str>,method:&str,dea
     let final_state=get_snapshot(&final_reopen).unwrap();
     assert_eq!(final_state,saved);
     assert_eq!(report(&final_state).0,settled);
+    tracking_copy(&final_state,true);
     if verify_sender{
         for key in ["name","address","phone"]{
             assert_eq!(final_state["orders"][0]["senderSnapshot"][key],po_sender[key]);
