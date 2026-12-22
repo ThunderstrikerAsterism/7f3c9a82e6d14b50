@@ -1070,6 +1070,76 @@ mod drag_write_replay_tests{
         assert!(second["products"].as_array().unwrap().iter().all(|p|p["origin"]=="branch"));
     }
     #[test]
+    fn archived_product_disappears_from_new_recognition_but_retains_old_order(){
+        struct TestDb(std::path::PathBuf);
+        impl Drop for TestDb{fn drop(&mut self){let _=std::fs::remove_file(&self.0);}}
+        let db=TestDb(std::env::temp_dir().join(format!("asterism-archive-recognition-{}-{}.sqlite",
+            std::process::id(),SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos())));
+        let mut conn=fixture_on(Connection::open(&db.0).unwrap());
+        for (id,code,name) in [("p1","709","709 / 타공 상판"),("p2","GT-1","GT-1 / 기타 스탠드")]{
+            let raw:String=conn.query_row("SELECT payload FROM core_products WHERE id=?1",[id],|r|r.get(0)).unwrap();
+            let mut product:Value=serde_json::from_str(&raw).unwrap();
+            product["code"]=json!(code);
+            product["name"]=json!(name);
+            conn.execute("UPDATE core_products SET code=?1,name=?2,payload=?3 WHERE id=?4",
+                rusqlite::params![code,name,product.to_string(),id]).unwrap();
+        }
+        let raw:String=conn.query_row("SELECT payload FROM app_state WHERE id=1",[],|r|r.get(0)).unwrap();
+        let mut root:Value=serde_json::from_str(&raw).unwrap();
+        root["aliases"]=json!([{"id":"a1","text":"가상타공","productId":"p1"},
+            {"id":"a2","text":"가상기타","productId":"p2"}]);
+        conn.execute("UPDATE app_state SET payload=?1 WHERE id=1",[root.to_string()]).unwrap();
+        // Historical fixture: preserve original IDs and prices, not a second live catalog copy.
+        conn.execute("INSERT INTO core_orders VALUES ('old-order',0,?1)",[json!({"id":"old-order",
+            "confirmedAt":"2026-12-10T10:00:00+09:00","pricesLocked":true,"status":"CONFIRMED"}).to_string()]).unwrap();
+        conn.execute("INSERT INTO core_recipients VALUES ('old-recipient','old-order',0,?1)",
+            [json!({"id":"old-recipient","name":"가상 수취인"}).to_string()]).unwrap();
+        conn.execute("INSERT INTO core_items VALUES ('old-item','old-recipient',0,?1)",
+            [json!({"id":"old-item","productId":"p1","variantId":"p1-v","name":"709 / 타공 상판",
+                "quantity":2,"unitPrice":1000}).to_string()]).unwrap();
+        let before=crate::read_v2_snapshot(&conn).unwrap();
+        let recognize=|state:&Value,line:&str|crate::recognition::execute("analyze_order",json!({
+            "state":state,"raw":format!("수취인: 김가상\n주소: 서울특별시 마포구 월드컵로 20\n010-1234-5678\n{line}")
+        })).unwrap();
+        let match_model=|state:&Value,text:&str|crate::recognition::execute("match_products",
+            json!({"state":state,"text":text})).unwrap();
+        let item=|result:&Value|result["recipients"][0]["items"][0].clone();
+        let recognized=item(&recognize(&before,"709 블랙 2개"));
+        assert_eq!(recognized["productId"],"p1","{recognized}");
+        assert_eq!(recognized["variantId"],"p1-v");
+        assert_eq!(recognized["quantity"],2);
+        assert_eq!(match_model(&before,"가상타공")["productId"],"p1");
+        let other=item(&recognize(&before,"GT-1 블랙 3개"));
+        assert_eq!(other["productId"],"p2","{other}");
+        let result=patch_product_v2(&mut conn,&json!({"expectedRevision":before["revision"],
+            "action":"archive_product","data":{"productId":"p1","expectedEntity":before["products"][0]}})).unwrap();
+        drop(conn);
+        let conn=Connection::open(&db.0).unwrap();
+        let saved=crate::read_v2_snapshot(&conn).unwrap();
+        assert_eq!(saved,result);
+        assert_eq!(saved["orders"],before["orders"]);
+        assert_eq!(saved["orders"][0]["recipients"][0]["items"][0]["unitPrice"],1000);
+        assert!(saved["products"][0]["deletedAt"].as_str().is_some());
+        assert_eq!(saved["products"][0]["variants"],before["products"][0]["variants"]);
+        assert_eq!(saved["products"][1],before["products"][1]);
+        assert_eq!(saved["aliases"],json!([{"id":"a2","text":"가상기타","productId":"p2"}]));
+        for raw in ["709 블랙 2개","가상타공 2개"]{
+            let result=recognize(&saved,raw);
+            for row in result["recipients"].as_array().unwrap(){
+                for item in row["items"].as_array().unwrap(){
+                    assert!(item["productId"].is_null(),"archived item resolved: {item}");
+                    assert!(!item["productCandidates"].as_array().into_iter().flatten().any(|c|c["productId"]=="p1"));
+                }
+            }
+            let matches=match_model(&saved,raw);
+            assert!(matches["productId"].is_null(),"{matches}");
+            assert!(!matches["match"]["productIds"].as_array().unwrap().contains(&json!("p1")));
+        }
+        let retained=item(&recognize(&saved,"GT-1 블랙 3개"));
+        for key in ["productId","variantId","quantity"]{assert_eq!(retained[key],other[key]);}
+        assert_eq!(match_model(&saved,"가상기타")["productId"],"p2");
+    }
+    #[test]
     fn archive_product_detaches_model_group_atomically_in_sqlite(){
         let mut conn=fixture();
         let raw:String=conn.query_row("SELECT payload FROM app_state WHERE id=1",[],|row|row.get(0)).unwrap();
