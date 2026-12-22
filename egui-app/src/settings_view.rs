@@ -64,7 +64,7 @@ fn sender_caption(row:&Value)->String{
     if alias.trim().is_empty(){name}else{format!("{name} ({alias})")}
 }
 struct DirectoryDetail{
-    active:bool,used:bool,current:bool,counts:[usize;3],
+    active:bool,current:bool,counts:[usize;3],
     delete_reason:Option<String>,toggle_reason:Option<String>,
     transfer_reason:Option<Option<&'static str>>,
 }
@@ -988,6 +988,7 @@ struct BusinessModal{
     suggest_type:bool,
 }
 impl BusinessModal{
+    #[cfg(test)]
     fn from_row(mut row:Value,number_locked:bool)->Self{
         let mut lookup_error=None;
         let had_verification=row["officialBusiness"].get("verification").is_some();
@@ -2039,7 +2040,7 @@ impl SettingsView{
             let clicked=crate::ui_layout::management_scroll_page(ui,("settings-view",self.tab.label()),|scroll|{
                 settings_layout::page_width(scroll,self.tab.page_role(),|scroll|{
                     match self.tab{
-                        SettingsTab::Catalog=>{self.catalog_tab.show(scroll,editable,Arc::clone(&gateway));false},
+                        SettingsTab::Catalog=>{self.catalog_tab.show_catalog_registry(scroll,editable,Arc::clone(&gateway));false},
                         SettingsTab::Accounts=>self.show_accounts(scroll,editable,Arc::clone(&gateway)),
                         SettingsTab::Senders=>{
                             self.show_sender_registry(scroll,editable)
@@ -2424,7 +2425,7 @@ impl SettingsView{
             }
             _=>unreachable!()
         };
-        DirectoryDetail{active,used,current,counts,
+        DirectoryDetail{active,current,counts,
             delete_reason:used.then(||reason.clone()),
             toggle_reason:if active&&current{Some(reason)}else if !active&&!resume{
                 Some("활성 사업자에 연결된 판매 경로만 사용 재개할 수 있습니다.".into())

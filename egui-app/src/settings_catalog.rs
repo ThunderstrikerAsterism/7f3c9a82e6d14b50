@@ -47,27 +47,23 @@ impl CatalogTab{
         }
     }
 
-    pub(super) fn show(&mut self,ui:&mut Ui,editable:bool,gateway:Arc<dyn BandoGateway>){
+    pub(super) fn show_catalog_registry(&mut self,ui:&mut Ui,editable:bool,gateway:Arc<dyn BandoGateway>){
         crate::floating_notice::sync(ui.ctx(),"settings.catalog.error","settings.catalog",
             crate::floating_notice::Tone::Error,self.error.as_deref());
         if self.rows.is_null(){
-            if self.error.is_some(){
-                if crate::button::action(ui,"다시 불러오기",theme::ButtonRole::Standard,true).clicked(){
-                    self.refresh(ui.ctx(),gateway);
-                }
-            }else{
-                if !self.job.pending(){self.refresh(ui.ctx(),gateway);}
-                crate::card::management_pending_primary_card(ui);
-            }
+            let load_failed=self.error.is_some();
+            if !load_failed&&!self.job.pending(){self.refresh(ui.ctx(),Arc::clone(&gateway));}
+            let retry=crate::button::action(ui,"다시 불러오기",theme::ButtonRole::Standard,load_failed).clicked();
+            if retry{self.refresh(ui.ctx(),gateway);}
+            crate::card::management_pending_primary_card(ui);
             return;
         }
         let editable=editable&&self.revision.is_some()&&gateway.product_write_enabled();
         let rows=self.rows.as_array().map(Vec::as_slice).unwrap_or(&[]);
         let mut open=None;
-        let role=settings_registry::Role::Catalog;
-        settings_registry::show(ui,role,editable,rows.len(),|form,added|{
+        settings_registry::show(ui,settings_registry::Role::Catalog,editable,rows.len(),|form,added|{
             if added{open=Some(json!({"id":"","name":""}));}
-            settings_registry::detail_rows(form,role,"settings-catalog-groups",["상품군 이름"],
+            settings_registry::detail_rows(form,settings_registry::Role::Catalog,"settings-catalog-groups",["상품군 이름"],
                 crate::table::RegistryColumns::balanced_text([theme::SETTINGS_BUSINESS_COLUMNS[0]],0).left_text_headings(),
                 rows.len(),editable,None,|ui,cells,i,clicked,_|{
                     let row=&rows[i];

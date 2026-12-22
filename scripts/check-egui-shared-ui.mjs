@@ -1562,7 +1562,7 @@ const compositeContracts = {
   "ui_layout.rs:management_scroll_page":{"scroll_area":1},
   "settings_layout.rs:card_save_footer":{"ui_layout::fixed_row":1,"button::action":1},
   "settings_view.rs:show_dispatch_locations":{"settings_registry::show":1,"settings_registry::detail_rows":1},
-  "settings_view.rs:show_business_registry":{"settings_registry::show":1,"settings_registry::detail_rows":1},
+  "settings_catalog.rs:show_catalog_registry":{"settings_registry::show":1,"settings_registry::detail_rows":1},
   "settings_view.rs:show_channel_registry":{"settings_registry::show":1,"settings_registry::detail_rows":1},
   "settings_view.rs:show_sender_registry":{"settings_registry::show":1,".sender_registry_rows":1},
   "settings_view.rs:sender_registry_rows":{"settings_registry::detail_rows":1},
@@ -1668,7 +1668,7 @@ const ownedCompositionScopes=new Set([...registryCompositionScopes,...dataCellSc
     ["ui_layout.rs:fixed_row_with_deferred_trailing","ui_layout.rs:management_scroll_page"].includes(scope))]);
 const registryActionRoles={
   "settings_view.rs:show_dispatch_locations":"Dispatch",
-  "settings_view.rs:show_business_registry":"Business",
+  "settings_catalog.rs:show_catalog_registry":"Catalog",
   "settings_view.rs:show_channel_registry":"Channel",
   "settings_view.rs:show_sender_registry":"Sender",
   "settings_view.rs:sender_registry_rows":"Sender",
@@ -1789,7 +1789,7 @@ export function auditComposite(source,file,requireCalls=false,review=null,contex
       flag(i,"detail registries must not draw a separate chevron");
     const detailHeadings={
       "settings_view.rs:show_dispatch_locations":'["입출고지 명칭","주소","출고 처리 방식","상품 인계 방식"]',
-      "settings_view.rs:show_business_registry":'["상호명","사업자등록번호","대표자"]',
+      "settings_catalog.rs:show_catalog_registry":'["상품군 이름"]',
       "settings_view.rs:sender_registry_rows":'["송하인","주소","연락처","상태"]',
       "settings_view.rs:show_channel_registry":'["판매 경로 명칭","주문을 받는 곳","거래 형태","기본 출고지",""]',
     };
@@ -4130,12 +4130,12 @@ function enforcementPolicySelfTest(){
   assert.ok(auditComposite("fn show(){scrollbar::fixed_form_viewport(ui,id,height,render);}",
     "future_screen.rs",false,[]).some(hit=>hit.rule.includes("fixed form viewport must be called")));
   assert.ok(auditComposite("fn legacy(){table::registry_detail_row(ui,rect,cell,id,true);}","future_screen.rs",false,[]).some(hit=>hit.rule.includes("retired detail chevron")));
-  const registry='fn show_business_registry(){settings_registry::show(ui,settings_registry::Role::Business);settings_registry::detail_rows(ui,settings_registry::Role::Business,"business-registry",["상호명","사업자등록번호","대표자"]);}';
-  const registryHits=source=>auditComposite(source,"settings_view.rs",false,[]).filter(hit=>hit.rule.includes("show_business_registry"));
+  const registry='fn show_catalog_registry(){settings_registry::show(ui,settings_registry::Role::Catalog);settings_registry::detail_rows(ui,settings_registry::Role::Catalog,"settings-catalog-groups",["상품군 이름"]);}';
+  const registryHits=source=>auditComposite(source,"settings_catalog.rs",false,[]).filter(hit=>hit.rule.includes("show_catalog_registry"));
   assert.equal(registryHits(registry).length,0);
   assert.ok(registryHits(registry.replace("detail_rows","rows")).length>0);
-  assert.ok(registryHits(registry.replace("Role::Business);settings_registry::detail_rows","Role::Account);settings_registry::detail_rows")).length>0);
-  assert.ok(registryHits(registry.replace('"대표자"','"대표자",""')).length>0);
+  assert.ok(registryHits(registry.replace("Role::Catalog);settings_registry::detail_rows","Role::Account);settings_registry::detail_rows")).length>0);
+  assert.ok(registryHits(registry.replace('"상품군 이름"','"상품군 이름",""')).length>0);
   assert.ok(registryHits(registry.replace("detail_rows","actions")).length>0);
   assert.equal(auditCardWidths("fn apply_shared_width(){ui.set_width(width);ui.set_width(other);}","ui_layout/geometry.rs",review).length,0);
   assert.equal(auditCardWidths("fn screen(){ui.set_width(width);}","screen.rs",review).length,1);
@@ -4361,7 +4361,7 @@ function tableOwnershipMutationSelfTest(sources){
 
 const migratedContractFiles=Object.freeze({
   B:["order_history_manager.rs","table/mod.rs","daily_settlement_manager.rs"],
-  C:["freight_manager.rs","product_manager.rs","settings_view.rs","settings_layout.rs","settings_registry.rs","ui_layout.rs","automatic_message_manager.rs","product_excel_ui.rs",
+  C:["freight_manager.rs","product_manager.rs","settings_view.rs","settings_layout.rs","settings_registry.rs","settings_catalog.rs","ui_layout.rs","automatic_message_manager.rs","product_excel_ui.rs",
     "table/mod.rs","client_chooser.rs","client_manager.rs","daily_settlement_manager.rs","excel_manager.rs","order_history_manager.rs","alias_manager.rs","brand_manager.rs","model_group_manager.rs"],
   D:["manual_workspace.rs","main.rs","composite_reception.rs"]
 });
@@ -4456,7 +4456,8 @@ function auditMigratedSourceContracts(sources,ids=["B","C","D"],contexts=new Map
     const registry=source("settings_registry.rs");
     required(registry,["card_header(form,role.title(),Some(count),Some((role.add_label(),editable)))","save.is_some_and(|enabled|super::settings_layout::card_save_footer(card,enabled))","VISIBLE_ROWS:usize=10","VISIBLE_ROWS,count","VISIBLE_ROWS,count,reveal,|_|table::RowTone::Alternating","let save=render_body(card);","if !editable{row.disable();}","|_|if enabled{table::RowTone::SelectedIf(false)}else{table::RowTone::Alternating}"]);
     required(layout,["PageRole::Registry=>theme::SETTINGS_REGISTRY_MAX_WIDTH","PageRole::Form=>theme::SETTINGS_FORM_MAX_WIDTH","ui.apply_shared_width(CardWidthPolicy::Bounded,width);","if self.started{self.ui.add_space(theme::SETTINGS_CARD_STACK_GAP);}","pub(super) fn card_header(form:&mut Ui,title:&str,count:Option<usize>,add:Option<(&str,bool)>)->bool"]);
-    required(settings,["settings_registry::show(ui,settings_registry::Role::Account,editable,count,","settings_registry::show(ui,settings_registry::Role::Dispatch,editable,rows.len(),","settings_registry::show(ui,settings_registry::Role::Business,editable,rows.len(),","settings_registry::show(ui,settings_registry::Role::Channel,editable,rows.len(),","settings_registry::show(ui,settings_registry::Role::Sender,editable,rows.len(),","settings_layout::card_header(ui,title,None,None);","self.show_work_settings(&mut stack,editable,gateway);","self.show_price_tiers(stack.next(),","self.show_sender_registry(scroll,editable)","stack.next().push_id(*key,|ui|",'settings_layout::card_header(area,"주소 데이터 관리",None,Some((action,enabled)))']);
+    required(settings,["settings_registry::show(ui,settings_registry::Role::Account,editable,count,","settings_registry::show(ui,settings_registry::Role::Dispatch,editable,rows.len(),","settings_registry::show(ui,settings_registry::Role::Channel,editable,rows.len(),","settings_registry::show(ui,settings_registry::Role::Sender,editable,rows.len(),","settings_layout::card_header(ui,title,None,None);","self.show_work_settings(&mut stack,editable,gateway);","self.show_price_tiers(stack.next(),","self.show_sender_registry(scroll,editable)","stack.next().push_id(*key,|ui|",'settings_layout::card_header(area,"주소 데이터 관리",None,Some((action,enabled)))']);
+    required(source("settings_catalog.rs"),["settings_registry::show(ui,settings_registry::Role::Catalog,editable,rows.len(),","settings_registry::detail_rows(form,settings_registry::Role::Catalog,"]);
     const reservedRegistry=contractRange(source("table/mod.rs"),"fn registry_table_reserved_rows<","fn registry_table_inner<");
     required(reservedRegistry,["let height=reserved_rows as f32*theme::MANAGEMENT_COMPACT_ROW_HEIGHT;","registry_table_inner(ui,id,labels,columns,height,true,true,count,count,reveal,tone,draw)"]);
     forbidden(reservedRegistry,["count.clamp(","count.min(","count.max("]);
