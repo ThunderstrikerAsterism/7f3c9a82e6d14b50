@@ -3970,10 +3970,9 @@ fn queued_order_restore_undo_lock_and_amount_comparison_survive_sqlite(){
     assert_eq!(perms(&saved),json!({"client":true,"recipient":true,"order":true}));
 }
 
-#[test]
-fn queued_order_deletion_removes_only_linked_payment_and_sales(){
-    let (isolated,mut conn)=IsolatedDatabase::open();
-    let mut initial=stage_three(&get_snapshot(&conn).unwrap(),"POSTPAID");
+/// A second order for the same customer and account; keep recipient,
+/// shipment and audit identities independent.
+fn add_second_synthetic_order(initial:&mut Value){
     let mut other=initial["orders"][0].clone();
     other["id"]=json!("order:other");
     other["recipients"][0]["id"]=json!("recipient:other");
@@ -3995,6 +3994,59 @@ fn queued_order_deletion_removes_only_linked_payment_and_sales(){
     let mut event=initial["workflow"]["events"][0].clone();
     event["id"]=json!("event:other");event["groupId"]=json!("group:other");event["shipmentIds"]=json!(["shipment:other"]);
     initial["workflow"]["events"].as_array_mut().unwrap().push(event);
+}
+
+#[test]
+fn native_allocated_payment_history_uses_paid_day_not_receipt_or_recorded_day(){
+    let (isolated,mut conn)=IsolatedDatabase::open();
+    let mut initial=stage_three(&get_snapshot(&conn).unwrap(),"POSTPAID");
+    add_second_synthetic_order(&mut initial);
+    let before=write_snapshot(&mut conn,initial,0,true).unwrap();
+    let ids=|state:&Value,basis:&str,from:&str,to:&str|{
+        let result=rust("list_order_history_view",json!({
+            "state":state,"query":"","dateFrom":from,"dateTo":to,
+            "dateBasis":basis,"trackingOrder":[]
+        })).unwrap();
+        let mut ids=result.as_array().unwrap().iter()
+            .map(|r|r["order"]["id"].as_str().unwrap().to_owned()).collect::<Vec<_>>();
+        ids.sort();
+        ids
+    };
+    assert_eq!(ids(&before,"RECEPTION","2026-11-13","2026-11-13"),["order:other","order:synthetic"]);
+    assert!(ids(&before,"PAYMENT","","").is_empty());
+    // Bank received at 01:30 KST on Nov 14, entered on Nov 15.
+    // Only one of two orders with the same client/account receives money.
+    let paid=rust("apply_workflow_action",json!({
+        "state":before,"action":"record_payment","groupId":"group:synthetic",
+        "paidAmount":20000,"paidAt":"2026-11-13T16:30:00Z",
+        "now":"2026-11-15T09:00:00+09:00","actor":"검증 담당자",
+        "paymentId":"history-payment","eventId":"history-payment-event",
+        "allocations":[{"shipmentId":"shipment:synthetic","amount":20000},{"shipmentId":"shipment:other","amount":0}],
+        "allocationIds":["history-applied","history-zero"]
+    })).expect("actual recorded bank payment with one positive allocation");
+    let next=paid["state"].clone();
+    assert_eq!(next["workflow"]["payments"][0]["allocations"].as_array().unwrap().len(),1);
+    rust("validate_workflow",json!({"state":next,"before":before})).unwrap();
+    let saved=write_snapshot(&mut conn,next,before["revision"].as_u64().unwrap(),true).unwrap();
+    drop(conn);
+    let reopened=initialize_database(&isolated.root.join("state.sqlite")).unwrap();
+    let state=get_snapshot(&reopened).unwrap();
+    assert_eq!(state,saved);
+    assert_eq!(ids(&state,"RECEPTION","2026-11-13","2026-11-13"),["order:other","order:synthetic"]);
+    assert!(ids(&state,"RECEPTION","2026-11-14","2026-11-14").is_empty());
+    assert!(ids(&state,"PAYMENT","2026-11-13","2026-11-13").is_empty());
+    assert_eq!(ids(&state,"PAYMENT","2026-11-14","2026-11-14"),["order:synthetic"]);
+    assert!(ids(&state,"PAYMENT","2026-11-15","2026-11-15").is_empty());
+    assert_eq!(ids(&state,"PAYMENT","2026-11-13","2026-11-15"),["order:synthetic"]);
+    assert_eq!(get_snapshot(&reopened).unwrap(),saved,"date filters must be read-only");
+    drop(reopened);
+}
+
+#[test]
+fn queued_order_deletion_removes_only_linked_payment_and_sales(){
+    let (isolated,mut conn)=IsolatedDatabase::open();
+    let mut initial=stage_three(&get_snapshot(&conn).unwrap(),"POSTPAID");
+    add_second_synthetic_order(&mut initial);
     initial["workflow"]["payments"]=json!([{
         "id":"shared-payment","dealerId":"synthetic-workflow-client","amount":50000,
         "paidAt":"2026-11-13T12:00:00+09:00","account":initial["settings"]["accounts"][0],
