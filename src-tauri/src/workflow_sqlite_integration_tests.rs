@@ -2170,6 +2170,38 @@ fn receipt_lifecycle_with_freight_terms(transaction:Option<&str>,method:&str,dea
         // receptionVersion. Use the actual first approval and transfer above.
         assert_eq!(saved["workflow"]["queue"],json!([]));
         assert_eq!(saved["workflow"]["shipments"][0]["fulfillmentSnapshot"]["method"],method);
+        // History and settlement use separate read projections: completion
+        // unlocks copy text, but zero incurred freight needs its own record.
+        let history=|state:&Value| {
+            let result=rust("list_order_history_view",json!({"state":state,"query":"",
+                "dateFrom":"2026-11-25","dateTo":"2026-11-25",
+                "dateBasis":"RECEPTION","trackingOrder":[]})).unwrap();
+            assert_eq!(result.as_array().unwrap().len(),1);
+            assert_eq!(result[0]["shipmentIds"],json!([shipment_id]));
+            result
+        };
+        let label=if method=="PICKUP"{"방문 수령"}else{"직접 인계"};
+        let pending_text=format!("김테스트 {label} 인계 대기");
+        let completed_text=format!("김테스트 {label} 인계 완료");
+        let check_history=|state:&Value,complete:bool,cost_known:bool| {
+            let rows=history(state);
+            let message=if complete{&completed_text}else{&pending_text};
+            assert_eq!(rows[0]["status"],if complete{"상품 인계 완료"}else{"상품 인계 대기"});
+            assert_eq!(rows[0]["display"]["trackingCopyReady"],complete);
+            assert_eq!(rows[0]["display"]["trackingMessage"],message.as_str());
+            assert_eq!(rows[0]["display"]["trackingCopyEntries"],json!([{
+                "label":message,"message":if complete{message.as_str()}else{""}
+            }]));
+            let report=output("prepare_settlement",json!({"state":state,"date":"2026-11-25","historyRows":rows}));
+            assert_eq!(report["orderRows"].as_array().unwrap().len(),1);
+            assert_eq!(report["billedKnown"],total);
+            assert_eq!(report["shippingKnown"],0);
+            assert_eq!(report["orderRows"][0]["freightComplete"],cost_known);
+            assert_eq!(report["orderRows"][0]["freightCost"],if cost_known{json!(0)}else{Value::Null});
+            assert_eq!(report["freightUnknown"],if cost_known{0}else{1});
+            assert_eq!(report["actualFreightKnown"],0);
+        };
+        check_history(&saved,false,false);
         let call=|s:&Value,name:&str,event:&str,value:Value|json!({
             "state":s,"action":name,"groupId":group_id,"shipmentId":shipment_id,
             "origin":"FACTORY","eventId":event,"now":at,"actor":"검증 담당자","value":value});
@@ -2180,6 +2212,7 @@ fn receipt_lifecycle_with_freight_terms(transaction:Option<&str>,method:&str,dea
         saved=persist(&mut reopened,&saved,result["state"].clone());
         assert_eq!(saved["workflow"]["shipments"][0]["delivery"]["fulfillmentMethod"],method);
         assert!(saved["workflow"]["shipments"][0]["actualFreight"].is_null());
+        check_history(&saved,true,false);
         assert_eq!(saved["workflow"]["queue"],json!([]));
         assert!(write_snapshot(&mut reopened,prior.clone(),prior["revision"].as_u64().unwrap(),true).is_err());
         assert!(rust("apply_workflow_action",call(&saved,"restore_shipment","restore",Value::Null)).is_err());
@@ -2187,9 +2220,12 @@ fn receipt_lifecycle_with_freight_terms(transaction:Option<&str>,method:&str,dea
         saved=persist(&mut reopened,&saved,result["state"].clone());
         assert_eq!(saved["workflow"]["shipments"][0]["actualFreight"]["FACTORY"],0);
         assert!(saved["workflow"]["shipments"][0]["delivery"]["actual"]["FACTORY"].is_null());
+        check_history(&saved,true,true);
         drop(reopened);
         let final_reopen=initialize_database(&isolated.root.join("state.sqlite")).unwrap();
-        assert_eq!(get_snapshot(&final_reopen).unwrap(),saved);
+        let final_state=get_snapshot(&final_reopen).unwrap();
+        assert_eq!(final_state,saved);
+        check_history(&final_state,true,true);
         assert_eq!(saved["orders"][0]["confirmationSnapshot"],first_confirmation);
         return;
     }
