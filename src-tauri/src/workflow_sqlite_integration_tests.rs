@@ -1808,8 +1808,8 @@ fn receipt_lifecycle_with_freight_terms(transaction:Option<&str>,method:&str,dea
 
     let audit_ids=(0..2048).map(|i|format!("draft-confirm-audit-{i}"))
         .collect::<Vec<_>>();
-    let decision=rust("apply_workflow_action",json!({
-        "state":prepared,
+    let first_confirmation_request=|state:&Value|json!({
+        "state":state,
         "action":"advance_group",
         "groupId":"group:order:unconfirmed-draft",
         "eventId":"event:unconfirmed-draft-confirmation",
@@ -1819,7 +1819,40 @@ fn receipt_lifecycle_with_freight_terms(transaction:Option<&str>,method:&str,dea
         "newGroupId":"group:unused-new",
         "confirmationId":"confirmation:unconfirmed-draft",
         "noticeId":"notice:unconfirmed-draft"
-    })).expect("only the explicit first-stage action confirms the draft");
+    });
+    let mut prepared=prepared;
+    if verify_customer_tier&&!correct_address{
+        // The selected sales path was active at quote time. An employee
+        // cannot confirm a locally prepared order after that path is stopped.
+        // Save the setting through the actual registry writer, then use the
+        // same pending order and the new authoritative settings/revision.
+        let active=json!({"salesChannels":saved["settings"]["salesChannels"]});
+        let mut stopped=active.clone();
+        stopped["salesChannels"][0]["active"]=json!(false);
+        let disabled=bando_data_access::patch_settings_v2(&mut conn,true,&stopped,&active)
+            .expect("stop the only route while no order is persisted");
+        assert_eq!(disabled["settings"]["salesChannels"],stopped["salesChannels"]);
+        assert!(disabled["orders"].as_array().unwrap().is_empty());
+        let error=rust("calculate_reception_quote",json!({"state":disabled,"order":draft,"client":client}))
+            .expect_err("the sole stopped route must not produce a new reception quote");
+        assert!(error.contains("판매 경로"),"{error}");
+        let mut stale=prepared.clone();
+        stale["settings"]=disabled["settings"].clone();
+        stale["revision"]=disabled["revision"].clone();
+        let error=rust("apply_workflow_action",first_confirmation_request(&stale))
+            .expect_err("a stopped sales route must not admit a new order");
+        assert!(error.contains("판매 경로"),"{error}");
+        assert_eq!(get_snapshot(&conn).unwrap(),disabled);
+        // Reactivation restores the very same selected route; do not
+        // silently assign a different one or alter the customer/order.
+        saved=bando_data_access::patch_settings_v2(&mut conn,true,&active,&stopped)
+            .expect("reactivate the same route");
+        prepared["settings"]=saved["settings"].clone();
+        prepared["revision"]=saved["revision"].clone();
+        assert_eq!(get_snapshot(&conn).unwrap(),saved);
+    }
+    let decision=rust("apply_workflow_action",first_confirmation_request(&prepared))
+        .expect("only the explicit first-stage action confirms the draft");
     let confirmed=decision["state"].clone();
     assert_eq!(decision["step"],1);
     assert_eq!(confirmed["orders"][0]["confirmedAt"],at);
