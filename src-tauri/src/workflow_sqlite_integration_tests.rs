@@ -1409,20 +1409,25 @@ fn current_sales_channel_receipts_commit_and_reopen_through_existing_lifecycle()
 // Reuse the existing full native SQLite lifecycle rather than construct a
 // separate persistence engine or duplicate the legacy workflow assertions.
 fn receipt_lifecycle_sqlite(transaction:Option<&str>,method:&str,dealer_delivery:bool,external_payment:bool){
-    receipt_lifecycle_with_freight_terms(transaction,method,dealer_delivery,external_payment,false,false);
+    receipt_lifecycle_with_freight_terms(transaction,method,dealer_delivery,external_payment,false,false,false);
 }
 
 #[test]
 fn native_client_freight_waiver_preserves_factory_cost_through_settlement(){
-    receipt_lifecycle_with_freight_terms(Some("B2B"),"PARCEL",false,false,true,false);
+    receipt_lifecycle_with_freight_terms(Some("B2B"),"PARCEL",false,false,true,false,false);
 }
 
 #[test]
 fn native_corrected_official_address_reaches_factory_export_and_reopen(){
-    receipt_lifecycle_with_freight_terms(Some("B2B"),"PARCEL",false,false,false,true);
+    receipt_lifecycle_with_freight_terms(Some("B2B"),"PARCEL",false,false,false,true,false);
 }
 
-fn receipt_lifecycle_with_freight_terms(transaction:Option<&str>,method:&str,dealer_delivery:bool,external_payment:bool,waived:bool,correct_address:bool){
+#[test]
+fn native_client_special_price_save_remove_and_frozen_billing(){
+    receipt_lifecycle_with_freight_terms(Some("B2B"),"PARCEL",false,false,false,false,true);
+}
+
+fn receipt_lifecycle_with_freight_terms(transaction:Option<&str>,method:&str,dealer_delivery:bool,external_payment:bool,waived:bool,correct_address:bool,verify_special:bool){
     let current=transaction.is_some();
     let consumer=transaction==Some("B2C");
     let pickup=matches!(method,"PICKUP"|"DIRECT_HANDOVER");
@@ -1435,7 +1440,7 @@ fn receipt_lifecycle_with_freight_terms(transaction:Option<&str>,method:&str,dea
     let vat=if verify_vat{3000}else{0};
     let billed_charge=if waived{0}else{charge};
     let total=30000+billed_charge+vat;
-    let verify_customer_tier=transaction==Some("B2B")&&method=="PARCEL"&&!dealer_delivery&&!waived;
+    let verify_customer_tier=transaction==Some("B2B")&&method=="PARCEL"&&!dealer_delivery&&!waived&&!verify_special;
     let (isolated,mut conn)=IsolatedDatabase::open();
     let mut initial=get_snapshot(&conn).expect("initial relational SQLite snapshot");
     let product_id=initial["products"][0]["id"].as_str().unwrap().to_owned();
@@ -1445,7 +1450,7 @@ fn receipt_lifecycle_with_freight_terms(transaction:Option<&str>,method:&str,dea
     assert_eq!(initial["products"][0]["variants"].as_array().unwrap().len(),1);
     // The seed is intentionally catalog-only. Give this isolated fixture one
     // valid priced variant and one existing operational client.
-    initial["products"][0]["variants"][0]["wholesale"]=json!(if verify_customer_tier{21000}else{30000});
+    initial["products"][0]["variants"][0]["wholesale"]=json!(if verify_customer_tier||verify_special{21000}else{30000});
     initial["products"][0]["variants"][0]["retail"]=json!(30000);
     // Reproduce a retail-price dealer requesting AGENCY shipment, with
     // no house sender information registered anywhere in settings.
@@ -1515,7 +1520,7 @@ fn receipt_lifecycle_with_freight_terms(transaction:Option<&str>,method:&str,dea
         channel["active"]=json!(false);
         channel["showInReception"]=json!(true);
         channel["policy"]=json!({"version":2,"transactionType":transaction,"fulfillmentMethod":method,
-            "pricing":if consumer{json!({"kind":"REGISTERED_TIER","tierId":"retail"})}else if verify_customer_tier{json!({"kind":"REGISTERED_TIER","tierId":"wholesale"})}else{json!("CLIENT_TIER")},
+            "pricing":if consumer{json!({"kind":"REGISTERED_TIER","tierId":"retail"})}else if verify_customer_tier||verify_special{json!({"kind":"REGISTERED_TIER","tierId":"wholesale"})}else{json!("CLIENT_TIER")},
             "sender":if pickup{Value::Null}else if registered_sender{json!("REGISTERED_SENDER")}else{json!("RECOGNIZED_CLIENT")},
             "freight":if pickup{Value::Null}else if consumer&&mixed{
                 json!({"kind":"REGISTERED_TARIFF","tariffId":"legacy-direct-amount"})
@@ -1620,7 +1625,7 @@ fn receipt_lifecycle_with_freight_terms(transaction:Option<&str>,method:&str,dea
             draft["clientId"]=json!("");
             draft["clientSnapshot"]=business_core::rules::direct_shipment_party(&saved);
         }
-        let buyer=if consumer{draft["clientSnapshot"].clone()}else{client.clone()};
+        let mut buyer=if consumer{draft["clientSnapshot"].clone()}else{client.clone()};
         if pickup{
             draft["recipients"][0]["address"]=json!("");
             draft["recipients"][0]["addressStatus"]=json!("INCOMPLETE");
@@ -1650,6 +1655,28 @@ fn receipt_lifecycle_with_freight_terms(transaction:Option<&str>,method:&str,dea
             assert_eq!(old["totals"]["total"],88000);
             assert_eq!(old["freightLines"][0]["appliedCharge"],3000);
             assert_eq!(old["freightLines"][1]["appliedCharge"],25000);
+        }
+        if verify_special{
+            // Change only the employee's per-variant exception via the same
+            // checked SQLite client writer as the client-management screen.
+            draft["recipients"][0]["items"][0].as_object_mut().unwrap().remove("manualUnitPrice");
+            draft["recipients"][0]["items"][0]["unitPrice"]=Value::Null;
+            for (exception,expected) in [(None,21000),(Some(30000),30000),(None,21000),(Some(30000),30000)]{
+                let prior=saved["clients"].as_array().unwrap().iter().find(|c|c["id"]==client["id"]).unwrap().clone();
+                let mut edited=prior.clone();
+                edited["tier"]=json!("special");
+                edited["overrides"]=json!({});
+                if let Some(price)=exception{edited["overrides"][variant_id.as_str()]=json!(price);}
+                saved=bando_data_access::mutate_client_checked_v2(&mut conn,&prior,"upsert_client",&edited)
+                    .expect("save or remove a special price through the production client writer");
+                assert_eq!(saved,get_snapshot(&conn).unwrap());
+                buyer=saved["clients"].as_array().unwrap().iter().find(|c|c["id"]==client["id"]).unwrap().clone();
+                assert_eq!(buyer["tier"],"special");
+                assert_eq!(buyer["overrides"],edited["overrides"]);
+                let quote=rust("calculate_reception_quote",json!({"state":saved,"order":draft,"client":buyer})).unwrap();
+                assert_eq!(quote["order"]["recipients"][0]["items"][0]["unitPrice"],expected);
+                assert_eq!(quote["totals"]["total"],expected+3000);
+            }
         }
         if verify_vat{
             draft["recipients"][0].as_object_mut().unwrap().remove("vatOverride");
@@ -1945,7 +1972,20 @@ fn receipt_lifecycle_with_freight_terms(transaction:Option<&str>,method:&str,dea
             saved=persist(&mut reopened,&saved,automatic["state"].clone());
             assert_eq!(render(&saved),before);
         }
-        let generated=if waived&&step==3{
+        let generated=if verify_special&&step==3{
+            let render=|state:&Value|output("render_payment_notice",json!({"state":state,"groupId":group_id}))["payment"].as_str().unwrap().to_owned();
+            let before=render(&saved);
+            assert!(before.contains("33,000"),"special price payment total: {before}");
+            let prior=saved["clients"].as_array().unwrap().iter().find(|c|c["id"]==client["id"]).unwrap().clone();
+            let mut edited=prior.clone();
+            edited["overrides"][variant_id.as_str()]=json!(18000);
+            let frozen=saved["orders"][0].clone();
+            saved=bando_data_access::mutate_client_checked_v2(&mut reopened,&prior,"upsert_client",&edited).unwrap();
+            assert_eq!(saved["orders"][0],frozen);
+            assert_eq!(saved["orders"][0]["recipients"][0]["items"][0]["unitPrice"],30000);
+            assert_eq!(render(&saved),before,"confirmed notice must preserve the original exception");
+            Some(before)
+        }else if waived&&step==3{
             let message=output("render_payment_notice",json!({"state":saved,"groupId":group_id}));
             let text=message["payment"].as_str().unwrap();
             assert!(text.contains("\u{BA74}\u{C81C}"),"waived freight notice: {text}");
@@ -2273,6 +2313,14 @@ fn receipt_lifecycle_with_freight_terms(transaction:Option<&str>,method:&str,dea
     let final_state=get_snapshot(&final_reopen).unwrap();
     assert_eq!(final_state,saved);
     assert_eq!(report(&final_state).0,settled);
+    if verify_special{
+        let order=&final_state["orders"][0];
+        let live=final_state["clients"].as_array().unwrap().iter().find(|c|c["id"]==client["id"]).unwrap();
+        assert_eq!(live["overrides"][variant_id.as_str()],18000);
+        assert_eq!(order["clientSnapshot"]["overrides"][variant_id.as_str()],30000);
+        assert_eq!(order["recipients"][0]["items"][0]["unitPrice"],30000);
+        assert_eq!(settled["billedKnown"],33000);
+    }
     if waived{
         assert_eq!(final_state["orders"][0]["clientSnapshot"]["shippingFeeExcluded"],true);
         assert_eq!(settled["shippingKnown"],0);
