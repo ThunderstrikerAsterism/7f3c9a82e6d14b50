@@ -107,7 +107,7 @@ fn product_category_creation_fields(ui:&mut Ui,count:usize,name:&mut String,enab
 pub struct CategoryManager {
     selected:String,
     expanded:HashSet<String>,
-    initial_roots_expanded:bool,
+    seen_roots:HashSet<String>,
     query:String,
     focused:bool,
     focus:category_dropdown::ExplorerState,
@@ -128,7 +128,6 @@ pub struct CategoryManager {
     editor:bool,
     expected_scope:Option<String>,
     operation:Option<Operation>,
-    new_group:Option<String>,
     new_name:String,
     target:String,
     transfer:bool,
@@ -144,12 +143,12 @@ impl Default for CategoryManager {
         Self{
             selected:String::new(),
             expanded:HashSet::new(),
-            initial_roots_expanded:false,
+            seen_roots:HashSet::new(),
             query:String::new(),focused:false,focus:Default::default(),
             tree_motion:None,nav_motion:None,mode_motion:None,map_cache:None,node_cache:Default::default(),scroll_epoch:0,scroll_to:None,
             product_request:None,product_move:None,drag_hover:Default::default(),product_selection:Default::default(),folder_drop:None,folder_confirmation:None,
             name:String::new(),editor:false,expected_scope:None,
-            operation:None,new_group:None,new_name:String::new(),target:String::new(),
+            operation:None,new_name:String::new(),target:String::new(),
             transfer:false,confirm:None,after_save:None,
             switch_to_list:false,global_leave_approved:false,
             delete_parent:None,error:None,
@@ -418,17 +417,17 @@ impl CategoryManager {
         self.rename_dirty(&cats)||self.operation_dirty(&cats)
     }
     pub fn has_overlay(&self)->bool{
-        self.editor||self.new_group.is_some()||self.operation.is_some()||self.confirm.is_some()||self.folder_confirmation.is_some()
+        self.editor||self.operation.is_some()||self.confirm.is_some()||self.folder_confirmation.is_some()
     }
     pub fn request_tab_leave(&mut self,catalog:&Value)->bool{
-        if self.new_group.is_some()||self.folder_confirmation.is_some(){return false;}
+        if self.folder_confirmation.is_some(){return false;}
         if self.dirty(catalog){
             self.confirm=Some(Confirm::SwitchTab);
             false
         }else{true}
     }
     pub fn request_global_leave(&mut self,catalog:&Value)->bool{
-        if self.new_group.is_some()||self.folder_confirmation.is_some(){return false;}
+        if self.folder_confirmation.is_some(){return false;}
         if self.dirty(catalog){
             self.confirm=Some(Confirm::GlobalLeave);
             false
@@ -463,7 +462,6 @@ impl CategoryManager {
         self.tree_motion=None;self.nav_motion=None;
         self.editor=false;
         self.operation=None;
-        self.new_group=None;
         self.confirm=None;
         self.after_save=None;
     }
@@ -563,11 +561,6 @@ impl CategoryManager {
     }
     pub fn on_saved(&mut self,kind:&str,catalog:&Value)->&'static str{
         self.expected_scope=Some(bando_data_access::management_scope_token(catalog,"categories"));
-        if kind=="change_category"&&self.new_group.take().is_some(){
-            self.error=None;
-            self.invalidate_map_cache();
-            return "상품군을 추가했습니다.";
-        }
         if kind=="change_category"&&self.folder_confirmation.take().is_some(){
             self.error=None;self.invalidate_map_cache();
             return "분류 위치를 변경했습니다.";
@@ -634,7 +627,7 @@ impl CategoryManager {
         let epoch=self.scroll_epoch.wrapping_add(1);
         self.selected.clear();
         self.expanded.clear();
-        self.initial_roots_expanded=false;
+        self.seen_roots.clear();
         self.query.clear();self.focused=false;self.focus=Default::default();
         self.scroll_epoch=epoch;self.focus.scroll_epoch=epoch;self.tree_motion=None;self.nav_motion=None;self.mode_motion=None;self.scroll_to=None;
         self.invalidate_map_cache();
@@ -779,12 +772,6 @@ impl CategoryManager {
         &mut self,actions:&mut Ui,cats:&[Category],catalog:&Value,
         editable:bool,busy:bool
     ){
-        if crate::button::action(actions,"+ 상품군 추가",theme::ButtonRole::Standard,
-            editable&&!busy && !self.editor && self.operation.is_none()).clicked(){
-            self.expected_scope=Some(bando_data_access::management_scope_token(catalog,"categories"));
-            self.new_group=Some(String::new());
-            self.error=None;
-        }
         if crate::button::action(actions,"+ 하위 분류 추가",
             theme::ButtonRole::Primary,editable&&!busy &&
                 self.current(cats).is_some_and(|c|can_add_child(cats,catalog,&c.id))).clicked(){
@@ -825,10 +812,11 @@ impl CategoryManager {
             (cats,nodes)
         });
         let cats=&projection.0;
-        // Preserve the initial expanded roots without reopening a user-collapsed branch.
-        if !self.initial_roots_expanded{
-            self.expanded.extend(cats.iter().filter(|c|is_root(&c.id)&&c.parent.is_empty()).map(|c|c.id.clone()));
-            self.initial_roots_expanded=!self.expanded.is_empty();
+        // Expand each newly loaded group without reopening a group the user collapsed.
+        for root in cats.iter().filter(|item|is_root(&item.id)&&item.parent.is_empty()){
+            if self.seen_roots.insert(root.id.clone()){
+                self.expanded.insert(root.id.clone());
+            }
         }
         if !ui_effects::full_motion(ui.ctx()){
             self.tree_motion=None;
@@ -1046,34 +1034,6 @@ impl CategoryManager {
         catalog:&Value,editable:bool,busy:bool)->Option<CategoryWrite>{
         if self.folder_confirmation.is_some(){
             return self.show_folder_confirmation(ctx,work_area,catalog,editable,busy);
-        }
-        if let Some(name)=self.new_group.as_mut(){
-            let mut close=false;
-            let mut save=false;
-            crate::popup::modal_backdrop(ctx,"catalog-group-add-dim",false);
-            crate::popup::show_decision_window(ctx,"상품군 추가","catalog-group-add",work_area,|modal|{
-                crate::popup::decision_workspace(modal,|decision|{
-                    close=decision.header("상품군 추가","취소",!busy);
-                    decision.body(|body|{
-                        let width=body.available_width().max(1.0);
-                        body.add_enabled_ui(editable&&!busy,|input|{
-                            crate::input::flexible_text_field(input,name,width,"상품군 이름");
-                        });
-                        if let Some(error)=self.error.as_deref(){body.label(typography::body(error));}
-                    });
-                    decision.actions(|row|{
-                        save=crate::button::action(row,"상품군 추가",theme::ButtonRole::Primary,
-                            editable&&!busy&&!name.trim().is_empty()).clicked();
-                    });
-                });
-            });
-            if save{
-                return Some(CategoryWrite{action:"change_category",data:json!({
-                    "catalogGroup":true,"categoryId":"","name":name.trim(),"expectedScope":self.expected_scope
-                })});
-            }
-            if close{self.new_group=None;}
-            return None;
         }
         let cats=categories(catalog);
         let mut write=None;

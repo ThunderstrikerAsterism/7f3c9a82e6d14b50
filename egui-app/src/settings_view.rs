@@ -10,6 +10,8 @@ use std::{sync::{mpsc::{self,Receiver},Arc},thread};
 mod account_fields;
 #[path="settings_registry.rs"]
 mod settings_registry;
+#[path="settings_catalog.rs"]
+mod settings_catalog;
 #[path="settings_layout.rs"]
 pub(crate) mod settings_layout;
 use settings_layout::{FieldRow,FormTextRole,FormSelectionRole};
@@ -17,21 +19,21 @@ use settings_layout::{FieldRow,FormTextRole,FormSelectionRole};
 mod settings_vat;
 
 #[derive(Copy,Clone,Eq,PartialEq)]
-pub enum SettingsTab { Basic, Business, Accounts, Senders, Channels, Files, System, Origins }
+pub enum SettingsTab { Basic, Catalog, Accounts, Senders, Channels, Files, System, Origins }
 impl SettingsTab{
     // Display order follows the approved setup workflow; fixture indices retain their historical meaning.
-    const DISPLAY_ORDER:[Self;8]=[Self::Basic,Self::Business,Self::Accounts,Self::Senders,Self::Origins,Self::Channels,Self::Files,Self::System];
+    const DISPLAY_ORDER:[Self;8]=[Self::Basic,Self::Catalog,Self::Accounts,Self::Senders,Self::Origins,Self::Channels,Self::Files,Self::System];
     #[cfg(test)]
-    const ALL:[Self;8]=[Self::Basic,Self::Business,Self::Accounts,Self::Senders,Self::Channels,Self::Files,Self::System,Self::Origins];
+    const ALL:[Self;8]=[Self::Basic,Self::Catalog,Self::Accounts,Self::Senders,Self::Channels,Self::Files,Self::System,Self::Origins];
     fn page_role(self)->settings_layout::PageRole{
         match self{
             Self::Basic|Self::Files|Self::System=>settings_layout::PageRole::Form,
-            Self::Accounts|Self::Origins|Self::Senders|Self::Business|Self::Channels=>settings_layout::PageRole::Registry,
+            Self::Accounts|Self::Origins|Self::Senders|Self::Catalog|Self::Channels=>settings_layout::PageRole::Registry,
         }
     }
     fn label(self)->&'static str {
         match self {
-            Self::Basic=>"기본 설정",Self::Business=>"사업자 관리",Self::Accounts=>"계좌 관리",
+            Self::Basic=>"기본 설정",Self::Catalog=>"상품군 관리",Self::Accounts=>"계좌 관리",
             Self::Senders=>"송하인 관리",Self::Channels=>"판매 경로 관리",Self::Files=>"파일 관리",
             Self::System=>"시스템",Self::Origins=>"입출고지 관리"
         }
@@ -1223,6 +1225,7 @@ pub struct SettingsView{
     sender_modal:Option<SenderModal>,
     // Some while the channel-owned registry is open; keep its pending ID protected.
     dispatch_modal:Option<DispatchModal>,
+    catalog_tab:settings_catalog::CatalogTab,
     business_modal:Option<BusinessModal>,
     channel_modal:Option<ChannelModal>,
     channel_delete:Option<Value>,
@@ -1735,7 +1738,7 @@ impl SettingsView{
             tab:SettingsTab::Basic,tab_snapshots:crate::view_state::NavigationSnapshots::new(0),source:Value::Null,draft:Value::Null,
             loaded:false,loading,saving:None,
             folder_picker:None,requested_tab:None,switch_after_save:false,
-            reload_confirmation:false,account_transfer:None,sender_modal:None,dispatch_modal:None,business_modal:None,channel_modal:None,channel_delete:None,
+            reload_confirmation:false,account_transfer:None,sender_modal:None,dispatch_modal:None,catalog_tab:Default::default(),business_modal:None,channel_modal:None,channel_delete:None,
             dispatch_usage_job:crate::latest_job::LatestJob::default(),dispatch_usage_revision:None,dispatch_usage:Value::Null,
             error:None,notice:None,address_popup:None,
             address_install_job:crate::latest_job::LatestJob::default()
@@ -1743,6 +1746,7 @@ impl SettingsView{
     }
     pub(crate) fn suspend_navigation(&mut self,now:std::time::Instant){
         self.tab_snapshots.suspend(now);
+        self.catalog_tab.leave();
         // A reception edit can change explicit directory references without
         // changing the operating settings revision.
         self.dispatch_usage_job.invalidate();self.dispatch_usage_revision=None;self.dispatch_usage=Value::Null;
@@ -1759,7 +1763,7 @@ impl SettingsView{
     }
     pub fn busy(&self)->bool{
         self.loading.pending()||self.saving.is_some()||
-            self.folder_picker.is_some()||self.address_popup.is_some()||self.account_transfer.is_some()||self.sender_modal.is_some()||self.dispatch_modal.is_some()||self.business_modal.is_some()||self.has_channel_modal()
+            self.folder_picker.is_some()||self.address_popup.is_some()||self.account_transfer.is_some()||self.sender_modal.is_some()||self.dispatch_modal.is_some()||self.business_modal.is_some()||self.catalog_tab.active()||self.has_channel_modal()
     }
     pub fn read_only(&self)->bool {
         self.loading.required() || self.source.get("readOnly").and_then(Value::as_bool).unwrap_or(true)
@@ -1776,6 +1780,7 @@ impl SettingsView{
         self.loading.submit_required(ctx,move||gateway.load_settings());
     }
     pub fn poll(&mut self,ctx:&Context){
+        if self.catalog_tab.poll(){self.notice=Some("상품군을 저장했습니다.".into());}
         if let Some(result)=self.dispatch_usage_job.poll(){
             match result{
                 Ok((revision,latest,usage))=>{
@@ -2020,6 +2025,7 @@ impl SettingsView{
         if let Some(tab)=selected_tab {
             self.request_tab(SettingsTab::DISPLAY_ORDER[tab]);
         }
+        if self.tab!=SettingsTab::Catalog{self.catalog_tab.leave();}
         self.sync_tab_navigation();
         ui.push_id(("settings-navigation",self.tab as usize,self.tab_snapshots.epoch(self.tab as usize)),|ui|{
         if !self.loaded || self.source.is_null(){
@@ -2033,7 +2039,7 @@ impl SettingsView{
             let clicked=crate::ui_layout::management_scroll_page(ui,("settings-view",self.tab.label()),|scroll|{
                 settings_layout::page_width(scroll,self.tab.page_role(),|scroll|{
                     match self.tab{
-                        SettingsTab::Business=>self.show_business_registry(scroll,editable,Arc::clone(&gateway)),
+                        SettingsTab::Catalog=>{self.catalog_tab.show(scroll,editable,Arc::clone(&gateway));false},
                         SettingsTab::Accounts=>self.show_accounts(scroll,editable,Arc::clone(&gateway)),
                         SettingsTab::Senders=>{
                             self.show_sender_registry(scroll,editable)
@@ -2451,33 +2457,9 @@ impl SettingsView{
         }
         true
     }
-    fn show_business_registry(&mut self,ui:&mut Ui,editable:bool,gateway:Arc<dyn BandoGateway>)->bool{
-        let _=self.ensure_directory_usage(ui,gateway);
-        let rows=self.draft["businessProfiles"].as_array().cloned().unwrap_or_default();
-        let mut open=None;
-        settings_registry::show(ui,settings_registry::Role::Business,editable,rows.len(),|form,added|{
-                if added{
-                    open=Some(BusinessModal::from_row(json!({"active":true}),false));
-                }
-            settings_registry::detail_rows(form,settings_registry::Role::Business,"business-registry",["상호명","사업자등록번호","대표자"],
-                crate::table::RegistryColumns::balanced_text(theme::SETTINGS_BUSINESS_COLUMNS,3).left_text_headings(),
-                rows.len(),editable,None,|ui,cells,i,clicked,_|{
-                    let row=&rows[i];let id=field(row,"id");
-                    let active=row["active"]!=false;
-                    let name=if active{field(row,"name")}else{format!("{} (사용 중지)",field(row,"name"))};
-                    let values=[name,field(row,"registrationNo"),field(row,"representative")];
-                    for (j,value) in values.iter().enumerate(){
-                        crate::table::registry_cell(ui,cells[j],value,
-                            if active{typography::ManagementTableCellRole::Text}else{typography::ManagementTableCellRole::Muted},false,(&id,j));
-                    }
-                    if clicked{
-                        let used=self.directory_detail(settings_registry::Role::Business,row).used;
-                        open=Some(BusinessModal::from_row(row.clone(),used&&!bando_data_access::business_registration_key(row).is_empty()));
-                    }
-                });
-            if let Some(modal)=open{self.business_modal=Some(modal);}
-            Some(self.save_enabled())
-        })
+    pub fn has_catalog_modal(&self)->bool{self.catalog_tab.active()}
+    pub fn show_catalog_modal(&mut self,ctx:&Context,area:egui::Rect,gateway:Arc<dyn BandoGateway>){
+        self.catalog_tab.show_editor(ctx,area,gateway);
     }
     pub fn has_business_modal(&self)->bool{self.business_modal.is_some()}
     pub fn show_business_modal(&mut self,ctx:&Context,area:egui::Rect){
@@ -3817,9 +3799,9 @@ mod management_async_layout_tests{
     }
 
     #[test]
-    fn settings_tabs_show_business_and_prerequisites_before_sales_channels(){
+    fn settings_tabs_show_catalog_and_prerequisites_before_sales_channels(){
         assert_eq!(super::SettingsTab::DISPLAY_ORDER.map(super::SettingsTab::label),
-            ["기본 설정","사업자 관리","계좌 관리","송하인 관리","입출고지 관리","판매 경로 관리","파일 관리","시스템"]);
+            ["기본 설정","상품군 관리","계좌 관리","송하인 관리","입출고지 관리","판매 경로 관리","파일 관리","시스템"]);
     }
     use super::*;
 
@@ -3899,7 +3881,7 @@ mod management_async_layout_tests{
 impl SettingsView {
     pub(crate) fn geometry_fixture(gateway:Arc<dyn BandoGateway>,ctx:egui::Context,tab:usize,loaded:bool)->Self{
         let mut page=Self::new(gateway,ctx);
-        page.loading.reset();page.tab=SettingsTab::ALL[tab];page.loaded=loaded;if loaded{page.source=serde_json::json!({"settings":{},"readOnly":true,"dataAvailable":false});page.draft=serde_json::json!({});}
+        page.loading.reset();page.tab=SettingsTab::ALL[tab];page.loaded=loaded;if loaded{page.source=serde_json::json!({"settings":{},"readOnly":true,"dataAvailable":false});page.draft=serde_json::json!({});if tab==1{page.catalog_tab.geometry_fixture(0);}}
         page
     }
 
@@ -3923,6 +3905,7 @@ impl SettingsView {
             "senderProfiles":senders,"salesChannels":channels});
         page.source=json!({"settings":page.draft.clone(),"mode":"business","revision":1,
             "readOnly":read_only,"dataAvailable":true});
+        if tab==1{page.catalog_tab.geometry_fixture(count);}
         // Keep the existing usage snapshot stable throughout geometry frames.
         page.dispatch_usage_revision=Some(1);
         let usage=|prefix:&str,n:usize|Value::Object((0..count).map(|i|
@@ -3977,7 +3960,7 @@ impl SettingsView {
 
     pub(crate) fn geometry_detail_registry_state(&self,tab:usize)->(&Value,Option<&Value>){
         match tab{
-            1=>(&self.draft["businessProfiles"],self.business_modal.as_ref().map(|modal|&modal.row)),
+            1=>self.catalog_tab.geometry_state(),
             3=>(&self.draft["senderProfiles"],self.sender_modal.as_ref().map(|modal|&modal.row)),
             4=>(&self.draft["salesChannels"],self.channel_modal.as_ref().map(|modal|&modal.row)),
             7=>(&self.draft["dispatchLocations"],self.dispatch_modal.as_ref().map(|modal|&modal.row)),

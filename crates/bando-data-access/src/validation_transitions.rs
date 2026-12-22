@@ -36,7 +36,9 @@ pub(super) fn product(before:&Value,next:&Value)->CheckResult{
     changed_ids(&before["products"],&next["products"])?;
     for p in changed_product_rows(before,next){
         let prior=find(&before["products"],text(p,"id"));
-        if prior.is_some(){crate::validate_product_catalog_identity(next,p,prior)?;}
+        // Resolve against the saved catalog, not against the new product's
+        // own key in the legacy root projection.
+        crate::validate_product_catalog_identity(before,p,prior)?;
         if !archived(p){catalog::validate_product_fields(next,p,prior.is_none())?;}
     }
     Ok(())

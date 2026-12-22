@@ -1425,6 +1425,7 @@ pub(crate) mod general_screen_geometry_tests {
     // No files, network or database are accessed by fixture read workers.
     struct GeometryGateway;
     impl BandoGateway for GeometryGateway{
+        fn product_write_enabled(&self)->bool{true}
         fn load_catalog(&self)->Result<Value,String>{Err("isolated fixture".into())}
         fn load_working_source(&self)->Result<WorkingSource,String>{Err("isolated fixture".into())}
         fn save_working_source(&self,_:&WorkingSource)->Result<u64,String>{Err("read only fixture".into())}
@@ -2709,10 +2710,10 @@ pub(crate) mod general_screen_geometry_tests {
         use crate::ui_test_support::{begin_component_geometry,finish_component_geometry,assert_registry_actions};
         // Exercise all five real registry routes, not the old empty fixture.
         let mut registry_width:Option<f32>=None;
-        for (tab,buttons,data_columns) in [(1,0,3),(2,2,3),(3,0,4),(4,0,4),(7,0,4)]{
+        for (tab,buttons,data_columns) in [(1,0,1),(2,2,3),(3,0,4),(4,0,4),(7,0,4)]{
             let mut heights=std::collections::BTreeMap::new();
             let cases=[(1400.0,2,1.0,false,0),(1400.0,10,1.0,false,0),
-                (1400.0,11,1.0,false,0),(1400.0,2,1.5,true,2),
+                (1400.0,11,1.0,false,0),(1400.0,2,1.5,true,2.min(data_columns-1)),
                 (720.0,2,1.25,false,0),(1400.0,11,2.0,false,1),(1400.0,0,1.0,false,data_columns)];
             let extra=(1..=data_columns).filter(|_|buttons==0).map(|column|(1400.0,2,1.0,false,column));
             for (width,count,scale,read_only,column) in cases.into_iter().chain(extra){
@@ -2756,15 +2757,23 @@ pub(crate) mod general_screen_geometry_tests {
                         assert!(painted("접수창").is_empty(),"sales route registry has no reception column");
                     }
                     let saves=samples.iter().filter(|s|s.role=="settings card save").collect::<Vec<_>>();
-                    assert_eq!(saves.len(),1,"one save inside the registry card, tab {tab}");
-                    let save=saves[0];
-                    let card=samples.iter().find(|s|s.role=="card"&&s.rect.contains_rect(save.rect))
-                        .expect("save must be inside the card");
-                    assert!((card.rect.right()-save.rect.right()-theme::SECTION_PADDING-theme::FRAME_STROKE_WIDTH).abs()<=1.0,
-                        "save must align with card inner right");
-                    assert!((card.rect.bottom()-save.rect.bottom()-theme::SECTION_PADDING-theme::FRAME_STROKE_WIDTH).abs()<=1.0,
-                        "save must align with card inner bottom");
-                    assert!((save.rect.height()-theme::ACTION_PRIMARY_HEIGHT).abs()<=0.5);
+                    assert_eq!(saves.len(),usize::from(tab!=1),"only catalog groups save in their own editor");
+                    let header=samples.iter().find(|s|s.role=="settings card header").expect("settings header");
+                    let card=samples.iter().find(|s|s.role=="card"&&s.rect.contains_rect(header.rect))
+                        .expect("registry header must be inside the card");
+                    if let Some(save)=saves.first(){
+                        assert!(card.rect.contains_rect(save.rect));
+                        assert!((card.rect.right()-save.rect.right()-theme::SECTION_PADDING-theme::FRAME_STROKE_WIDTH).abs()<=1.0,
+                            "save must align with card inner right");
+                        assert!((card.rect.bottom()-save.rect.bottom()-theme::SECTION_PADDING-theme::FRAME_STROKE_WIDTH).abs()<=1.0,
+                            "save must align with card inner bottom");
+                        assert!((save.rect.height()-theme::ACTION_PRIMARY_HEIGHT).abs()<=0.5);
+                    }
+                    if tab==1&&frame==3{
+                        let painted=|label|crate::ui_test_support::painted_text_rects(&output,label);
+                        assert!(!painted("상품군 이름").is_empty(),"catalog registry must use a catalog column");
+                        assert!(painted("사업자등록번호").is_empty(),"business data must not appear in catalog settings");
+                    }
                     if frame==3{
                         let header=samples.iter().find(|s|s.role=="settings card header").expect("settings header");
                         let accent=samples.iter().find(|s|s.role=="section title accent").expect("shared title accent");

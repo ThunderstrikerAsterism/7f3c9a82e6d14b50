@@ -4,22 +4,22 @@ use eframe::egui::{Rect,Response,Ui};
 
 pub(super) const VISIBLE_ROWS:usize=10;
 #[derive(Clone,Copy,PartialEq,Eq)]
-pub(super) enum Role{Account,Dispatch,Business,Channel,Sender}
+pub(super) enum Role{Account,Dispatch,Business,Catalog,Channel,Sender}
 impl Role{
     fn title(self)->&'static str{
         match self{Self::Account=>"입금 계좌",Self::Dispatch=>"입출고지 관리",
-            Self::Business=>"사업자 관리",Self::Channel=>"판매 경로 관리",Self::Sender=>"송하인 정보"}
+            Self::Business=>"사업자 관리",Self::Catalog=>"상품군 관리",Self::Channel=>"판매 경로 관리",Self::Sender=>"송하인 정보"}
     }
     fn add_label(self)->&'static str{
         match self{Self::Account=>"＋ 계좌 추가",Self::Dispatch=>"＋ 입출고지 추가",
-            Self::Business=>"＋ 사업자 추가",Self::Channel=>"＋ 판매 경로 추가",Self::Sender=>"＋ 송하인 추가"}
+            Self::Business=>"＋ 사업자 추가",Self::Catalog=>"＋ 상품군 추가",Self::Channel=>"＋ 판매 경로 추가",Self::Sender=>"＋ 송하인 추가"}
     }
     fn action_order(self)->&'static [ActionKind]{
         use ActionKind::{Delete,Transfer};
         // Right-to-left allocation; preserve the existing business order.
         match self{
             Self::Account=>&[Delete,Transfer],
-            Self::Business|Self::Channel|Self::Sender|Self::Dispatch=>&[],
+            Self::Business|Self::Catalog|Self::Channel|Self::Sender|Self::Dispatch=>&[],
         }
     }
     fn action_width(self)->f32{

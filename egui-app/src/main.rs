@@ -12854,6 +12854,8 @@ impl eframe::App for BandoEgui {
             if let Some(settings)=self.settings_view.as_mut(){
                 if settings.has_channel_modal(){
                     settings.show_channel_modal(ctx,work_area,Arc::clone(&self.gateway));
+                }else if settings.has_catalog_modal(){
+                    settings.show_catalog_modal(ctx,work_area,Arc::clone(&self.gateway));
                 }else if settings.has_business_modal(){
                     settings.show_business_modal(ctx,work_area);
                 }else if settings.has_dispatch_modal(){
@@ -12876,7 +12878,7 @@ impl eframe::App for BandoEgui {
             }
             // Only one settings confirmation can be active at a time.
             if !self.settings_view.as_ref()
-                .is_some_and(|settings|settings.has_channel_modal()||settings.has_business_modal()||settings.has_dispatch_modal()||settings.has_sender_modal()||settings.has_address_popup()||settings.has_account_transfer()||settings.has_tab_confirmation() ||
+                .is_some_and(|settings|settings.has_channel_modal()||settings.has_catalog_modal()||settings.has_business_modal()||settings.has_dispatch_modal()||settings.has_sender_modal()||settings.has_address_popup()||settings.has_account_transfer()||settings.has_tab_confirmation() ||
                     settings.has_reload_confirmation()){
                 self.show_settings_leave_guard(ctx,work_area);
             }
