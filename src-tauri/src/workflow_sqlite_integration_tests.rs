@@ -1455,6 +1455,12 @@ fn receipt_lifecycle_sqlite(transaction:Option<&str>,method:&str,dealer_delivery
     initial["settings"]["accounts"]=if external_payment{json!([])}else{
         json!([{"id":"account:lifecycle","bank":"가상은행","holder":"합성 계좌","number":"123-456"}])
     };
+    if verify_customer_tier{
+        initial["settings"]["accounts"].as_array_mut().unwrap().extend([
+            json!({"id":"account:route","bank":"Route Bank","holder":"Route Holder","number":"937-001"}),
+            json!({"id":"account:new-client","bank":"Updated Bank","holder":"Updated Holder","number":"937-002"})
+        ]);
+    }
     // The approved B2B confirmation contract requires an explicitly linked
     // active channel. Keep the original lifecycle and sender assertions.
     initial["settings"]["businessProfiles"]=json!([{"id":"business:lifecycle","name":"합성 사업자","active":true,
@@ -1490,7 +1496,7 @@ fn receipt_lifecycle_sqlite(transaction:Option<&str>,method:&str,dealer_delivery
     if let Some(transaction)=transaction{
         let mut channel=channel_base;
         // Intake uses the sales path account, not the tax invoice business profile.
-        if !external_payment{channel["accountId"]=json!("account:lifecycle");}
+        if !external_payment{channel["accountId"]=json!(if verify_customer_tier{"account:route"}else{"account:lifecycle"});}
         channel["active"]=json!(false);
         channel["showInReception"]=json!(true);
         channel["policy"]=json!({"version":2,"transactionType":transaction,"fulfillmentMethod":method,
@@ -1859,6 +1865,27 @@ fn receipt_lifecycle_sqlite(transaction:Option<&str>,method:&str,dealer_delivery
         quick
     }else{Value::Null};
     for step in 2..=if external_payment{2}else{3} {
+        if verify_customer_tier&&step==3{
+            let render=|state:&Value|output("render_payment_notice",json!({"state":state,"groupId":group_id}))["payment"].as_str().unwrap().to_owned();
+            let before=render(&saved);
+            assert!(before.contains("123-456"),"preferred account must outrank the route: {before}");
+            assert!(!before.contains("937-001"));
+            let mut changed=saved.clone();
+            changed["clients"].as_array_mut().unwrap().iter_mut().find(|c|c["id"]==client["id"]).unwrap()["preferredAccountId"]=json!("account:new-client");
+            saved=persist(&mut reopened,&saved,changed);
+            assert_eq!(saved["orders"][0]["clientSnapshot"]["preferredAccountId"],"account:lifecycle");
+            assert_eq!(render(&saved),before,"changing the directory must not change a confirmed notice");
+            let select=|state:&Value,account:Value,id:&str|action(json!({"state":state,
+                "action":"set_group_account","groupId":group_id,"accountId":account,"eventId":id,"now":at}));
+            let manual=select(&saved,json!("account:route"),"lifecycle:manual-account");
+            saved=persist(&mut reopened,&saved,manual["state"].clone());
+            let selected=render(&saved);
+            assert!(selected.contains("937-001"));
+            assert!(!selected.contains("123-456"));
+            let automatic=select(&saved,Value::Null,"lifecycle:auto-account");
+            saved=persist(&mut reopened,&saved,automatic["state"].clone());
+            assert_eq!(render(&saved),before);
+        }
         let generated=if verify_vat&&step==3{
             let message=output("render_payment_notice",json!({"state":saved,"groupId":group_id}));
             let text=message["payment"].as_str().unwrap();
@@ -2174,6 +2201,13 @@ fn receipt_lifecycle_sqlite(transaction:Option<&str>,method:&str,dealer_delivery
     let final_state=get_snapshot(&final_reopen).unwrap();
     assert_eq!(final_state,saved);
     assert_eq!(report(&final_state).0,settled);
+    if verify_customer_tier{
+        let notice=&final_state["workflow"]["groups"][0]["notices"][0];
+        assert_eq!(notice["account"]["id"],"account:lifecycle");
+        assert_eq!(notice["account"]["number"],"123-456");
+        let live=final_state["clients"].as_array().unwrap().iter().find(|c|c["id"]==client["id"]).unwrap();
+        assert_eq!(live["preferredAccountId"],"account:new-client");
+    }
     assert_eq!(final_state["orders"][0]["confirmationSnapshot"],first_confirmation);
     drop(final_reopen);
 }
