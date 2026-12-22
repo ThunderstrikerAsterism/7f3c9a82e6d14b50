@@ -128,6 +128,55 @@ mod integrated_contracts {
             rules("validate_workflow",json!({"before":before,"state":state}));
             let frozen=state["orders"][0]["confirmationSnapshot"].clone();
             state=action(&state,"advance_group","freight",json!({}));
+            if consumer {
+                // Exercise the same settings reducer used by the native
+                // greeting editor before consuming its result in real output.
+                let mut configured=state.clone();
+                configured["settings"]["dispatchLocations"].as_array_mut().unwrap().push(
+                    json!({"id":"FACTORY","name":"공장","active":true,"mode":"REQUEST",
+                        "fulfillmentMethods":["PARCEL"]}));
+                let patch=|s:&Value,channels:Value,templates:Value|{
+                    bando_data_access::apply_settings_changes(s.clone(),true,
+                        &json!({"salesChannels":channels,"automaticMessageTemplates":templates}),
+                        &json!({"salesChannels":s["settings"]["salesChannels"],
+                            "automaticMessageTemplates":s["settings"]["automaticMessageTemplates"]})).unwrap()
+                };
+                let mut channels=configured["settings"]["salesChannels"].clone();
+                channels[0]["customerDisplayName"]=json!("별무리상사");
+                let templates=json!({"paymentGreeting":"공통 인사말입니다."});
+                configured=patch(&configured,channels.clone(),templates.clone());
+                let preview=|s:&Value|run("output","render_automatic_message",json!({
+                    "state":s,"groupId":gid,"includeLinks":false,"includeCopyStatus":true}));
+                let full=|s:&Value|run("output","render_payment_notice",json!({"state":s,"groupId":gid}));
+                let body=preview(&configured)["text"].clone();
+                let verify=|s:&Value,greeting:&str|{
+                    let p=preview(s);
+                    assert_eq!(p["phase"],"payment");
+                    assert_eq!(p["copyGreeting"],greeting);
+                    assert_eq!(p["text"],body,"greeting must not change the payment body");
+                    let copy=run("output","decorate_automatic_copy",json!({"text":p["text"],
+                        "greeting":p["copyGreeting"],"includeGreeting":true}));
+                    assert_eq!(copy["text"],format!("{greeting}\n\n{}",body.as_str().unwrap()));
+                    assert_eq!(full(s)["payment"],copy["text"]);
+                    assert_eq!(run("output","decorate_automatic_copy",json!({"text":p["text"],
+                        "greeting":p["copyGreeting"],"includeGreeting":false}))["text"],body);
+                    p
+                };
+                let display=verify(&configured,"안녕하세요 별무리상사입니다.");
+                channels[0]["greeting"]=json!("판매경로 전용 인사입니다.");
+                let updated=patch(&configured,channels.clone(),templates.clone());
+                let custom=verify(&updated,"판매경로 전용 인사입니다.");
+                assert_ne!(display["signature"],custom["signature"]);
+                assert!(bando_data_access::apply_settings_changes(updated.clone(),true,
+                    &json!({"salesChannels":configured["settings"]["salesChannels"]}),
+                    &json!({"salesChannels":configured["settings"]["salesChannels"]})).is_err());
+                channels[0].as_object_mut().unwrap().remove("greeting");
+                channels[0].as_object_mut().unwrap().remove("customerDisplayName");
+                let common=patch(&updated,channels,templates);
+                verify(&common,"공통 인사말입니다.");
+                assert_eq!(common["orders"],state["orders"]);
+                assert_eq!(common["workflow"],state["workflow"]);
+            }
             let notice=run("output","render_payment_notice",json!({"state":state,"groupId":gid}));
             state=action(&state,"advance_group","notice",json!({"noticeId":"notice-id","paymentMessage":notice["payment"]}));
             assert_eq!(state["workflow"]["shipments"][0]["step"],3);
