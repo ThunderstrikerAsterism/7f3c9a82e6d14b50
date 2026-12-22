@@ -1417,7 +1417,9 @@ fn receipt_lifecycle_sqlite(transaction:Option<&str>,method:&str,dealer_delivery
     let prepaid=consumer||button_payment;
     let registered_sender=consumer||dealer_delivery;
     let charge=if pickup{0}else{3000};
-    let total=30000+charge;
+    let verify_vat=transaction==Some("B2B")&&method=="PARCEL"&&dealer_delivery;
+    let vat=if verify_vat{3000}else{0};
+    let total=30000+charge+vat;
     let verify_customer_tier=transaction==Some("B2B")&&method=="PARCEL"&&!dealer_delivery;
     let (isolated,mut conn)=IsolatedDatabase::open();
     let mut initial=get_snapshot(&conn).expect("initial relational SQLite snapshot");
@@ -1441,7 +1443,7 @@ fn receipt_lifecycle_sqlite(transaction:Option<&str>,method:&str,dealer_delivery
         "tier":"retail",
         "payment":if button_payment{"PREPAID"}else{"POSTPAID"},
         "shippingFeeExcluded":false,
-        "defaultApplyVat":false,
+        "defaultApplyVat":if verify_vat{Value::Null}else{json!(false)},
         "address":"서울특별시 강남구 테헤란로 123",
         "phone":"02-1234-5678",
         "mobile":"",
@@ -1498,6 +1500,11 @@ fn receipt_lifecycle_sqlite(transaction:Option<&str>,method:&str,dealer_delivery
                 json!({"kind":"REGISTERED_TARIFF","tariffId":"legacy-direct-amount"})
             }else{json!("DELIVERY_GROUP")},
             "vat":{"enabled":consumer&&mixed,"rateBps":if consumer&&mixed{0}else{1000}}});
+        if verify_vat{
+            channel["policy"]["vat"]["lineRules"]=json!({
+                "itemInputIncluded":false,"freightInputIncluded":false,
+                "itemDefaultIncluded":true,"freightDefaultIncluded":false,"chargeByTradeMode":true});
+        }
         // Every current-policy lifecycle uses an admitted current platform;
         // only the historical baseline retains the legacy B2B identity.
         channel["platform"]=json!("발주서 접수");
@@ -1622,6 +1629,23 @@ fn receipt_lifecycle_sqlite(transaction:Option<&str>,method:&str,dealer_delivery
             assert_eq!(old["totals"]["total"],88000);
             assert_eq!(old["freightLines"][0]["appliedCharge"],3000);
             assert_eq!(old["freightLines"][1]["appliedCharge"],25000);
+        }
+        if verify_vat{
+            draft["recipients"][0].as_object_mut().unwrap().remove("vatOverride");
+            let mut opposite=saved.clone();
+            let rule=&mut opposite["settings"]["salesChannels"][0]["policy"]["vat"]["lineRules"];
+            rule["itemDefaultIncluded"]=json!(false);
+            rule["freightDefaultIncluded"]=json!(true);
+            for (state,item_tax,freight_tax) in [(&saved,3000,0),(&opposite,0,300)]{
+                let quote=rust("calculate_reception_quote",json!({"state":state,"order":draft,"client":buyer}))
+                    .expect("same order with independent goods and freight VAT defaults");
+                for (line,supply,tax) in [(&quote["linePrices"][0],30000,item_tax),(&quote["freightLines"][0],3000,freight_tax)]{
+                    assert_eq!(line["supplyAmount"],supply);
+                    assert_eq!(line["displayVatAmount"],tax);
+                    assert_eq!(line["chargeAmount"],supply+tax);
+                }
+                assert_eq!(quote["totals"]["total"],33000+item_tax+freight_tax);
+            }
         }
         if verify_customer_tier{
             let stored_client=get_snapshot(&conn).unwrap()["clients"].as_array().unwrap().iter()
@@ -1835,15 +1859,24 @@ fn receipt_lifecycle_sqlite(transaction:Option<&str>,method:&str,dealer_delivery
         quick
     }else{Value::Null};
     for step in 2..=if external_payment{2}else{3} {
+        let generated=if verify_vat&&step==3{
+            let message=output("render_payment_notice",json!({"state":saved,"groupId":group_id}));
+            let text=message["payment"].as_str().unwrap();
+            assert!(text.contains("36,000"),"payment copy total: {text}");
+            assert!(text.lines().any(|line|line.contains("\u{BD80}\u{AC00}\u{C138}")&&line.contains("3,000")),"expected the VAT line to show 3,000: {text}");
+            assert!(!text.contains("33,300"),"alternate route VAT leaked into payment copy: {text}");
+            Some(text.to_owned())
+        }else{None};
         let result=action(json!({"state":saved,"action":"advance_group","groupId":group_id,
             "eventId":format!("lifecycle:step:{step}"),"now":at,"actor":"검증 담당자",
-            "noticeId":"lifecycle:notice","paymentMessage":"가상 거래처 입금 안내"}));
+            "noticeId":"lifecycle:notice","paymentMessage":generated.as_deref().unwrap_or("Synthetic payment notice")}));
         assert_eq!(result["step"],step);
         saved=persist(&mut reopened,&saved,result["state"].clone());
     }
     let totals=rust("calculate_shipment_totals",json!({"state":saved,"shipmentId":shipment_id})).unwrap();
     assert_eq!(totals["subtotal"],30000);
     assert_eq!(totals["shipping"],charge);
+    assert_eq!(totals["vat"],vat);
     assert_eq!(totals["total"],total);
     if prepaid{
         assert!(rust("apply_workflow_action",json!({"state":saved,"action":"advance_group","groupId":group_id,
@@ -2121,16 +2154,17 @@ fn receipt_lifecycle_sqlite(transaction:Option<&str>,method:&str,dealer_delivery
     if dealer_delivery{
         assert_eq!(saved["workflow"]["payments"],json!([]));
         assert_eq!(saved["workflow"]["confirmations"][0]["allocations"],
-            json!([{"shipmentId":shipment_id,"amount":33000}]));
+            json!([{"shipmentId":shipment_id,"amount":total}]));
     }else{
         assert_eq!(saved["workflow"]["payments"][0]["amount"],33000);
     }
     let (settled,history)=report(&saved);
     assert_eq!(history[0]["status"],"공장 회신 완료");
-    assert_eq!(settled["billedKnown"],33000);
+    assert_eq!(settled["billedKnown"],total);
+    assert_eq!(settled["vatKnown"],vat);
     assert_eq!(settled["shippingKnown"],3000);
     assert_eq!(settled["paidCash"],if dealer_delivery{0}else{33000});
-    if dealer_delivery{assert_eq!(settled["approvedPaymentKnown"],33000);}
+    if dealer_delivery{assert_eq!(settled["approvedPaymentKnown"],total);}
     assert_eq!(settled["outstandingKnown"],0);
     assert_eq!(settled["actualFreightKnown"],4000);
     assert_eq!(settled["freightUnknown"],0);
