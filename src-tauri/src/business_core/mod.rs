@@ -247,6 +247,100 @@ mod integrated_contracts {
         }
     }
 
+    /// Contact alternatives must survive admission, confirmation and the
+    /// actual parcel export, without copying a number into the other column.
+    #[test]
+    fn registered_sender_and_recipient_contact_alternatives_reach_parcel_export(){
+        use serde_json::Value;
+        let at="2026-12-14T10:00:00+09:00";
+        let rules=|operation:&str,payload:Value|execute("rules",operation,payload);
+        let initial=json!({
+            "settings":{"accounts":[{"id":"a","bank":"가상 은행","number":"123","holder":"가상 사업자"}],
+                "businessProfiles":[{"id":"b","name":"가상 사업자","active":true,"accountId":"a"}],
+                "salesChannels":[{"id":"c","name":"가상 판매","platform":"오프라인","active":true,
+                    "businessId":"b","accountId":"a","senderId":"s","defaultDispatchLocationId":"STORE",
+                    "policy":{"version":2,"transactionType":"B2C","fulfillmentMethod":"PARCEL",
+                        "pricing":{"kind":"REGISTERED_TIER","tierId":"retail"},"sender":"REGISTERED_SENDER",
+                        "freight":{"kind":"REGISTERED_TARIFF","tariffId":"tariff"},
+                        "vat":{"enabled":false,"rateBps":1000}}}],
+                "senderProfiles":[{"id":"s","active":true,"name":"가상 송하인","address":"가상로 1",
+                    "phone":"02-1234-5678","mobile":""}],
+                "dispatchLocations":[{"id":"STORE","name":"매장","active":true,"mode":"DIRECT","fulfillmentMethods":["PARCEL"]},
+                    {"id":"FACTORY","name":"공장","active":true,"mode":"REQUEST","fulfillmentMethods":["PARCEL"]}]},
+            "clients":[],"orders":[],"aliases":[],"queue":[],"exports":[],
+            "products":[{"id":"p1","name":"가상 상품","category":"스탠드","active":true,"origin":"STORE",
+                "variants":[{"id":"v1","color":"단일","retail":1000}]}],
+            "shipping":{"epoch":1,"groups":[],"combinations":[],"productRules":{},
+                "amountTariffs":[{"id":"tariff","active":true,"current":{"version":"tariff-v1","baseFee":300,"freeThreshold":10000}}]},
+            "workflow":{"sources":[],"groups":[],"shipments":[],"payments":[],"confirmations":[],
+                "queue":[],"deliveries":[],"changeRequests":[],"events":[]}
+        });
+        let patch_sender=|phone:&str,mobile:&str|{
+            let mut profiles=initial["settings"]["senderProfiles"].clone();
+            profiles[0]["phone"]=json!(phone);
+            profiles[0]["mobile"]=json!(mobile);
+            bando_data_access::apply_settings_changes(initial.clone(),true,
+                &json!({"senderProfiles":profiles}),
+                &json!({"senderProfiles":initial["settings"]["senderProfiles"]}))
+        };
+        let missing=patch_sender("","").unwrap_err();
+        assert!(missing.contains("연락처"),"{missing}");
+        for (sender_phone,sender_mobile,phone,mobile) in [
+            ("02-1234-5678","","","010-1234-9876"),
+            ("","010-1234-5678","02-9876-5432",""),
+        ]{
+            let before=patch_sender(sender_phone,sender_mobile).unwrap();
+            let buyer=super::rules::direct_shipment_party(&before);
+            let mut draft=rules("apply_reception_action",json!({"action":"new_reception","id":"order",
+                "now":at,"clientId":buyer["id"],"orderType":"RETAIL","directShipment":true})).unwrap()["order"].clone();
+            draft["salesChannelId"]=json!("c");
+            draft["clientSnapshot"]=buyer.clone();
+            draft["recipients"]=json!([{"id":"r","name":"가상 수취인",
+                "address":"서울특별시 강남구 테헤란로 123","addressStatus":"COMPLETE",
+                "phone":"","mobile":"","dispatchOrigin":"STORE","freightCode":"010",
+                "items":[{"id":"i","productId":"p1","variantId":"v1","name":"가상 상품","color":"단일",
+                    "quantity":1,"quantityConfirmed":true,"origin":"STORE"}]}]);
+            let project=|d:&Value|rules("delivery_requirements",json!({"rows":d["recipients"]})).unwrap();
+            assert_eq!(project(&draft)["results"][0]["contact"],false);
+            let reconcile=|d:&Value|{
+                let quote=rules("calculate_reception_quote",json!({"state":before,"order":d,"client":buyer})).unwrap();
+                assert_eq!(quote["totals"]["total"],1300);
+                let ids=(0..256).map(|i|format!("reconcile:{i}")).collect::<Vec<_>>();
+                rules("reconcile_workflow",json!({"state":before,"draft":quote["order"],"now":at,"eventIds":ids})).unwrap()["state"].clone()
+            };
+            let action=|state:&Value,name:&str,event:&str,extra:Value|{
+                let mut payload=json!({"state":state,"action":name,"groupId":state["workflow"]["groups"][0]["id"],
+                    "shipmentId":state["workflow"]["shipments"][0]["id"],"eventId":event,"now":at,"actor":"검증"});
+                for (k,v) in extra.as_object().unwrap(){payload[k]=v.clone();}
+                rules("apply_workflow_action",payload).map(|r|r["state"].clone())
+            };
+            let invalid=reconcile(&draft);
+            let error=action(&invalid,"advance_group","invalid",json!({})).unwrap_err();
+            assert!(error.contains("연락처"),"{error}");
+            draft["recipients"][0]["phone"]=json!(phone);
+            draft["recipients"][0]["mobile"]=json!(mobile);
+            assert_eq!(project(&draft)["results"][0]["contact"],true);
+            let mut state=action(&reconcile(&draft),"advance_group","confirm",json!({})).unwrap();
+            rules("validate_reception_boundary",json!({"before":before,"state":state})).unwrap();
+            let frozen=state["orders"][0]["confirmationSnapshot"].clone();
+            state=action(&state,"advance_group","freight",json!({})).unwrap();
+            let notice=execute("output","render_payment_notice",json!({"state":state,"groupId":state["workflow"]["groups"][0]["id"]})).unwrap();
+            state=action(&state,"advance_group","notice",json!({"noticeId":"notice","paymentMessage":notice["payment"]})).unwrap();
+            state=action(&state,"confirm_group_payment","approval",json!({"confirmationId":"approval"})).unwrap();
+            state=action(&state,"process_group","transfer",json!({})).unwrap();
+            let id=state["workflow"]["queue"][0]["id"].clone();
+            let export=execute("output","prepare_store_export",json!({"state":state,"ids":[id]})).unwrap();
+            let values=&export["rows"][0]["values"];
+            assert_eq!(values[3],phone);
+            assert_eq!(values[4],mobile);
+            assert_eq!(values[11],"가상 송하인");
+            assert_eq!(values[14],sender_phone);
+            assert_eq!(values[15],sender_mobile);
+            assert_eq!(state["orders"][0]["confirmationSnapshot"],frozen);
+            rules("validate_workflow",json!({"before":before,"state":state})).unwrap();
+        }
+    }
+
     #[test]
     fn output_does_not_dispatch_other_domain_operations() {
         let error=execute("output","resolve_unit_price",json!({}))
