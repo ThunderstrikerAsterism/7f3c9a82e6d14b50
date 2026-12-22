@@ -1409,25 +1409,30 @@ fn current_sales_channel_receipts_commit_and_reopen_through_existing_lifecycle()
 // Reuse the existing full native SQLite lifecycle rather than construct a
 // separate persistence engine or duplicate the legacy workflow assertions.
 fn receipt_lifecycle_sqlite(transaction:Option<&str>,method:&str,dealer_delivery:bool,external_payment:bool){
-    receipt_lifecycle_with_freight_terms(transaction,method,dealer_delivery,external_payment,false,false,false);
+    receipt_lifecycle_with_freight_terms(transaction,method,dealer_delivery,external_payment,false,false,false,false);
 }
 
 #[test]
 fn native_client_freight_waiver_preserves_factory_cost_through_settlement(){
-    receipt_lifecycle_with_freight_terms(Some("B2B"),"PARCEL",false,false,true,false,false);
+    receipt_lifecycle_with_freight_terms(Some("B2B"),"PARCEL",false,false,true,false,false,false);
 }
 
 #[test]
 fn native_corrected_official_address_reaches_factory_export_and_reopen(){
-    receipt_lifecycle_with_freight_terms(Some("B2B"),"PARCEL",false,false,false,true,false);
+    receipt_lifecycle_with_freight_terms(Some("B2B"),"PARCEL",false,false,false,true,false,false);
 }
 
 #[test]
 fn native_client_special_price_save_remove_and_frozen_billing(){
-    receipt_lifecycle_with_freight_terms(Some("B2B"),"PARCEL",false,false,false,false,true);
+    receipt_lifecycle_with_freight_terms(Some("B2B"),"PARCEL",false,false,false,false,true,false);
 }
 
-fn receipt_lifecycle_with_freight_terms(transaction:Option<&str>,method:&str,dealer_delivery:bool,external_payment:bool,waived:bool,correct_address:bool,verify_special:bool){
+#[test]
+fn native_po_sender_precedence_reaches_factory_export_after_client_change(){
+    receipt_lifecycle_with_freight_terms(Some("B2B"),"PARCEL",false,false,false,false,false,true);
+}
+
+fn receipt_lifecycle_with_freight_terms(transaction:Option<&str>,method:&str,dealer_delivery:bool,external_payment:bool,waived:bool,correct_address:bool,verify_special:bool,verify_sender:bool){
     let current=transaction.is_some();
     let consumer=transaction==Some("B2C");
     let pickup=matches!(method,"PICKUP"|"DIRECT_HANDOVER");
@@ -1440,7 +1445,7 @@ fn receipt_lifecycle_with_freight_terms(transaction:Option<&str>,method:&str,dea
     let vat=if verify_vat{3000}else{0};
     let billed_charge=if waived{0}else{charge};
     let total=30000+billed_charge+vat;
-    let verify_customer_tier=transaction==Some("B2B")&&method=="PARCEL"&&!dealer_delivery&&!waived&&!verify_special;
+    let verify_customer_tier=transaction==Some("B2B")&&method=="PARCEL"&&!dealer_delivery&&!waived&&!verify_special&&!verify_sender;
     let (isolated,mut conn)=IsolatedDatabase::open();
     let mut initial=get_snapshot(&conn).expect("initial relational SQLite snapshot");
     let product_id=initial["products"][0]["id"].as_str().unwrap().to_owned();
@@ -1564,7 +1569,14 @@ fn receipt_lifecycle_with_freight_terms(transaction:Option<&str>,method:&str,dea
     }
 
     let at="2026-11-25T10:00:00+09:00";
-    let raw="합성 상품 1개 수취인 김테스트";
+    let raw=if verify_sender{
+        "송하인: 가상악기사 연락처: 02-7777-8888
+보내는곳: 서울특별시 마포구 월드컵로 20
+수취인: 김테스트
+서울특별시 강남구 테헤란로 123, 4층
+010-1234-5678"
+    }else{"합성 상품 1개 수취인 김테스트"};
+    let po_sender=json!({"name":"가상악기사","address":"서울특별시 마포구 월드컵로 20","phone":"02-7777-8888"});
     let mut draft=json!({
         "id":"order:unconfirmed-draft",
         "businessId":"business:lifecycle",
@@ -1655,6 +1667,31 @@ fn receipt_lifecycle_with_freight_terms(transaction:Option<&str>,method:&str,dea
             assert_eq!(old["totals"]["total"],88000);
             assert_eq!(old["freightLines"][0]["appliedCharge"],3000);
             assert_eq!(old["freightLines"][1]["appliedCharge"],25000);
+        }
+        if verify_sender{
+            let preview=|state:&Value,order:&Value,party:&Value|rust("calculate_reception_quote",
+                json!({"state":state,"order":order,"client":party})).unwrap()["freightLines"][0]["senderPreview"].clone();
+            assert_eq!(preview(&saved,&draft,&buyer)["name"],client["name"]);
+            let prior=saved["clients"].as_array().unwrap().iter().find(|c|c["id"]==client["id"]).unwrap().clone();
+            let mut edited=prior.clone();
+            let registered=json!({"id":"sender:client","name":"합성 등록 송하인",
+                "address":"서울특별시 종로구 세종대로 175","phone":"02-2222-3333"});
+            edited["dispatchSenders"]=json!([registered]);
+            saved=bando_data_access::mutate_client_checked_v2(&mut conn,&prior,"upsert_client",&edited).unwrap();
+            buyer=saved["clients"].as_array().unwrap().iter().find(|c|c["id"]==client["id"]).unwrap().clone();
+            let selected=preview(&saved,&draft,&buyer);
+            for key in ["name","address","phone"]{assert_eq!(selected[key],registered[key]);}
+            let analysis=business_core::execute("recognition","analyze_order",
+                json!({"state":saved,"raw":raw,"client":{"id":buyer["id"],"orderType":draft["orderType"],"explicitSalesSelection":true}})).expect("native PO sender recognition");
+            assert_eq!(analysis["senderReview"]["dispatch"]["status"],"explicit","{analysis}");
+            assert_eq!(analysis["senderReview"]["clientId"],client["id"]);
+            draft["senderReview"]=analysis["senderReview"].clone();
+            draft["analysisRaw"]=json!(raw);
+            let explicit=preview(&saved,&draft,&buyer);
+            for key in ["name","address","phone"]{assert_eq!(explicit[key],po_sender[key]);}
+            let mut released=draft.clone();
+            released["senderReview"]["released"]=json!(true);
+            assert_eq!(preview(&saved,&released,&buyer)["name"],registered["name"]);
         }
         if verify_special{
             // Change only the employee's per-variant exception via the same
@@ -1866,6 +1903,11 @@ fn receipt_lifecycle_with_freight_terms(transaction:Option<&str>,method:&str,dea
         }
         assert_eq!(confirmed["orders"][0]["senderSnapshot"],json!({}));
         assert!(confirmed["orders"][0].get("senderSnapshotsByRecipient").is_none());
+    }else if verify_sender{
+        for key in ["name","address","phone"]{
+            assert_eq!(confirmed["orders"][0]["senderSnapshot"][key],po_sender[key]);
+            assert_eq!(confirmed["orders"][0]["senderSnapshotsByRecipient"]["recipient:unconfirmed-draft"]["FACTORY"][key],po_sender[key]);
+        }
     }else{
         assert_eq!(confirmed["orders"][0]["senderSnapshot"]["id"],if registered_sender{json!("sender:lifecycle")}else{client["id"].clone()});
         if dealer_delivery{assert_eq!(confirmed["orders"][0]["senderSnapshot"]["name"],"합성 등록 송하인");}
@@ -1971,6 +2013,15 @@ fn receipt_lifecycle_with_freight_terms(transaction:Option<&str>,method:&str,dea
             "eventId":"lifecycle:freight","now":at,"actor":"검증 담당자"}));
         persist(&mut reopened,&committed,freight["state"].clone())
     };
+    if verify_sender{
+        let prior=saved["clients"].as_array().unwrap().iter().find(|c|c["id"]==client["id"]).unwrap().clone();
+        let mut edited=prior.clone();
+        edited["dispatchSenders"][0]["name"]=json!("변경된 등록 송하인");
+        edited["dispatchSenders"][0]["phone"]=json!("02-4444-5555");
+        let frozen=saved["orders"][0].clone();
+        saved=bando_data_access::mutate_client_checked_v2(&mut reopened,&prior,"upsert_client",&edited).unwrap();
+        assert_eq!(saved["orders"][0],frozen);
+    }
     let quick_id=if mixed{
         let quick=saved["workflow"]["shipments"].as_array().unwrap().iter()
             .find(|s|s["recipientId"]=="recipient:unconfirmed-draft-quick").unwrap()["id"].clone();
@@ -2287,15 +2338,15 @@ fn receipt_lifecycle_with_freight_terms(transaction:Option<&str>,method:&str,dea
     }
     let preview=output("prepare_factory_export",json!({"state":saved,"ids":[queue_id]}));
     assert_eq!(preview["rows"][0]["values"][11],
-        if dealer_delivery{json!("합성 등록 송하인")}else{client["name"].clone()});
-    assert_eq!(preview["rows"][0]["values"][13],client["address"]);
+        if verify_sender{po_sender["name"].clone()}else if dealer_delivery{json!("합성 등록 송하인")}else{client["name"].clone()});
+    assert_eq!(preview["rows"][0]["values"][13],if verify_sender{po_sender["address"].clone()}else{client["address"].clone()});
     if correct_address{
         assert_eq!(preview["rows"][0]["values"][1],"03172");
         assert_eq!(preview["rows"][0]["values"][2],corrected_address);
         assert_eq!(saved["orders"][0]["recipients"][0]["postcode"],"03172");
         assert_eq!(saved["orders"][0]["recipients"][0]["address"],corrected_address);
     }
-    assert_eq!(preview["rows"][0]["values"][14],client["phone"]);
+    assert_eq!(preview["rows"][0]["values"][14],if verify_sender{po_sender["phone"].clone()}else{client["phone"].clone()});
     assert_eq!(get_snapshot(&reopened).unwrap(),saved);
     // This tests the native export ledger boundary, not XLSX file bytes.
     let exported=output("finalize_export",json!({"state":saved,"preview":preview,
@@ -2382,6 +2433,11 @@ fn receipt_lifecycle_with_freight_terms(transaction:Option<&str>,method:&str,dea
     let final_state=get_snapshot(&final_reopen).unwrap();
     assert_eq!(final_state,saved);
     assert_eq!(report(&final_state).0,settled);
+    if verify_sender{
+        for key in ["name","address","phone"]{
+            assert_eq!(final_state["orders"][0]["senderSnapshot"][key],po_sender[key]);
+        }
+    }
     if verify_special{
         let order=&final_state["orders"][0];
         let live=final_state["clients"].as_array().unwrap().iter().find(|c|c["id"]==client["id"]).unwrap();
