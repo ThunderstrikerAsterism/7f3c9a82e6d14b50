@@ -2662,6 +2662,60 @@ fn native_product_excel_backup_commit_reopen_and_stale_revision_guard() {
     assert_eq!(restored["priceHistory"],edited["priceHistory"]);
 }
 
+/// The settings catalog-group editor changes a name, not product identity
+/// or the already confirmed order that refers to it.
+#[test]
+fn native_catalog_group_rename_preserves_confirmed_order_and_billing(){
+    let (isolated,mut conn)=IsolatedDatabase::open();
+    let source=stage_three(&get_snapshot(&conn).unwrap(),"POSTPAID");
+    let before=write_snapshot(&mut conn,source,0,true).unwrap();
+    let product=&before["products"][0];
+    let group=bando_data_access::product_catalog_key(product).to_owned();
+    let old=bando_data_access::catalog_group_name(&before,&group).to_owned();
+    let totals=|state:&Value|rust("calculate_shipment_totals",json!({
+        "state":state,"shipmentId":"shipment:synthetic"})).unwrap();
+    let notice=|state:&Value|business_core::execute("output","render_payment_notice",json!({
+        "state":state,"groupId":"group:synthetic"})).unwrap();
+    let history=|state:&Value|rust("list_order_history",json!({
+        "state":state,"query":"","date":"2026-11-13"})).unwrap();
+    let original=totals(&before);
+    assert_eq!(original["total"],36300);
+    let payment=notice(&before);
+    assert!(payment["payment"].as_str().unwrap().contains("36,300"));
+    let prior_history=history(&before);
+    assert_eq!(prior_history.as_array().unwrap().len(),1);
+
+    let rename=json!({"expectedRevision":before["revision"],"action":"change_category","data":{
+        "catalogGroup":true,"categoryId":bando_data_access::category_root_id(&group),
+        "name":"Synthetic Renamed Catalog","expectedScope":bando_data_access::management_scope_token(&before,"categories")
+    }});
+    bando_data_access::patch_product_v2(&mut conn,&rename).expect("actual settings catalog editor write");
+    let after=get_snapshot(&conn).unwrap();
+    assert_ne!(old,"Synthetic Renamed Catalog");
+    assert_eq!(bando_data_access::resolve_catalog_group(&after,"Synthetic Renamed Catalog").unwrap(),group);
+    assert_eq!(after["revision"],before["revision"].as_u64().unwrap()+1);
+    for key in ["products","orders","workflow","clients","shipping","aliases"]{
+        assert_eq!(after[key],before[key],"rename must not rewrite {key}");
+    }
+    for key in ["businessProfiles","salesChannels","accounts"]{
+        assert_eq!(after["settings"][key],before["settings"][key],"rename must not rewrite {key}");
+    }
+    let mut stale=rename;
+    stale["data"]["name"]=json!("Obsolete Editor Name");
+    assert!(bando_data_access::patch_product_v2(&mut conn,&stale).is_err());
+    assert_eq!(get_snapshot(&conn).unwrap(),after);
+    drop(conn);
+    let reopened=initialize_database(&isolated.root.join("state.sqlite")).unwrap();
+    let restored=get_snapshot(&reopened).unwrap();
+    assert_eq!(restored,after);
+    let catalog=bando_data_access::read_v2_catalog_snapshot(&reopened).unwrap();
+    assert_eq!(bando_data_access::catalog_group_name(&catalog,&group),"Synthetic Renamed Catalog");
+    assert_eq!(catalog["products"],before["products"]);
+    assert_eq!(totals(&restored),original);
+    assert_eq!(notice(&restored),payment);
+    assert_eq!(history(&restored),prior_history);
+}
+
 /// Alias UI -> shared Rust patch_product_v2 -> original catalog_clients::save_alias
 /// -> revision-checked SQLite writer. No fake backend or operating DB mutation.
 #[test]
