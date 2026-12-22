@@ -1409,6 +1409,15 @@ fn current_sales_channel_receipts_commit_and_reopen_through_existing_lifecycle()
 // Reuse the existing full native SQLite lifecycle rather than construct a
 // separate persistence engine or duplicate the legacy workflow assertions.
 fn receipt_lifecycle_sqlite(transaction:Option<&str>,method:&str,dealer_delivery:bool,external_payment:bool){
+    receipt_lifecycle_with_freight_terms(transaction,method,dealer_delivery,external_payment,false);
+}
+
+#[test]
+fn native_client_freight_waiver_preserves_factory_cost_through_settlement(){
+    receipt_lifecycle_with_freight_terms(Some("B2B"),"PARCEL",false,false,true);
+}
+
+fn receipt_lifecycle_with_freight_terms(transaction:Option<&str>,method:&str,dealer_delivery:bool,external_payment:bool,waived:bool){
     let current=transaction.is_some();
     let consumer=transaction==Some("B2C");
     let pickup=matches!(method,"PICKUP"|"DIRECT_HANDOVER");
@@ -1419,8 +1428,9 @@ fn receipt_lifecycle_sqlite(transaction:Option<&str>,method:&str,dealer_delivery
     let charge=if pickup{0}else{3000};
     let verify_vat=transaction==Some("B2B")&&method=="PARCEL"&&dealer_delivery;
     let vat=if verify_vat{3000}else{0};
-    let total=30000+charge+vat;
-    let verify_customer_tier=transaction==Some("B2B")&&method=="PARCEL"&&!dealer_delivery;
+    let billed_charge=if waived{0}else{charge};
+    let total=30000+billed_charge+vat;
+    let verify_customer_tier=transaction==Some("B2B")&&method=="PARCEL"&&!dealer_delivery&&!waived;
     let (isolated,mut conn)=IsolatedDatabase::open();
     let mut initial=get_snapshot(&conn).expect("initial relational SQLite snapshot");
     let product_id=initial["products"][0]["id"].as_str().unwrap().to_owned();
@@ -1442,7 +1452,7 @@ fn receipt_lifecycle_sqlite(transaction:Option<&str>,method:&str,dealer_delivery
         "name":"합성 미확정 거래처",
         "tier":"retail",
         "payment":if button_payment{"PREPAID"}else{"POSTPAID"},
-        "shippingFeeExcluded":false,
+        "shippingFeeExcluded":waived,
         "defaultApplyVat":if verify_vat{Value::Null}else{json!(false)},
         "address":"서울특별시 강남구 테헤란로 123",
         "phone":"02-1234-5678",
@@ -1669,7 +1679,18 @@ fn receipt_lifecycle_sqlite(transaction:Option<&str>,method:&str,dealer_delivery
                 assert_eq!(quote["totals"]["total"],expected+3000);
             }
         }
-        if transaction==Some("B2B")&&method=="PARCEL"&&!dealer_delivery{
+        if waived{
+            let mut charged=buyer.clone();
+            charged["shippingFeeExcluded"]=json!(false);
+            for (customer,fee) in [(&charged,3000),(&buyer,0)]{
+                let quote=rust("calculate_reception_quote",json!({"state":saved,"order":draft,"client":customer})).unwrap();
+                assert_eq!(quote["freightLines"][0]["appliedCharge"],3000);
+                assert_eq!(quote["freightLines"][0]["billableCharge"],fee);
+                assert_eq!(quote["totals"]["shipping"],fee);
+                assert_eq!(quote["totals"]["total"],30000+fee);
+            }
+        }
+        if transaction==Some("B2B")&&method=="PARCEL"&&!dealer_delivery&&!waived{
             // Same paid parcel and address: only change the employee's
             // choice via the reception reducer. Stored base must not double.
             let checked_case=|incoming:&Value,checked:bool,applied:i64|{
@@ -1886,7 +1907,14 @@ fn receipt_lifecycle_sqlite(transaction:Option<&str>,method:&str,dealer_delivery
             saved=persist(&mut reopened,&saved,automatic["state"].clone());
             assert_eq!(render(&saved),before);
         }
-        let generated=if verify_vat&&step==3{
+        let generated=if waived&&step==3{
+            let message=output("render_payment_notice",json!({"state":saved,"groupId":group_id}));
+            let text=message["payment"].as_str().unwrap();
+            assert!(text.contains("\u{BA74}\u{C81C}"),"waived freight notice: {text}");
+            assert!(text.contains("30,000"),"waived freight total: {text}");
+            assert!(!text.contains("33,000"));
+            Some(text.to_owned())
+        }else if verify_vat&&step==3{
             let message=output("render_payment_notice",json!({"state":saved,"groupId":group_id}));
             let text=message["payment"].as_str().unwrap();
             assert!(text.contains("36,000"),"payment copy total: {text}");
@@ -1902,7 +1930,7 @@ fn receipt_lifecycle_sqlite(transaction:Option<&str>,method:&str,dealer_delivery
     }
     let totals=rust("calculate_shipment_totals",json!({"state":saved,"shipmentId":shipment_id})).unwrap();
     assert_eq!(totals["subtotal"],30000);
-    assert_eq!(totals["shipping"],charge);
+    assert_eq!(totals["shipping"],billed_charge);
     assert_eq!(totals["vat"],vat);
     assert_eq!(totals["total"],total);
     if prepaid{
@@ -2183,14 +2211,14 @@ fn receipt_lifecycle_sqlite(transaction:Option<&str>,method:&str,dealer_delivery
         assert_eq!(saved["workflow"]["confirmations"][0]["allocations"],
             json!([{"shipmentId":shipment_id,"amount":total}]));
     }else{
-        assert_eq!(saved["workflow"]["payments"][0]["amount"],33000);
+        assert_eq!(saved["workflow"]["payments"][0]["amount"],total);
     }
     let (settled,history)=report(&saved);
     assert_eq!(history[0]["status"],"공장 회신 완료");
     assert_eq!(settled["billedKnown"],total);
     assert_eq!(settled["vatKnown"],vat);
-    assert_eq!(settled["shippingKnown"],3000);
-    assert_eq!(settled["paidCash"],if dealer_delivery{0}else{33000});
+    assert_eq!(settled["shippingKnown"],billed_charge);
+    assert_eq!(settled["paidCash"],if dealer_delivery{0}else{total});
     if dealer_delivery{assert_eq!(settled["approvedPaymentKnown"],total);}
     assert_eq!(settled["outstandingKnown"],0);
     assert_eq!(settled["actualFreightKnown"],4000);
@@ -2201,6 +2229,12 @@ fn receipt_lifecycle_sqlite(transaction:Option<&str>,method:&str,dealer_delivery
     let final_state=get_snapshot(&final_reopen).unwrap();
     assert_eq!(final_state,saved);
     assert_eq!(report(&final_state).0,settled);
+    if waived{
+        assert_eq!(final_state["orders"][0]["clientSnapshot"]["shippingFeeExcluded"],true);
+        assert_eq!(settled["shippingKnown"],0);
+        assert_eq!(settled["actualFreightKnown"],4000);
+        assert_eq!(settled["billedKnown"],30000);
+    }
     if verify_customer_tier{
         let notice=&final_state["workflow"]["groups"][0]["notices"][0];
         assert_eq!(notice["account"]["id"],"account:lifecycle");
