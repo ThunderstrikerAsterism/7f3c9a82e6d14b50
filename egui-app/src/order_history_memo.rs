@@ -126,13 +126,35 @@ mod quick_phone_tests{
         for key in ["products","clients","orders"]{state.as_object_mut().unwrap().remove(key);}
         tx.execute("INSERT INTO app_state VALUES(1,?1)",[state.to_string()]).unwrap();
         tx.commit().unwrap();
+        // Drive the same history projection that supplies the actual
+        // delivery-copy button and popup, from the persisted shipment data.
+        let copy_display=|state:&Value|{
+            let projected=gateway::rules::execute("list_order_history_view",json!({
+                "state":state,"query":"","dateFrom":"2026-12-03","dateTo":"2026-12-03",
+                "dateBasis":"RECEPTION","trackingOrder":[]
+            })).expect("native history view for the saved order");
+            let row=projected.as_array().unwrap().iter().find(|r|r["order"]["id"]=="o")
+                .expect("saved order is visible in history");
+            row["display"].clone()
+        };
         let before=bando_data_access::read_v2_snapshot(&conn).unwrap();
+        let pending=copy_display(&before);
+        assert_eq!(pending["trackingCopyReady"],false);
+        assert_eq!(pending["trackingCopyEntries"],json!([
+            {"label":"합성 수취인 퀵배송 기사 미등록","message":""}
+        ]));
         let first=save_quick_phone_on_connection(&mut conn,7,"s","010-0000-0001").unwrap();
         assert_eq!(first["revision"],8);
         drop(conn);
         let mut conn=rusqlite::Connection::open(&path).unwrap();
         let registered=bando_data_access::read_v2_snapshot(&conn).unwrap();
         assert_eq!(registered["workflow"]["shipments"][0]["quickDriverPhone"],"010-0000-0001");
+        let first_copy=copy_display(&registered);
+        assert_eq!(first_copy["trackingCopyReady"],true);
+        assert_eq!(first_copy["trackingMessage"],"합성 수취인 퀵배송 010-0000-0001");
+        assert_eq!(first_copy["trackingCopyEntries"],json!([
+            {"label":"합성 수취인 퀵배송 010-0000-0001","message":"합성 수취인 퀵배송 010-0000-0001"}
+        ]));
         assert_eq!(registered["workflow"]["shipments"][0]["actualFreight"]["FACTORY"],expected);
         assert_eq!(registered["workflow"]["events"].as_array().unwrap().len(),1);
         assert!(save_quick_phone_on_connection(&mut conn,7,"s","010-0000-0002").is_err());
@@ -143,6 +165,14 @@ mod quick_phone_tests{
         let conn=rusqlite::Connection::open(&path).unwrap();
         let after=bando_data_access::read_v2_snapshot(&conn).unwrap();
         assert_eq!(after["workflow"]["shipments"][0]["quickDriverPhone"],"010-0000-0002");
+        let changed_copy=copy_display(&after);
+        assert_eq!(changed_copy["trackingCopyReady"],true);
+        assert_eq!(changed_copy["trackingMessage"],"합성 수취인 퀵배송 010-0000-0002");
+        assert_eq!(changed_copy["trackingCopyEntries"],json!([
+            {"label":"합성 수취인 퀵배송 010-0000-0002","message":"합성 수취인 퀵배송 010-0000-0002"}
+        ]));
+        assert!(!changed_copy["trackingMessage"].as_str().unwrap().contains("010-0000-0000"),
+            "recipient phone must not be copied as the driver's contact");
         assert_eq!(after["orders"],before["orders"]);
         for key in ["queue","payments","confirmations","deliveries"]{assert_eq!(after["workflow"][key],before["workflow"][key]);}
         for key in ["tracking","charges","quickSnapshot"]{assert_eq!(after["workflow"]["shipments"][0][key],before["workflow"]["shipments"][0][key]);}
