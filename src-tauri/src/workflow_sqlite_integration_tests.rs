@@ -1622,6 +1622,31 @@ fn receipt_lifecycle_sqlite(transaction:Option<&str>,method:&str,dealer_delivery
             assert_eq!(old["freightLines"][0]["appliedCharge"],3000);
             assert_eq!(old["freightLines"][1]["appliedCharge"],25000);
         }
+        if transaction==Some("B2B")&&method=="PARCEL"&&!dealer_delivery{
+            // Same paid parcel and address: only change the employee's
+            // choice via the reception reducer. Stored base must not double.
+            let checked_case=|incoming:&Value,checked:bool,applied:i64|{
+                let edited=rust("apply_manual_classification",json!({
+                    "action":"set_manual_delivery_option","state":saved,"order":incoming,
+                    "model":{"rows":incoming["recipients"],"assignments":{}},
+                    "cell":{"recipientId":"recipient:unconfirmed-draft","field":"remoteDelivery"},
+                    "value":checked
+                })).expect("native reception checkbox edit");
+                let mut order=incoming.clone();
+                order["recipients"]=edited["model"]["rows"].clone();
+                assert_eq!(order["recipients"][0]["remoteDelivery"]["checked"],checked);
+                let quote=rust("calculate_reception_quote",json!({"state":saved,"order":order,"client":buyer}))
+                    .expect("paid parcel quote after remote-delivery edit");
+                assert_eq!(quote["freightLines"][0]["appliedCharge"],applied);
+                assert_eq!(quote["totals"]["total"],30000+applied);
+                assert_eq!(quote["order"]["recipients"][0]["shippingCharges"]["FACTORY"],3000);
+                quote["order"].clone()
+            };
+            let ordinary=checked_case(&draft,false,3000);
+            let remote=checked_case(&ordinary,true,6000);
+            let still_remote=checked_case(&remote,true,6000);
+            draft=checked_case(&still_remote,false,3000);
+        }
         let quote=rust("calculate_reception_quote",json!({"state":saved,"order":draft,"client":buyer}))
             .expect("selected current route must quote before entering the operational ledger");
         assert_eq!(quote["totals"]["total"],total+if mixed{55000}else{0});
