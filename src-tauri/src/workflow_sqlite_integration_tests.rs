@@ -3103,10 +3103,32 @@ fn native_alias_sqlite_save_correction_and_stale_editor_rejection() {
         .expect("registered seeded product");
     let pid=p["id"].as_str().unwrap();
     let revision=before["revision"].as_u64().unwrap();
+    // Analyze the same order text before and after the real alias writer.
+    // Inspect actual product identity and quantity, not assignment candidates.
+    let recognize=|state:&Value,alias:&str| {
+        let raw=format!("수취인: 김가상
+{alias} 2개 서울특별시 마포구 월드컵로 20
+010-2345-6789");
+        let output=business_core::execute("recognition","analyze_order",
+            json!({"state":state,"raw":raw,"client":Value::Null})).unwrap();
+        output["recipients"].as_array().unwrap().iter()
+            .flat_map(|row|row["items"].as_array().into_iter().flatten())
+            .filter(|item|item["productId"]==pid).cloned().collect::<Vec<_>>()
+    };
+    let check=|state:&Value,alias:&str,present:bool|{
+        let matched=recognize(state,alias);
+        if present{
+            assert_eq!(matched.len(),1,"{alias} {matched:?}");
+            assert_eq!(matched[0]["variantId"],p["variants"][0]["id"]);
+            assert_eq!(matched[0]["quantity"],2);
+        }else{assert!(matched.is_empty(),"unexpected recognized product for {alias}: {matched:?}");}
+    };
+    check(&before,"XALIASQZ",false);
+    check(&before,"YNEWTEXTKB",false);
     let request=json!({
         "expectedRevision":revision,"action":"save_alias",
         "data":{"record":{
-            "id":"","text":"별칭통합검증_가상표기_001",
+            "id":"","text":"XALIASQZ",
             "productId":pid,"clientId":null
         }}
     });
@@ -3116,7 +3138,7 @@ fn native_alias_sqlite_save_correction_and_stale_editor_rejection() {
     assert_eq!(response["revision"],json!(revision+1));
     assert_eq!(first["revision"],response["revision"]);
     let record=first["aliases"].as_array().unwrap().iter()
-        .find(|v|v["text"]=="별칭통합검증_가상표기_001").unwrap();
+        .find(|v|v["text"]=="XALIASQZ").unwrap();
     let alias_id=record["id"].as_str().unwrap().to_owned();
     assert_eq!(record["productId"],pid);
     assert_eq!(record["variantId"],p["variants"][0]["id"]);
@@ -3124,13 +3146,15 @@ fn native_alias_sqlite_save_correction_and_stale_editor_rejection() {
     assert!(record["createdAt"].is_string());
     assert_eq!(first["products"],before["products"]);
     assert_eq!(first["orders"],before["orders"]);
+    check(&first,"XALIASQZ",true);
+    check(&first,"YNEWTEXTKB",false);
 
     // Edit same alias ID without creating a duplicate row.
     let correction=json!({
         "expectedRevision":revision+1,"action":"save_alias",
         "data":{"record":{
             "id":alias_id,
-            "text":"별칭통합검증_수정_002",
+            "text":"YNEWTEXTKB",
             "productId":pid,"clientId":null
         }}
     });
@@ -3140,7 +3164,9 @@ fn native_alias_sqlite_save_correction_and_stale_editor_rejection() {
         before["aliases"].as_array().unwrap().len()+1);
     assert_eq!(corrected["aliases"].as_array().unwrap()
         .iter().find(|v|v["id"]==alias_id).unwrap()["text"],
-        "별칭통합검증_수정_002");
+        "YNEWTEXTKB");
+    check(&corrected,"XALIASQZ",false);
+    check(&corrected,"YNEWTEXTKB",true);
 
     // Another alias editor carrying the obsolete revision is refused.
     let error=bando_data_access::patch_product_v2(&mut conn,&request)
@@ -3150,9 +3176,26 @@ fn native_alias_sqlite_save_correction_and_stale_editor_rejection() {
         "failed stale write must leave revisions, aliases and orders untouched");
     drop(conn);
 
-    let reopen=initialize_database(&isolated.root.join("state.sqlite")).unwrap();
-    assert_eq!(get_snapshot(&reopen).unwrap(),corrected);
+    let mut reopen=initialize_database(&isolated.root.join("state.sqlite")).unwrap();
+    let reloaded=get_snapshot(&reopen).unwrap();
+    assert_eq!(reloaded,corrected);
+    check(&reloaded,"XALIASQZ",false);
+    check(&reloaded,"YNEWTEXTKB",true);
+    let expected=reloaded["aliases"].as_array().unwrap().iter().find(|v|v["id"]==alias_id).unwrap();
+    bando_data_access::patch_product_v2(&mut reopen,&json!({
+        "expectedRevision":reloaded["revision"],"action":"delete_alias",
+        "data":{"aliasId":alias_id,"expectedEntity":expected}
+    })).unwrap();
+    let deleted=get_snapshot(&reopen).unwrap();
+    assert_eq!(deleted["aliases"],before["aliases"]);
+    for key in ["products","orders","clients","workflow"]{assert_eq!(deleted[key],before[key]);}
+    check(&deleted,"XALIASQZ",false);
+    check(&deleted,"YNEWTEXTKB",false);
     drop(reopen);
+    let final_reopen=initialize_database(&isolated.root.join("state.sqlite")).unwrap();
+    let final_state=get_snapshot(&final_reopen).unwrap();
+    assert_eq!(final_state,deleted);
+    check(&final_state,"YNEWTEXTKB",false);
 }
 
 
