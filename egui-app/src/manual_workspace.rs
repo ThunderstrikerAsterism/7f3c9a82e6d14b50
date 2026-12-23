@@ -5023,6 +5023,108 @@ mod inline_recognition_identity_tests{
 mod direct_input_workspace_tests{
     use super::*;
 
+    /// Exercise the native editor and the real preview SQLite autosave, not
+    /// just a fabricated saved DIRECT model. The isolated child has no access
+    /// to the caller's working or operating database.
+    #[test]
+    fn direct_input_editor_edits_reopen_through_sqlite_autosave(){
+        const CHILD:&str="ASTERISM_SYNTHETIC_DIRECT_TEST_CHILD";
+        if std::env::var_os(CHILD).is_none(){
+            let result=std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact","manual_workspace::direct_input_workspace_tests::direct_input_editor_edits_reopen_through_sqlite_autosave","--nocapture"])
+                .env(CHILD,"1").env_remove("BANDO_EGUI_BUSINESS_DB")
+                .env_remove("BANDO_EGUI_CLIENT_INDEX").env_remove("BANDO_EGUI_DEVELOPER_TEST")
+                .env("BANDO_HUB_GATEWAY","local").output().unwrap();
+            assert!(result.status.success(),"{}\n{}",String::from_utf8_lossy(&result.stdout),String::from_utf8_lossy(&result.stderr));
+            assert!(String::from_utf8_lossy(&result.stdout).contains("DIRECT_AUTOSAVE_ROUNDTRIP_OK"));
+            return;
+        }
+        assert_eq!(std::env::var(CHILD).unwrap(),"1");
+        assert!(std::env::var_os("BANDO_EGUI_BUSINESS_DB").is_none());
+        let root=std::env::temp_dir().join(format!("asterism-direct-test-{}",uuid::Uuid::new_v4()));
+        std::fs::create_dir(&root).unwrap();
+        struct Cleanup(std::path::PathBuf);
+        impl Drop for Cleanup{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}
+        let _cleanup=Cleanup(root.clone());
+        std::env::set_var("LOCALAPPDATA",&root);
+        std::env::set_var("APPDATA",&root);
+        std::env::set_var("HOME",&root);
+        let api:Arc<dyn BandoGateway>=Arc::new(crate::gateway::LocalGateway);
+        let ctx=Context::default();
+        let mut source=api.load_working_source().unwrap();
+        let draft=|id:&str,raw:&str|WorkingReception{
+            id:id.into(),raw:raw.into(),order_type:"AGENCY".into(),
+            source_input_method:None,last_input_method:None,
+            analysis_raw:None,analysis_evidence:None,analysis_view:None,
+            client_match:None,chat_handle:None,chat_title:None,
+            client_id:None,client_selection:None,business_id:None,sales_channel_id:None,
+            pricing_preview:None,working_version:None,working_synced:false,
+            manual_model:None,folder_image_key:None,edit_history:Vec::new(),
+        };
+        source.active_id=Some("direct-draft".into());
+        source.raw=String::new();
+        source.order_type="AGENCY".into();
+        source.drafts=vec![draft("direct-draft",""),draft("other-draft","Other source")];
+        source.revision=api.save_working_source(&source).unwrap();
+        let wait=|editor:&mut ManualWorkspace|{
+            let end=std::time::Instant::now()+std::time::Duration::from_secs(10);
+            while editor.busy() && std::time::Instant::now()<end{
+                editor.poll();
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            assert!(!editor.busy(),"native editor worker timed out");
+            assert!(editor.error.is_none(),"{:?}",editor.error);
+        };
+        let mut editor=ManualWorkspace::new_direct(source.drafts[0].clone(),api.clone(),ctx.clone());
+        wait(&mut editor);
+        assert_eq!(list(editor.model.as_ref().unwrap(),"rows").len(),1);
+        editor.request_resize(2,&ctx);
+        wait(&mut editor);
+        let rows=list(editor.model.as_ref().unwrap(),"rows");
+        assert_eq!(rows.len(),2);
+        let a=text(&rows[0],"id").to_owned();
+        let b=text(&rows[1],"id").to_owned();
+        assert_ne!(a,b);
+        for (rid,field,value) in [(&a,"name","QA recipient A"),(&b,"name","QA recipient B"),(&a,"note","QA memo A")]{
+            editor.action("set_manual_recipient_field",json!({"cell":{"recipientId":rid,"field":field},"value":value}),&ctx);
+            wait(&mut editor);
+        }
+        editor.apply(&ctx);
+        wait(&mut editor);
+        let (order,_,_)=editor.applied.take().expect("direct application");
+        assert_eq!(order["recipients"][0]["name"],"QA recipient A");
+        assert_eq!(order["recipients"][1]["name"],"QA recipient B");
+        assert_eq!(order["recipients"][0]["note"],"QA memo A");
+        // Same direct snapshot shape emitted by the main reception handler.
+        let mut next=source.clone();
+        next.drafts[0].manual_model=Some(json!({"mode":"DIRECT","sourceRaw":"","orderType":"AGENCY",
+            "clientId":null,"model":editor.model.take().unwrap(),"assignmentOrder":editor.assignment_order}));
+        let worker=crate::source_autosave::SourceAutosave::new(api.clone(),source.clone(),ctx.clone());
+        worker.queue_with_feedback(next,Vec::new()).unwrap();
+        drop(worker);
+        let reopened=api.load_working_source().unwrap();
+        assert!(reopened.revision>source.revision);
+        assert_eq!(reopened.drafts[1].raw,"Other source");
+        assert!(reopened.drafts[1].manual_model.is_none());
+        let saved=&reopened.drafts[0];
+        assert!(saved.analysis_raw.is_none()&&saved.analysis_evidence.is_none()&&saved.analysis_view.is_none());
+        let display=crate::reception_service::ReceptionAnalysis::from_working_source(saved).unwrap();
+        assert_eq!(display.recognition["recipients"][0]["name"],"QA recipient A");
+        assert_eq!(display.recognition["recipients"][1]["name"],"QA recipient B");
+        assert_eq!(display.recognition["recipients"][0]["note"],"QA memo A");
+        assert!(display.source_recognition.is_none());
+        let mut again=ManualWorkspace::new_direct(saved.clone(),api.clone(),ctx.clone());
+        wait(&mut again);
+        let rows=list(again.model.as_ref().unwrap(),"rows");
+        assert_eq!(text(&rows[0],"id"),a);
+        assert_eq!(text(&rows[1],"id"),b);
+        assert_eq!(text(&rows[0],"note"),"QA memo A");
+        assert!(list(again.model.as_ref().unwrap(),"blocks").is_empty());
+        assert!(api.save_working_source(&source).is_err(),"stale snapshot must not erase the saved direct entry");
+        assert_eq!(api.load_working_source().unwrap().drafts[0].manual_model,saved.manual_model);
+        println!("DIRECT_AUTOSAVE_ROUNDTRIP_OK");
+    }
+
     #[test]
     fn direct_input_has_one_initial_shipment_and_no_source_evidence(){
         let gateway=crate::gateway::LocalGateway;
