@@ -3115,6 +3115,95 @@ fn native_product_dispatch_assignment_reaches_new_receipt_and_preserves_history(
     }
 }
 
+/// The currently approved product-channel membership is a management filter,
+/// not a sales permission. Test the real bulk edit and current explicit quote.
+#[test]
+fn native_bulk_product_channel_membership_updates_filter_without_blocking_current_receipt(){
+    let (isolated,mut conn)=IsolatedDatabase::open();
+    let mut base=stage_three(&get_snapshot(&conn).unwrap(),"POSTPAID");
+    base["products"][0]["origin"]=json!("FACTORY");
+    base["products"][0]["variants"][0]["wholesale"]=json!(30000);
+    base["settings"]["dispatchLocations"]=json!([
+        {"id":"FACTORY","name":"QA factory","active":true,"mode":"REQUEST","fulfillmentMethods":["PARCEL"]}
+    ]);
+    let channel="channel:membership-test";
+    base["settings"]["salesChannels"].as_array_mut().unwrap().push(json!({
+        "id":channel,"name":"QA product membership","platform":"발주서 접수","active":true,
+        "businessId":"business:synthetic","defaultDispatchLocationId":"FACTORY",
+        "dispatchLocationIds":["FACTORY"],"accountId":"synthetic-account",
+        "policy":{"version":2,"transactionType":"B2B","fulfillmentMethods":["PARCEL"],
+            "pricing":"CLIENT_TIER","sender":"RECOGNIZED_CLIENT","freight":"DELIVERY_GROUP",
+            "vat":{"enabled":false,"rateBps":1000}}
+    }));
+    let old=write_snapshot(&mut conn,base,0,true).unwrap();
+    let product=&old["products"][0];
+    let pid=product["id"].clone();
+    let client=&old["clients"][0];
+    let draft=json!({"id":"order:new-membership","orderType":"AGENCY","salesChannelId":channel,
+        "businessId":"business:synthetic","salesChannelSelection":"MANUAL","clientId":client["id"],
+        "recipients":[{"id":"recipient:new-membership","name":"QA recipient",
+            "address":"서울특별시 종로구 대학로 123","freightCode":"010","shippingCharges":{"FACTORY":3000},
+            "items":[{"id":"item:new-membership","productId":pid,"variantId":product["variants"][0]["id"],
+                "quantity":1,"quantityConfirmed":true}]}]});
+    let filter=|conn:&Connection,id:&str|{
+        let catalog=bando_data_access::read_v2_catalog_snapshot(conn).unwrap();
+        let products=business_core::execute("catalog_clients","management_products",json!({
+            "state":catalog,"query":"","salesChannelFilter":id
+        })).unwrap();
+        products.as_array().unwrap().contains(&pid)
+    };
+    let quote=|state:&Value|{
+        let q=rust("calculate_reception_quote",json!({"state":state,"order":draft,"client":client})).unwrap();
+        assert_eq!(q["order"]["salesChannelId"],channel);
+        assert_eq!(q["order"]["recipients"][0]["items"][0]["productId"],pid);
+        assert_eq!(q["totals"]["subtotal"],30000);
+        assert_eq!(q["totals"]["total"],33000);
+    };
+    let request=|prior:&Value,target:&str,op:&str,linked:bool|json!({
+        "expectedRevision":prior["revision"],"action":"change_product_sales_channels","data":{
+            "salesChannelId":target,"operation":op,
+            "products":[{"productId":pid,"expectedLinked":linked}]
+        }
+    });
+    assert!(filter(&conn,"channel:synthetic"));
+    assert!(!filter(&conn,channel));
+    assert!(!filter(&conn,""));
+    quote(&old);
+    let mut invalid=request(&old,channel,"add",false);
+    invalid["data"]["products"].as_array_mut().unwrap().push(json!({"productId":"missing","expectedLinked":false}));
+    assert!(bando_data_access::patch_product_v2(&mut conn,&invalid).is_err());
+    assert_eq!(get_snapshot(&conn).unwrap(),old);
+    let mut current=old.clone();
+    for (target,op,prev,links,a,b,unassigned) in [
+        (channel,"add",false,json!(["channel:synthetic",channel]),true,true,false),
+        ("channel:synthetic","remove",true,json!([channel]),false,true,false),
+        (channel,"remove",true,json!([]),false,false,true),
+        ("channel:synthetic","add",false,json!(["channel:synthetic"]),true,false,false)
+    ]{
+        let reply=bando_data_access::patch_product_v2(&mut conn,&request(&current,target,op,prev)).unwrap();
+        assert_eq!(reply["productSalesChannelResult"]["changed"],1);
+        current=get_snapshot(&conn).unwrap();
+        assert_eq!(current["products"][0]["salesChannelIds"],links);
+        assert_eq!(filter(&conn,"channel:synthetic"),a);
+        assert_eq!(filter(&conn,channel),b);
+        assert_eq!(filter(&conn,""),unassigned);
+        quote(&current);
+        let mut expected=product.clone();
+        expected["salesChannelIds"]=links;
+        expected["updatedAt"]=current["products"][0]["updatedAt"].clone();
+        assert_eq!(current["products"][0],expected);
+        for key in ["orders","workflow","settings","clients","shipping"]{
+            assert_eq!(current[key],old[key],"{key} remains independent of membership");
+        }
+    }
+    drop(conn);
+    let reopened=initialize_database(&isolated.root.join("state.sqlite")).unwrap();
+    assert_eq!(get_snapshot(&reopened).unwrap(),current);
+    assert!(filter(&reopened,"channel:synthetic"));
+    assert!(!filter(&reopened,channel));
+    quote(&current);
+}
+
 /// Alias UI -> shared Rust patch_product_v2 -> original catalog_clients::save_alias
 /// -> revision-checked SQLite writer. No fake backend or operating DB mutation.
 #[test]
