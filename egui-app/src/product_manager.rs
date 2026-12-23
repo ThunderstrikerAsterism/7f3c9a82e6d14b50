@@ -3549,6 +3549,133 @@ mod tests {
             manager.show_detail(ctx,work);
         });
     }
+    // The existing CI's actual product-detail test also checks the read path
+    // from real native price saves, not a fabricated priceHistory payload.
+    fn native_price_history_reaches_expanded_detail(){
+        struct IsolatedDb(std::path::PathBuf);
+        impl Drop for IsolatedDb{
+            fn drop(&mut self){let _=std::fs::remove_file(&self.0);}
+        }
+        struct HistoryGateway(std::path::PathBuf);
+        impl BandoGateway for HistoryGateway{
+            fn load_catalog(&self)->Result<Value,String>{
+                let conn=rusqlite::Connection::open(&self.0).map_err(|e|e.to_string())?;
+                bando_data_access::read_v2_catalog_snapshot(&conn)
+            }
+            fn load_working_source(&self)->Result<crate::preview_store::WorkingSource,String>{
+                Err("working source not used in product history test".into())
+            }
+            fn save_working_source(&self,_:&crate::preview_store::WorkingSource)->Result<u64,String>{
+                Err("working source not used in product history test".into())
+            }
+            fn execute(&self,operation:crate::gateway::ReadOperation,payload:Value)->Result<Value,String>{
+                match operation{
+                    crate::gateway::ReadOperation::ManagementProducts=>
+                        crate::catalog_query_bridge::management_products(&payload),
+                    _=>Err(format!("unexpected history-test read: {operation:?}"))
+                }
+            }
+            fn product_write_enabled(&self)->bool{true}
+        }
+        let db=IsolatedDb(std::env::temp_dir().join(format!("asterism-product-history-{}.sqlite",uuid::Uuid::new_v4())));
+        let mut conn=rusqlite::Connection::open(&db.0).unwrap();
+        conn.execute_batch(include_str!("test_workspace_schema.sql")).unwrap();
+        let root=json!({"revision":1,"settings":{"accounts":[]},
+            "aliases":[],"brands":[],"queue":[],"exports":[],
+            "categories":[{"id":"a","name":"QA category","parentId":"catalog-root:BANDOSTAND"}]});
+        let product=json!({"id":"p1","name":"QA History","code":"QA-H1","active":true,
+            "catalog":"BANDOSTAND","origin":"FACTORY","categories":["a"],"category":"QA category",
+            "defaultColor":"Black","createdAt":"2026-12-01","updatedAt":"2026-12-01","priceHistory":[]});
+        let variant=json!({"id":"v1","color":"Black","source":"MANUAL","url":"",
+            "wholesale":9000,"semi":10000,"retail":11000});
+        conn.execute("INSERT INTO app_state VALUES(1,?1)",[root.to_string()]).unwrap();
+        conn.execute("INSERT INTO core_products VALUES('p1',0,'QA-H1','QA History',?1)",[product.to_string()]).unwrap();
+        conn.execute("INSERT INTO core_product_prices VALUES('p1','v1','Black',9000,10000,11000,?1)",[variant.to_string()]).unwrap();
+        conn.execute("INSERT INTO product_index VALUES('p1','QA-H1','QA History',?1)",[product.to_string()]).unwrap();
+        let mut count=0usize;
+        for target in [0usize,1,5]{
+            while count<target{
+                let before=bando_data_access::read_v2_snapshot(&conn).unwrap();
+                let previous=before["products"][0]["variants"][0]["wholesale"].clone();
+                count+=1;
+                let after=9000+count as i64*1000;
+                bando_data_access::patch_product_v2(&mut conn,&json!({"expectedRevision":before["revision"],
+                    "action":"set_price","data":{"productId":"p1","variantId":"v1","tier":"wholesale",
+                        "price":after,"expected":previous}})).unwrap();
+            }
+            drop(conn);
+            conn=rusqlite::Connection::open(&db.0).unwrap();
+            let persisted=bando_data_access::read_v2_catalog_snapshot(&conn).unwrap();
+            assert_eq!(persisted["products"][0]["priceHistory"].as_array().unwrap().len(),target);
+            for width in [1920.0,800.0]{
+                let ctx=crate::ui_test_support::test_context();
+                let mut manager=ProductManager::new(Arc::new(HistoryGateway(db.0.clone())),ctx.clone());
+                poll_price_until(&mut manager,&ctx,|m|m.catalog.is_some()&&!m.result.pending());
+                assert_eq!(manager.products.len(),1);
+                assert_eq!(manager.products[0]["priceHistory"],persisted["products"][0]["priceHistory"]);
+                manager.begin_edit(manager.products[0].clone());
+                let work=Rect::from_min_size(egui::Pos2::ZERO,Vec2::new(width,1080.0));
+                let mut frame=|events:Vec<egui::Event>|{
+                    let time=ctx.input(|i|i.time)+0.1;
+                    ctx.run(egui::RawInput{screen_rect:Some(work),time:Some(time),events,focused:true,
+                        ..Default::default()},|ctx|manager.show_detail(ctx,work))
+                };
+                let visible=|out:&egui::FullOutput,label:&str|crate::ui_test_support::painted_text_rects(out,label)
+                    .into_iter().find(|(r,clip)|clip.contains(r.center())&&work.contains(r.center())).map(|(r,_)|r);
+                let mut output=frame(vec![]);
+                for _ in 0..5{output=frame(vec![]);}
+                let scroll=||vec![egui::Event::PointerMoved(work.center()),egui::Event::MouseWheel{
+                    unit:egui::MouseWheelUnit::Point,delta:egui::vec2(0.0,-900.0),modifiers:egui::Modifiers::NONE}];
+                for _ in 0..4{
+                    if visible(&output,"고급 정보").is_some(){break;}
+                    output=frame(scroll());
+                }
+                let p=visible(&output,"고급 정보").expect("actual advanced-information header").center();
+                frame(vec![egui::Event::PointerMoved(p)]);
+                for pressed in [true,false]{frame(vec![egui::Event::PointerButton{
+                    pos:p,button:egui::PointerButton::Primary,pressed,modifiers:egui::Modifiers::NONE}]);}
+                for _ in 0..8{output=frame(vec![]);}
+                let label=format!("가격 변경 이력 {}건",target);
+                for _ in 0..4{
+                    if visible(&output,&label).is_some(){break;}
+                    output=frame(scroll());
+                }
+                assert!(visible(&output,&label).is_some(),"price history count {target}, width {width}");
+                if target==0{
+                    assert!(visible(&output,"가격 변경 이력이 없습니다.").is_some());
+                }else{
+                    // The table has to display every saved before/after value,
+                    // not merely the editable latest amount or the entry count.
+                    let shown=|out:&egui::FullOutput,label:&str|{
+                        crate::ui_test_support::painted_text_rects(out,label).into_iter()
+                            .any(|(r,clip)|clip.expand(1.0).contains_rect(r)&&work.expand(1.0).contains_rect(r))
+                    };
+                    let values=(0..=target).map(|i|crate::display_format::display_won(9000+i as i64*1000))
+                        .collect::<Vec<_>>();
+                    let headers=["이전값","변경값","수정 경로"];
+                    assert!(headers.iter().all(|v|shown(&output,v)),"history table headings not visible");
+                    let mut seen=std::collections::HashSet::new();
+                    let latest=values.last().unwrap();
+                    let point=visible(&output,latest).expect("first visible latest history price").center();
+                    frame(vec![egui::Event::PointerMoved(point)]);
+                    for delta in [-4.0,4.0]{
+                        for _ in 0..100{
+                            for label in &values{if shown(&output,label){seen.insert(label.clone());}}
+                            if seen.len()==values.len(){break;}
+                            output=frame(vec![egui::Event::MouseWheel{
+                                unit:egui::MouseWheelUnit::Point,delta:egui::vec2(0.0,delta),modifiers:egui::Modifiers::NONE}]);
+                            for label in &values{if shown(&output,label){seen.insert(label.clone());}}
+                            output=frame(vec![]);
+                        }
+                        if seen.len()==values.len(){break;}
+                    }
+                    assert_eq!(seen.len(),values.len(),"history table values inaccessible at {width}pt, {target} entries: {seen:?}");
+                }
+                println!("PRODUCT_HISTORY_RENDER: width={width}, height=1080, saved_entries={target}, passed");
+            }
+        }
+    }
+
     #[test]
     fn rendered_product_detail_measures_real_card_order_and_master_gaps(){
         let (mut manager,ctx,_requests)=price_test_manager();
@@ -3608,6 +3735,7 @@ mod tests {
             assert!(gaps.iter().any(|(label,_)|*label==name),"missing {name}: {gaps:?}");
         }
         assert!(geometry.invalid_gaps(1.0).is_empty(),"actual product modal: {gaps:?}");
+        native_price_history_reaches_expanded_detail();
     }
     #[test]
     fn rendered_price_grid_escape_cancels_and_blur_saves_only_current_cell(){
