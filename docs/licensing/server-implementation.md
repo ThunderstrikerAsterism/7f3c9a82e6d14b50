@@ -25,3 +25,8 @@ Windows 로컬 `cargo test --offline --locked --manifest-path crates/asterism-li
 
 ## 로컬 작업 명령(실제 운영 승인 전 실행 금지)
 `asterism-license-server <절대경로-별도-보호-데이터폴더> init` 및 `serve <포트>`는 개발자가 명시적으로 실행한다. CLI의 create-customer / set-customer / set-entitlement / issue-key / revoke-device / backup / public-key 는 LIC-05 및 LIC-06 준비에 사용한다. 일회용 키는 로컬 발급 시에만 반환되며 운영 값은 저장소, 배포 파일, 채팅, CI 로그에 남기지 않는다. 사용자 실제 등록이나 반도 배포는 LIC-07에서 진행.
+
+## Exact CI evidence (2026-12-24 KST)
+- Source c475120b53dfa1ab16487ac3e9bb535cc9ce5359; [Native CI](https://github.com/ThunderstrikerAsterism/7f3c9a82e6d14b50/actions/runs/51368845252/job/158708113963) passed, standalone lifecycle 6/6 and protection ACL 4/4; full native 843 passed, 6 ignored.
+- [Server RustSec](https://github.com/ThunderstrikerAsterism/7f3c9a82e6d14b50/actions/runs/51368845183/job/158708112835) and [gitleaks](https://github.com/ThunderstrikerAsterism/7f3c9a82e6d14b50/actions/runs/51368845177/job/158708111775) passed. Existing unrelated Python OCR Pillow 13.0.0 vulnerability remains; no release waiver.
+- LIC-02 VERIFIED. LIC-03 can begin; actual production server, keys, enrollment, ngrok and release have not been activated.
