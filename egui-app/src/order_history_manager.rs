@@ -1380,6 +1380,101 @@ impl OrderHistoryManager {
 mod tests{
     use super::*;
     use crate::navigation::{calendar_dates,shift_calendar_month};
+    /// Use the actual history Save gateway and the same refresh projection
+    /// with an isolated child process; never bind the caller's live database.
+    #[test]
+    fn shipment_management_memo_roundtrip_is_scoped_and_private(){
+        const CHILD:&str="ASTERISM_SYNTHETIC_MEMO_TEST_CHILD";
+        if std::env::var_os(CHILD).is_none(){
+            let result=std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact","order_history_manager::tests::shipment_management_memo_roundtrip_is_scoped_and_private","--nocapture"])
+                .env(CHILD,"1").env_remove("BANDO_EGUI_BUSINESS_DB")
+                .env_remove("BANDO_EGUI_CLIENT_INDEX").env_remove("BANDO_EGUI_DEVELOPER_TEST")
+                .env("BANDO_HUB_GATEWAY","local").output().unwrap();
+            assert!(result.status.success(),"{}\n{}",String::from_utf8_lossy(&result.stdout),String::from_utf8_lossy(&result.stderr));
+            assert!(String::from_utf8_lossy(&result.stdout).contains("MEMO_GATEWAY_ROUNDTRIP_OK"));
+            return;
+        }
+        assert_eq!(std::env::var(CHILD).unwrap(),"1");
+        assert!(std::env::var_os("BANDO_EGUI_BUSINESS_DB").is_none());
+        let root=std::env::temp_dir().join(format!("asterism-memo-test-{}",uuid::Uuid::new_v4()));
+        std::fs::create_dir(&root).unwrap();
+        struct Cleanup(std::path::PathBuf);
+        impl Drop for Cleanup{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}
+        let _cleanup=Cleanup(root.clone());
+        let path=root.join("synthetic.sqlite");
+        let mut conn=rusqlite::Connection::open(&path).unwrap();
+        conn.execute_batch(include_str!("test_workspace_schema.sql")).unwrap();
+        let client=json!({"id":"c","name":"QA client","tier":"wholesale","payment":"POSTPAID","overrides":{}});
+        let recipient=|id:&str,phone:&str|json!({"id":id,"name":id,"address":"QA address","phone":phone,
+            "quickDelivery":true,"freightCode":"010","shippingCharges":{"FACTORY":25000},
+            "items":[{"id":format!("item:{id}"),"origin":"FACTORY","quantity":1,"unitPrice":10000}]});
+        let a=recipient("recipient-a","010-0000-0001");
+        let b=recipient("recipient-b","010-0000-0002");
+        let shipment=|id:&str,recipient:&Value,phone:&str|json!({"id":id,"sourceId":"src","groupId":"g","orderId":"o",
+            "recipientId":recipient["id"],"step":4,"transferred":true,
+            "charges":{"FACTORY":25000},"quickSnapshot":{"recipient":recipient,"freightCode":"010","shipping":25000,"total":35000},
+            "quickDriverPhone":phone,"tracking":{},"actualFreight":{}});
+        let mut state=json!({"revision":7,"products":[],"clients":[client.clone()],"aliases":[],"queue":[],"exports":[],"factoryReplies":[],
+            "settings":{"accounts":[]},"orders":[{"id":"o","clientId":"c","clientSnapshot":client,"orderType":"AGENCY","raw":"QA order",
+                "createdAt":"2026-12-03T00:00:00Z","confirmedAt":"2026-12-03T00:00:00Z","recipients":[a,b]}],
+            "workflow":{"sources":[{"id":"src","orderId":"o"}],"groups":[{"id":"g","sourceId":"src","dealerId":"c"}],
+                "shipments":[shipment("s1",&a,"010-0000-0011"),shipment("s2",&b,"010-0000-0022")],
+                "queue":[],"events":[],"payments":[],"confirmations":[],"deliveries":[],"changeRequests":[]}});
+        let tx=conn.transaction().unwrap();
+        bando_data_access::store_v2_relational(&tx,&state).unwrap();
+        tx.execute("INSERT INTO order_index(id,client_id,created_at,confirmed_at,status) VALUES ('o','c','2026-12-03T00:00:00Z','2026-12-03T00:00:00Z','REVIEW')",[]).unwrap();
+        for key in ["products","clients","orders"]{state.as_object_mut().unwrap().remove(key);}
+        tx.execute("INSERT INTO app_state VALUES(1,?1)",[state.to_string()]).unwrap();
+        tx.commit().unwrap();
+        drop(conn);
+        // The child runs this single test only; no process-global binding
+        // is modified in the main test runner, even under parallel CI.
+        std::env::set_var("APPDATA",&root);
+        std::env::set_var("BANDO_EGUI_BUSINESS_DB",&path);
+        let api=crate::gateway::LocalGateway;
+        let read=||fetch(&api,"","2026-12-03","2026-12-03",HistoryDateBasis::Reception,
+            &crate::business_scope::SalesChannelScope::default()).unwrap();
+        let before=read();
+        assert_eq!(before.rows.len(),1);
+        assert_eq!(before.state["revision"],7);
+        let copy=before.rows[0]["display"].clone();
+        assert_eq!(copy["trackingCopyReady"],true);
+        assert!(api.shipment_memo_write_enabled());
+        let first=api.save_shipment_management_memo(7,"s1","  QA internal note  ").unwrap();
+        assert_eq!(first["memo"],"QA internal note");
+        assert_eq!(first["revision"],8);
+        assert!(!first["updatedAt"].as_str().unwrap().is_empty());
+        let check=|expected:&str,revision:u64,updated_at:&Value|{
+            let history=read(); // refresh opens SQLite on every call
+            assert_eq!(history.state["revision"],revision);
+            let ship=&history.state["workflow"]["shipments"][0];
+            assert_eq!(ship["id"],"s1");
+            assert_eq!(ship["managementMemo"],expected);
+            assert_eq!(ship["managementMemoUpdatedAt"],*updated_at);
+            assert_eq!(history.state["workflow"]["shipments"][1],before.state["workflow"]["shipments"][1]);
+            let mut original=ship.clone();original.as_object_mut().unwrap().remove("managementMemo");
+            original.as_object_mut().unwrap().remove("managementMemoUpdatedAt");
+            assert_eq!(original,before.state["workflow"]["shipments"][0]);
+            assert_eq!(history.state["orders"],before.state["orders"]);
+            for key in ["payments","confirmations","deliveries","queue","events"]{
+                assert_eq!(history.state["workflow"][key],before.state["workflow"][key]);
+            }
+            assert_eq!(history.rows[0]["display"],copy,"employee memo must not change customer copy data");
+        };
+        check("QA internal note",8,&first["updatedAt"]);
+        assert!(api.save_shipment_management_memo(7,"s1","stale editor").is_err());
+        assert!(api.save_shipment_management_memo(8,"unknown","wrong shipment").is_err());
+        assert!(api.save_shipment_management_memo(8,"s1",&"x".repeat(2001)).is_err());
+        check("QA internal note",8,&first["updatedAt"]);
+        let same=api.save_shipment_management_memo(8,"s1","QA internal note").unwrap();
+        assert_eq!((same["revision"].as_u64(),same["updatedAt"].clone()),(Some(8),first["updatedAt"].clone()));
+        let changed=api.save_shipment_management_memo(8,"s1","QA replacement").unwrap();
+        check("QA replacement",9,&changed["updatedAt"]);
+        let cleared=api.save_shipment_management_memo(9,"s1","").unwrap();
+        check("",10,&cleared["updatedAt"]);
+        println!("MEMO_GATEWAY_ROUNDTRIP_OK");
+    }
     #[test]
     fn expanded_order_groups_two_recipients_and_preserves_full_delivery_details(){
         let snapshot=HistorySnapshot{
