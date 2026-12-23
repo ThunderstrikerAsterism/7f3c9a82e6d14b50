@@ -2872,6 +2872,85 @@ fn native_model_group_representative_reaches_reception_review(){
 }
 
 #[test]
+fn native_product_sale_status_save_reaches_reception_recommendations_and_review(){
+    let (isolated,mut conn)=IsolatedDatabase::open();
+    let mut initial=stage_three(&get_snapshot(&conn).unwrap(),"POSTPAID");
+    initial["settings"]["catalogGroups"]=json!([
+        {"id":"BANDOSTAND","name":"반도스탠드"},
+        {"id":"BANDOMALL","name":"반도몰"},
+        {"id":"business:synthetic","name":"합성 사업자"}
+    ]);
+    let mut product=initial["products"].as_array().unwrap().iter()
+        .find(|p|bando_data_access::recommendable_product(p)&&
+            p["variants"].as_array().is_some_and(|v|v.len()==1)&&p["requiresOption"]!=true)
+        .unwrap().clone();
+    product["id"]=json!("qa-status-product");
+    product["name"]=json!("QAST831 / 보면대");
+    product["active"]=json!(true);
+    product["saleStatus"]=json!("판매중");
+    product["category"]=json!("보면대");
+    product["variants"][0]["id"]=json!("qa-status-variant");
+    initial["products"].as_array_mut().unwrap().push(product);
+    let base=write_snapshot(&mut conn,initial,0,true).unwrap();
+    let pid="qa-status-product";
+    let draft=json!({"id":"qa-status-reception","clientId":"synthetic-workflow-client",
+        "salesChannelId":"channel:synthetic","recipients":[{"id":"qa-status-recipient",
+            "name":"QA recipient","items":[{"id":"qa-status-item","productId":pid,
+                "variantId":"qa-status-variant","name":"QAST831","quantity":1,
+                "quantityConfirmed":true}]}]});
+    let check=|conn:&Connection,selling:bool|{
+        let catalog=bando_data_access::read_v2_catalog_snapshot(conn).unwrap();
+        let listed=business_core::execute("catalog_clients","management_products",
+            json!({"state":catalog,"query":"QAST831"})).unwrap();
+        assert!(listed.as_array().unwrap().contains(&json!(pid)),"registered item must remain manageable");
+        let snapshot=bando_data_access::read_v2_recommendation_snapshot(conn,"synthetic-workflow-client").unwrap();
+        let rows=bando_data_access::native_catalog_recommendations::review_prepared_recommendations(
+            snapshot,&json!({"clientId":"synthetic-workflow-client","requests":[{
+                "kind":"MODEL_CHOICE","text":"QAST831 보면대 3개","matchKind":"CATEGORY",
+                "candidateIds":[],"color":"","refreshRecognition":true
+            }]})).unwrap();
+        assert_eq!(rows[0].as_array().unwrap().iter().any(|p|p["productId"]==pid&&
+            p["variantId"]=="qa-status-variant"),selling,"{rows:?}");
+        let review=rust("order_issues_with_actions",json!({"state":catalog,"order":draft})).unwrap();
+        let issues=review["issues"].as_array().unwrap();
+        let sale=issues.iter().find(|i|i["kind"]=="SALE_STATUS"&&i["itemId"]=="qa-status-item");
+        assert_eq!(sale.is_none(),selling,"{review:?}");
+        if let Some(issue)=sale{
+            assert_eq!(issue["canApproveCurrent"],true);
+            assert!(issue["detail"].as_str().unwrap().contains("판매중지"));
+        }
+    };
+    check(&conn,true);
+    let mut current=base.clone();
+    for (status,selling) in [("판매중지",false),("판매중",true)]{
+        let original=current["products"].as_array().unwrap().iter()
+            .find(|p|p["id"]==pid).unwrap().clone();
+        let mut edited=original.clone();
+        // The real detail status selector keeps the registered product active.
+        edited["saleStatus"]=json!(status);
+        edited["active"]=json!(true);
+        let request=json!({"expectedRevision":current["revision"],"action":"upsert_product",
+            "data":{"product":edited,"expectedEntity":original}});
+        bando_data_access::patch_product_v2(&mut conn,&request).unwrap();
+        let saved=get_snapshot(&conn).unwrap();
+        let updated=saved["products"].as_array().unwrap().iter().find(|p|p["id"]==pid).unwrap();
+        assert_eq!(updated["saleStatus"],status);
+        assert_eq!(updated["variants"],original["variants"]);
+        for key in ["orders","workflow","clients","shipping","settings"]{
+            assert_eq!(saved[key],base[key],"status change must not rewrite {key}");
+        }
+        assert!(bando_data_access::patch_product_v2(&mut conn,&request).is_err());
+        assert_eq!(get_snapshot(&conn).unwrap(),saved);
+        check(&conn,selling);
+        drop(conn);
+        conn=initialize_database(&isolated.root.join("state.sqlite")).unwrap();
+        assert_eq!(get_snapshot(&conn).unwrap(),saved);
+        check(&conn,selling);
+        current=saved;
+    }
+}
+
+#[test]
 fn native_model_group_sqlite_roundtrip_and_stale_editor_conflict() {
     let (isolated, mut conn) = IsolatedDatabase::open();
     let before = get_snapshot(&conn).expect("initial real SQLite snapshot");
