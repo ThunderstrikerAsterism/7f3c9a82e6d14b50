@@ -2787,6 +2787,90 @@ fn native_prepaid_stage_rejection_leaves_sqlite_order_and_audit_untouched() {
 /// The egui model-family editor saves through this exact Tauri settings_patch
 /// function. Use the REAL v2 relational SQLite initializer and disk reopen,
 /// not an in-memory mock or an operational database.
+/// Native model group editor writes a representative product, and the
+/// reception review reads a compact SQLite projection, not the editor draft.
+#[test]
+fn native_model_group_representative_reaches_reception_review(){
+    let (isolated,mut conn)=IsolatedDatabase::open();
+    let mut initial=stage_three(&get_snapshot(&conn).unwrap(),"POSTPAID");
+    let seed=initial["products"].as_array().unwrap().iter()
+        .find(|p|bando_data_access::recommendable_product(p)&&
+            p["variants"].as_array().is_some_and(|v|v.len()==1)&&p["requiresOption"]!=true)
+        .unwrap().clone();
+    for (id,variant,color,suffix) in [
+        ("qa-model-a","qa-model-var-a","Black","검정"),
+        ("qa-model-b","qa-model-var-b","White","흰색")
+    ]{
+        let mut product=seed.clone();
+        product["id"]=json!(id);
+        product["name"]=json!(format!("QAMG721 / {suffix}"));
+        product["variants"][0]["id"]=json!(variant);
+        product["variants"][0]["color"]=json!(color);
+        product["category"]=json!("보면대");
+        product["requiresOption"]=json!(false);
+        initial["products"].as_array_mut().unwrap().push(product);
+    }
+    let base=write_snapshot(&mut conn,initial,0,true).unwrap();
+    let baseline=base["settings"]["colorGuidanceGroups"].clone();
+    let group="qa-model-group";
+    let client="synthetic-workflow-client";
+    let recommend=|conn:&Connection,raw:&str|{
+        let snapshot=bando_data_access::read_v2_recommendation_snapshot(conn,client).unwrap();
+        bando_data_access::native_catalog_recommendations::review_prepared_recommendations(
+            snapshot,&json!({"clientId":client,"requests":[{
+                "kind":"MODEL_CHOICE","text":raw,"matchKind":"CATEGORY","candidateIds":[],
+                "color":"","refreshRecognition":true
+            }]})).unwrap()[0].as_array().unwrap().clone()
+    };
+    let no_group=|rows:&[Value]|rows.iter().all(|p|p.get("representativeGroupId").is_none());
+    let raw="QAMG721 보면대 3개";
+    let first=recommend(&conn,raw);
+    assert!(first.iter().any(|p|p["productId"]=="qa-model-a"),"{first:?}");
+    assert!(first.iter().any(|p|p["productId"]=="qa-model-b"),"{first:?}");
+    assert!(no_group(&first));
+    let mut registered=Value::Object(baseline.as_object().cloned().unwrap_or_default());
+    registered[group]=json!({"name":"QA model family","productIds":["qa-model-a","qa-model-b"],
+        "representativeProductId":"qa-model-b"});
+    let verify=|conn:&Connection,pid:&str,vid:&str|{
+        let rows=recommend(conn,raw);
+        assert_eq!(rows[0]["productId"],pid,"{rows:?}");
+        assert_eq!(rows[0]["variantId"],vid);
+        assert_eq!(rows[0]["representativeGroupId"],group);
+        assert_eq!(rows.iter().filter(|p|p["productId"]==pid).count(),1);
+        assert!(no_group(&recommend(conn,"QAMG721 블랙 3개")),"explicit color is not a representative suggestion");
+    };
+    bando_data_access::patch_model_groups_v2(&mut conn,&registered,&baseline).unwrap();
+    verify(&conn,"qa-model-b","qa-model-var-b");
+    let mut edited=registered.clone();
+    edited[group]["representativeProductId"]=json!("qa-model-a");
+    bando_data_access::patch_model_groups_v2(&mut conn,&edited,&registered).unwrap();
+    verify(&conn,"qa-model-a","qa-model-var-a");
+    let committed=get_snapshot(&conn).unwrap();
+    let mut invalid=edited.clone();
+    invalid[group]["representativeProductId"]=json!("not-a-member");
+    assert!(bando_data_access::patch_model_groups_v2(&mut conn,&invalid,&edited).is_err());
+    assert!(bando_data_access::patch_model_groups_v2(&mut conn,&registered,&baseline).is_err());
+    assert_eq!(get_snapshot(&conn).unwrap(),committed);
+    drop(conn);
+    let mut reopened=initialize_database(&isolated.root.join("state.sqlite")).unwrap();
+    verify(&reopened,"qa-model-a","qa-model-var-a");
+    let mut removed=edited.clone();
+    removed.as_object_mut().unwrap().remove(group);
+    bando_data_access::patch_model_groups_v2(&mut reopened,&removed,&edited).unwrap();
+    let after=get_snapshot(&reopened).unwrap();
+    let rows=recommend(&reopened,raw);
+    assert!(no_group(&rows));
+    assert!(rows.iter().any(|p|p["productId"]=="qa-model-a"));
+    assert!(rows.iter().any(|p|p["productId"]=="qa-model-b"));
+    for key in ["products","orders","workflow","clients","shipping","aliases"]{
+        assert_eq!(after[key],base[key],"model group must not rewrite {key}");
+    }
+    drop(reopened);
+    let final_conn=initialize_database(&isolated.root.join("state.sqlite")).unwrap();
+    assert!(no_group(&recommend(&final_conn,raw)));
+    assert_eq!(get_snapshot(&final_conn).unwrap(),after);
+}
+
 #[test]
 fn native_model_group_sqlite_roundtrip_and_stale_editor_conflict() {
     let (isolated, mut conn) = IsolatedDatabase::open();
