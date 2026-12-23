@@ -183,6 +183,59 @@ mod integrated_contracts {
             assert!(execute("rules","apply_workflow_action",json!({"state":state,"action":"advance_group",
                 "groupId":gid,"eventId":"unpaid","now":at})).is_err());
             if consumer{
+                // The history editor must unlock the current freight approval,
+                // then propagate new quantity and price to the actual notice,
+                // approval, dispatch data and settlement, without rewriting receipt evidence.
+                let edit=|s:&Value,field:&str,value:Value,seed:&str|execute("rules","order_edit_rules",json!({
+                    "state":s,"action":"edit_confirmed_recipient","groupId":gid,"shipmentId":sid,
+                    "now":at,"eventSeed":seed,"change":{"recipientId":"r","itemId":"i","field":field,"value":value}
+                }));
+                assert!(edit(&state,"quantity",json!("2"),"locked-edit").is_err());
+                let mut edited=action(&state,"undo_group","edit-undo-notice",json!({}));
+                edited=action(&edited,"undo_group","edit-undo-freight",json!({}));
+                assert_eq!(edited["workflow"]["shipments"][0]["step"],1);
+                edited=edit(&edited,"quantity",json!("2"),"edit-quantity").unwrap()["state"].clone();
+                let amounts=|s:&Value|rules("calculate_shipment_totals",json!({"state":s,"shipmentId":sid}));
+                assert_eq!(amounts(&edited)["subtotal"],2000);
+                assert_eq!(edited["orders"][0]["recipients"][0]["items"][0]["unitPrice"],1000);
+                edited=edit(&edited,"unitPrice",json!(1500),"edit-price").unwrap()["state"].clone();
+                assert_eq!(edited["orders"][0]["recipients"][0]["items"][0]["quantity"],2);
+                assert_eq!(amounts(&edited)["subtotal"],3000);
+                assert_eq!(edited["orders"][0]["confirmationSnapshot"],frozen);
+                assert_eq!(edited["orders"][0]["receipt"],state["orders"][0]["receipt"]);
+                assert_eq!(edited["workflow"]["groups"][0]["needsNotice"],true);
+                // Re-run the existing confirmation workflow, rather than marking stages directly.
+                let stage=edited["workflow"]["shipments"][0]["step"].as_u64().unwrap();
+                assert!(stage<=1);
+                for step in stage..2{
+                    edited=action(&edited,"advance_group",&format!("edit-recheck-{step}"),json!({}));
+                }
+                assert_eq!(amounts(&edited)["shipping"],300);
+                assert_eq!(amounts(&edited)["total"],3300);
+                let new_notice=run("output","render_payment_notice",json!({"state":edited,"groupId":gid}));
+                let body=new_notice["payment"].as_str().unwrap();
+                assert!(body.contains("2개 : 3,000원"),"{new_notice}");
+                assert!(body.contains("운임 : 300원"),"{new_notice}");
+                assert!(body.contains("3,300원"),"{new_notice}");
+                let preview=run("output","render_automatic_message",json!({"state":edited,"groupId":gid}));
+                let copy=run("output","decorate_automatic_copy",json!({"text":preview["text"],
+                    "greeting":preview["copyGreeting"],"includeGreeting":true}));
+                assert_eq!(copy["text"],new_notice["payment"]);
+                edited=action(&edited,"advance_group","edit-notice",json!({"noticeId":"edited-notice","paymentMessage":new_notice["payment"]}));
+                edited=action(&edited,"confirm_group_payment","edited-approval",json!({"confirmationId":"edited-confirmation"}));
+                assert_eq!(edited["workflow"]["confirmations"][0]["allocations"],json!([{"shipmentId":sid,"amount":3300}]));
+                edited=action(&edited,"process_group","edit-transfer",json!({}));
+                let revised_queue=&edited["workflow"]["queue"][0];
+                assert_eq!(revised_queue["snapshot"]["total"],3300);
+                let revised_export=run("output","prepare_store_export",json!({"state":edited,"ids":[revised_queue["id"]]}));
+                assert!(revised_export["rows"][0]["values"][8].as_str().unwrap().contains("2개"),"{revised_export}");
+                let history=rules("list_order_history",json!({"state":edited,"query":"","date":"2026-12-14"}));
+                let settlement=run("output","prepare_settlement",json!({"state":edited,"historyRows":history,"date":"2026-12-14"}));
+                assert_eq!(settlement["approvedPaymentKnown"],3300);
+                assert_eq!(settlement["outstandingKnown"],0);
+                assert_eq!(edited["orders"][0]["confirmationSnapshot"],frozen);
+                rules("validate_workflow",json!({"before":state,"state":edited}));
+
                 // The actual egui confirmation button records approval, not
                 // a bank receipt. Check its separate path on the same stage-3
                 // state without replacing the explicit bank-payment regression.
