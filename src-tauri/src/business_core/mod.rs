@@ -474,6 +474,60 @@ mod integrated_contracts {
         state=action(&state,"advance_group","confirm",json!({}));
         rules("validate_reception_boundary",json!({"before":before,"state":state}));
         let frozen=state["orders"][0]["confirmationSnapshot"].clone();
+        // The confirmed-order freight selector is per recipient. Switching
+        // prepaid -> collect -> prepaid must preserve the base charge and
+        // must reach billing, notices, approval, export and settlement.
+        let first=state["orders"][0]["recipients"].as_array().unwrap().iter()
+            .find(|r|r["mobile"]=="010-1234-5678").unwrap();
+        let sid=state["workflow"]["shipments"].as_array().unwrap().iter()
+            .find(|s|s["recipientId"]==first["id"]).unwrap()["id"].clone();
+        let other=state["workflow"]["shipments"].as_array().unwrap().iter()
+            .find(|s|s["id"]!=sid).unwrap().clone();
+        let amount=|s:&Value|rules("calculate_shipment_totals",json!({"state":s,"shipmentId":sid}));
+        let set_code=|s:&Value,code:&str,event:&str|action(s,"set_shipment_freight",event,
+            json!({"shipmentId":sid,"origin":"FACTORY","freightCode":code}));
+        assert_eq!(amount(&state)["shipping"],3000);
+        let mut collect=set_code(&state,"020","collect");
+        assert_eq!(amount(&collect)["shipping"],0);
+        assert_eq!(amount(&collect)["total"],2000);
+        assert_eq!(collect["workflow"]["shipments"].as_array().unwrap().iter()
+            .find(|s|s["id"]==sid).unwrap()["charges"]["FACTORY"],3000);
+        assert_eq!(collect["workflow"]["shipments"].as_array().unwrap().iter()
+            .find(|s|s["id"]==other["id"]).unwrap(),&other);
+        assert!(execute("rules","apply_workflow_action",json!({"state":collect,
+            "action":"set_shipment_freight","shipmentId":sid,"groupId":gid,"origin":"FACTORY",
+            "appliedCharge":4000,"eventId":"collect-edit","now":at})).unwrap_err().contains("착불"));
+        let prepaid=set_code(&collect,"010","prepaid");
+        assert_eq!(amount(&prepaid)["shipping"],3000);
+        assert_eq!(amount(&prepaid)["total"],5000);
+        collect=set_code(&prepaid,"020","collect-again");
+        collect=action(&collect,"advance_group","collect-freight",json!({}));
+        let message=run("output","render_payment_notice",json!({"state":collect,"groupId":gid}));
+        let body=message["payment"].as_str().unwrap();
+        assert!(body.contains("운임 : 착불")&&body.contains("운임 : 5,000원"),"{message}");
+        assert!(body.contains("13,000원")&&!body.contains("16,000원"),"{message}");
+        collect=action(&collect,"advance_group","collect-notice",json!({"noticeId":"collect-notice","paymentMessage":message["payment"]}));
+        collect=action(&collect,"confirm_group_payment","collect-approval",json!({"confirmationId":"collect-approval"}));
+        collect=action(&collect,"process_group","collect-transfer",json!({}));
+        let q=collect["workflow"]["queue"].as_array().unwrap();
+        let export=run("output","prepare_factory_export",json!({"state":collect,
+            "ids":q.iter().map(|q|q["id"].clone()).collect::<Vec<_>>()}));
+        assert_eq!(export["rows"].as_array().unwrap().len(),2);
+        for (mobile,code,charge,total) in [("010-1234-5678","020",0,2000),("010-2345-6789","010",5000,11000)]{
+            let row=export["rows"].as_array().unwrap().iter().find(|r|r["values"][4]==mobile).unwrap();
+            assert_eq!(row["values"][7],code,"{row}");
+            let entry=q.iter().find(|q|q["id"]==row["queueId"]).unwrap();
+            assert_eq!(entry["snapshot"]["total"],total);
+            assert_eq!(entry["snapshot"]["shipping"],charge);
+        }
+        let history=rules("list_order_history",json!({"state":collect,"query":"","date":"2026-12-14"}));
+        let settlement=run("output","prepare_settlement",json!({"state":collect,"historyRows":history,"date":"2026-12-14"}));
+        assert_eq!(settlement["shippingKnown"],5000);
+        assert_eq!(settlement["approvedPaymentKnown"],13000);
+        assert_eq!(settlement["outstandingKnown"],0);
+        assert_eq!(collect["orders"][0]["confirmationSnapshot"],frozen);
+        rules("validate_workflow",json!({"before":state,"state":collect}));
+
         state=action(&state,"advance_group","freight",json!({}));
         let notice=run("output","render_payment_notice",json!({"state":state,"groupId":gid}));
         assert!(notice["payment"].as_str().unwrap().contains("16,000원"));
