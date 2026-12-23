@@ -2626,6 +2626,86 @@ fn full_staff_stage_sequence_reuses_same_native_ids_and_persists_each_step() {
     drop(reopened);
 }
 
+/// The visible automatic-message editor persists the template map via the
+/// shared settings CAS. The real copying/notice projection must consume it.
+#[test]
+fn native_payment_item_template_save_reaches_notice_and_copy_text(){
+    let (isolated,mut conn)=IsolatedDatabase::open();
+    let mut state=stage_three(&get_snapshot(&conn).unwrap(),"POSTPAID");
+    let default_text="{상품명} * {수량}개 : {금액}";
+    state["settings"]["automaticMessageTemplates"]=json!({
+        "paymentItem":default_text,"paymentGreeting":"QA greeting"
+    });
+    let saved=write_snapshot(&mut conn,state,0,true).unwrap();
+    let render=|s:&Value|business_core::execute("output","render_automatic_message",json!({
+        "state":s,"groupId":"group:synthetic","includeLinks":false,"includeCopyStatus":true
+    })).unwrap();
+    let notice=|s:&Value|business_core::execute("output","render_payment_notice",json!({
+        "state":s,"groupId":"group:synthetic"
+    })).unwrap()["payment"].as_str().unwrap().to_owned();
+    let copy=|p:&Value|business_core::execute("output","decorate_automatic_copy",json!({
+        "text":p["text"],"greeting":p["copyGreeting"],"includeGreeting":true
+    })).unwrap()["text"].as_str().unwrap().to_owned();
+    let before=render(&saved);
+    assert_eq!(before["phase"],"payment");
+    assert_eq!(before["copied"],false);
+    let original=notice(&saved);
+    assert_eq!(copy(&before),original);
+    let line=original.lines().find(|line|line.contains(" * 1개 : ")).unwrap();
+    let (product,amount)=line.split_once(" * 1개 : ").unwrap();
+    assert!(!product.is_empty());
+    assert_eq!(amount,"30,000원");
+    assert!(original.contains("36,300원"));
+    let record=rust("record_message_copy",json!({
+        "state":saved,"groupId":"group:synthetic","copyType":"PAYMENT",
+        "token":"template-baseline-copy","signature":before["signature"],
+        "eventId":"event:template-baseline","now":"2026-11-13T12:40:00+09:00"
+    })).unwrap()["state"].clone();
+    let committed=write_snapshot(&mut conn,record,saved["revision"].as_u64().unwrap(),true).unwrap();
+    assert_eq!(render(&committed)["copied"],true);
+    let expected=json!({"automaticMessageTemplates":committed["settings"]["automaticMessageTemplates"]});
+    let mut changed=expected.clone();
+    changed["automaticMessageTemplates"]["paymentItem"]=json!("QA [{상품명}] x {수량} = {금액}");
+    let mut invalid=changed.clone();
+    invalid["automaticMessageTemplates"]["paymentItem"]=json!("QA {상품명} {수량}");
+    assert!(bando_data_access::patch_settings_v2(&mut conn,true,&invalid,&expected).is_err());
+    assert_eq!(get_snapshot(&conn).unwrap(),committed);
+    rust("validate_automatic_templates",json!({
+        "edits":changed["automaticMessageTemplates"],"orderedKeys":["paymentItem","paymentGreeting"]
+    })).unwrap();
+    bando_data_access::patch_settings_v2(&mut conn,true,&changed,&expected).unwrap();
+    let edited=get_snapshot(&conn).unwrap();
+    assert_eq!(edited["settings"]["automaticMessageTemplates"],changed["automaticMessageTemplates"]);
+    for key in ["orders","workflow","clients","products","shipping"]{
+        assert_eq!(edited[key],committed[key],"template cannot modify {key}");
+    }
+    let expected_notice=original.replace(line,&format!("QA [{product}] x 1 = {amount}"));
+    let verify=|s:&Value|{
+        let p=render(s);
+        assert_eq!(p["phase"],"payment");
+        assert_eq!(p["copyGreeting"],before["copyGreeting"]);
+        assert_ne!(p["signature"],before["signature"]);
+        assert_eq!(p["copied"],false,"old message copy must not certify new text");
+        assert_eq!(notice(s),expected_notice);
+        assert_eq!(copy(&p),expected_notice);
+        assert!(p["text"].as_str().unwrap().contains("36,300원"));
+    };
+    verify(&edited);
+    assert!(bando_data_access::patch_settings_v2(&mut conn,true,&expected,&expected).is_err());
+    assert_eq!(get_snapshot(&conn).unwrap(),edited);
+    drop(conn);
+    let mut reopened=initialize_database(&isolated.root.join("state.sqlite")).unwrap();
+    let fresh=get_snapshot(&reopened).unwrap();
+    assert_eq!(fresh,edited);
+    verify(&fresh);
+    bando_data_access::patch_settings_v2(&mut reopened,true,&expected,&changed).unwrap();
+    let restored=get_snapshot(&reopened).unwrap();
+    assert_eq!(notice(&restored),original);
+    assert_eq!(copy(&render(&restored)),original);
+    assert_eq!(restored["orders"],committed["orders"]);
+    assert_eq!(restored["workflow"],committed["workflow"]);
+}
+
 #[test]
 fn payment_copy_evidence_survives_sqlite_reopen_and_rejects_changed_account(){
     let (isolated,mut conn)=IsolatedDatabase::open();
