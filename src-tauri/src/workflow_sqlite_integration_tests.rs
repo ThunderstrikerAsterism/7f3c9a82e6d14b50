@@ -3359,6 +3359,82 @@ fn native_brand_sqlite_delete_checks_links_stale_entity_and_reopen(){
     assert_eq!(get_snapshot(&reopened).unwrap(),deleted);
 }
 
+
+#[test]
+fn native_brand_sqlite_search_follows_registration_rename_and_deletion(){
+    let (isolated,mut conn)=IsolatedDatabase::open();
+    let initial=stage_three(&get_snapshot(&conn).unwrap(),"POSTPAID");
+    let base=write_snapshot(&mut conn,initial,0,true).unwrap();
+    let product=base["products"][0].clone();
+    let pid=product["id"].clone();
+    let patch=|conn:&mut Connection,prior:&Value,action:&str,data:Value|{
+        bando_data_access::patch_product_v2(conn,&json!({
+            "expectedRevision":prior["revision"],"action":action,"data":data
+        })).unwrap_or_else(|e|panic!("{action}: {e}"))
+    };
+    let query=|conn:&Connection,operation:&str,search:&str,brand:&str|{
+        let catalog=bando_data_access::read_v2_catalog_snapshot(conn).unwrap();
+        business_core::execute("catalog_clients",operation,json!({
+            "state":catalog,"query":search,"brand":brand,"excludeDemo":true
+        })).unwrap()
+    };
+    let search=|conn:&Connection,q:&str|query(conn,"search_products_with_urls",q,"")["ids"].clone();
+    let filter=|conn:&Connection,b:&str|query(conn,"management_products","",b);
+    let includes=|ids:&Value|ids.as_array().unwrap().contains(&pid);
+    assert_eq!(search(&conn,"QAbrandAliasOld927"),json!([]));
+    let created=patch(&mut conn,&base,"upsert_brand",json!({
+        "editing":null,"name":"QAbrand927","korean":"","aliases":"QAbrandAliasOld927",
+        "evidence":"https://example.com/qa-brand"
+    }));
+    let id=created["brands"].as_array().unwrap().iter()
+        .find(|b|b["name"]=="QAbrand927").unwrap()["id"].as_str().unwrap().to_owned();
+    assert_eq!(search(&conn,"QAbrandAliasOld927"),json!([]),"brand registration alone does not link a product");
+    let mut edited=product.clone();
+    edited["brandId"]=json!(id);
+    let linked=patch(&mut conn,&created,"upsert_product",json!({"product":edited}));
+    assert_eq!(filter(&conn,&id),json!([pid]));
+    assert_eq!(search(&conn,"QAbrandAliasOld927"),json!([pid]));
+    assert!(!includes(&filter(&conn,"filter:brand-unassigned")));
+    let renamed=patch(&mut conn,&linked,"upsert_brand",json!({
+        "editing":id,"name":"QAbrandRenamed927","korean":"","aliases":"QAbrandAliasNew927",
+        "evidence":"https://example.com/qa-brand"
+    }));
+    assert_eq!(renamed["products"],linked["products"]);
+    assert_eq!(search(&conn,"QAbrandAliasOld927"),json!([]));
+    assert_eq!(search(&conn,"QAbrandAliasNew927"),json!([pid]));
+    assert_eq!(filter(&conn,&id),json!([pid]));
+    drop(conn);
+    let mut reopened=initialize_database(&isolated.root.join("state.sqlite")).unwrap();
+    let actual=get_snapshot(&reopened).unwrap();
+    assert_eq!(actual,renamed);
+    assert_eq!(search(&reopened,"QAbrandAliasNew927"),json!([pid]));
+    assert_eq!(filter(&reopened,&id),json!([pid]));
+    let brand=actual["brands"].as_array().unwrap().iter().find(|b|b["id"]==id).unwrap();
+    let mut deletion=json!({"brandId":id,"expectedEntity":brand,"expectedProductIds":[]});
+    let request=|data:&Value|json!({"expectedRevision":actual["revision"],"action":"delete_brand","data":data});
+    assert!(bando_data_access::patch_product_v2(&mut reopened,&request(&deletion)).is_err());
+    assert_eq!(search(&reopened,"QAbrandAliasNew927"),json!([pid]));
+    deletion["expectedProductIds"]=json!([pid]);
+    let deleted=patch(&mut reopened,&actual,"delete_brand",deletion);
+    assert_eq!(search(&reopened,"QAbrandAliasNew927"),json!([]));
+    assert_eq!(filter(&reopened,&id),json!([]));
+    assert!(includes(&filter(&reopened,"filter:brand-unassigned")));
+    assert!(includes(&filter(&reopened,"")),"product remains in management");
+    assert!(includes(&search(&reopened,product["name"].as_str().unwrap())),"product remains selectable by its own name");
+    assert_eq!(deleted["orders"],base["orders"]);
+    let mut expected=actual["products"].clone();
+    expected.as_array_mut().unwrap().iter_mut().find(|p|p["id"]==pid).unwrap()["brandId"]=Value::Null;
+    assert_eq!(deleted["products"],expected);
+    drop(reopened);
+    let final_db=initialize_database(&isolated.root.join("state.sqlite")).unwrap();
+    assert_eq!(get_snapshot(&final_db).unwrap(),deleted);
+    assert_eq!(search(&final_db,"QAbrandAliasNew927"),json!([]));
+    assert_eq!(filter(&final_db,&id),json!([]));
+    assert!(includes(&filter(&final_db,"filter:brand-unassigned")));
+    assert!(includes(&filter(&final_db,"")));
+    assert!(includes(&search(&final_db,product["name"].as_str().unwrap())));
+}
+
 #[test]
 fn native_workflow_freight_edit_normalizes_remote_and_reopens_sqlite(){
     let (isolated,mut conn)=IsolatedDatabase::open();
