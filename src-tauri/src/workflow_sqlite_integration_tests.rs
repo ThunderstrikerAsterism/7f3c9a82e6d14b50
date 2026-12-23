@@ -4515,6 +4515,82 @@ fn native_allocated_payment_history_uses_paid_day_not_receipt_or_recorded_day(){
 }
 
 #[test]
+fn native_split_bank_payments_update_only_allocated_order_balances_and_settlement(){
+    let (isolated,mut conn)=IsolatedDatabase::open();
+    let mut initial=stage_three(&get_snapshot(&conn).unwrap(),"POSTPAID");
+    add_second_synthetic_order(&mut initial);
+    let mut saved=write_snapshot(&mut conn,initial,0,true).unwrap();
+    let report=|state:&Value,date:&str|{
+        let rows=rust("list_order_history",json!({"state":state,"query":"","date":date})).unwrap();
+        business_core::execute("output","prepare_settlement",json!({
+            "state":state,"date":date,"historyRows":rows
+        })).unwrap()
+    };
+    let balance=|r:&Value,id:&str|{
+        let row=r["orderRows"].as_array().unwrap().iter()
+            .find(|o|o["orderId"]==id).unwrap();
+        (row["paidAllocated"].as_i64().unwrap(),row["outstanding"].as_i64().unwrap())
+    };
+    let day="2026-11-13";
+    let later="2026-11-14";
+    let initial_report=report(&saved,day);
+    assert_eq!(initial_report["billedKnown"],72600);
+    assert_eq!(initial_report["outstandingKnown"],72600);
+    assert_eq!(initial_report["paidCash"],0);
+    let request=|s:&Value,id:&str,at:&str,received:i64,a:i64,b:i64|json!({
+        "state":s,"action":"record_payment","groupId":"group:synthetic",
+        "paidAmount":received,"paidAt":at,"now":at,"actor":"QA",
+        "paymentId":id,"eventId":format!("event:{id}"),
+        "allocations":[{"shipmentId":"shipment:synthetic","amount":a},
+                       {"shipmentId":"shipment:other","amount":b}],
+        "allocationIds":[format!("{id}:a"),format!("{id}:b")]
+    });
+    let at="2026-11-13T15:00:00+09:00";
+    let next_at="2026-11-14T09:00:00+09:00";
+    assert!(rust("apply_workflow_action",request(&saved,"invalid",at,30000,20000,15000)).is_err());
+    assert_eq!(get_snapshot(&conn).unwrap(),saved);
+    let first=rust("apply_workflow_action",request(&saved,"split-first",at,50000,20000,15000)).unwrap();
+    rust("validate_workflow",json!({"state":first["state"],"before":saved})).unwrap();
+    saved=write_snapshot(&mut conn,first["state"].clone(),saved["revision"].as_u64().unwrap(),true).unwrap();
+    let r=report(&saved,day);
+    assert_eq!(balance(&r,"order:synthetic"),(20000,16300));
+    assert_eq!(balance(&r,"order:other"),(15000,21300));
+    assert_eq!(r["paidCash"],50000);
+    assert_eq!(r["allocatedCash"],35000);
+    assert_eq!(r["unallocatedCash"],15000);
+    assert_eq!(r["outstandingKnown"],37600);
+    assert!(rust("apply_workflow_action",request(&saved,"split-first",at,50000,20000,15000)).is_err());
+    let second=rust("apply_workflow_action",request(&saved,"split-second",next_at,21300,16300,5000)).unwrap();
+    rust("validate_workflow",json!({"state":second["state"],"before":saved})).unwrap();
+    saved=write_snapshot(&mut conn,second["state"].clone(),saved["revision"].as_u64().unwrap(),true).unwrap();
+    let check=|state:&Value|{
+        let r=report(state,day);
+        assert_eq!(balance(&r,"order:synthetic"),(36300,0));
+        assert_eq!(balance(&r,"order:other"),(20000,16300));
+        assert_eq!(r["billedKnown"],72600);
+        assert_eq!(r["outstandingKnown"],16300);
+        assert_eq!(r["paidCash"],50000);
+        assert_eq!(r["allocatedCash"],35000);
+        assert_eq!(r["unallocatedCash"],15000);
+        assert_eq!(r["paymentRows"].as_array().unwrap().len(),1);
+        let r=report(state,later);
+        assert_eq!(r["orderRows"].as_array().unwrap().len(),0);
+        assert_eq!(r["billedKnown"],0);
+        assert_eq!(r["paidCash"],21300);
+        assert_eq!(r["allocatedCash"],21300);
+        assert_eq!(r["unallocatedCash"],0);
+        assert_eq!(r["paymentRows"].as_array().unwrap().len(),1);
+    };
+    check(&saved);
+    drop(conn);
+    let reopened=initialize_database(&isolated.root.join("state.sqlite")).unwrap();
+    let state=get_snapshot(&reopened).unwrap();
+    assert_eq!(state,saved);
+    check(&state);
+    assert_eq!(get_snapshot(&reopened).unwrap(),saved);
+}
+
+#[test]
 fn queued_order_deletion_removes_only_linked_payment_and_sales(){
     let (isolated,mut conn)=IsolatedDatabase::open();
     let mut initial=stage_three(&get_snapshot(&conn).unwrap(),"POSTPAID");
