@@ -3204,6 +3204,75 @@ fn native_bulk_product_channel_membership_updates_filter_without_blocking_curren
     quote(&current);
 }
 
+/// Client editor search chips are persisted on shortNames/identifiers.
+/// Both client management and the reception's native matching must consume them.
+#[test]
+fn native_client_search_tag_save_change_remove_reaches_reception_matching(){
+    let (isolated,mut conn)=IsolatedDatabase::open();
+    let mut initial=stage_three(&get_snapshot(&conn).unwrap(),"POSTPAID");
+    initial["clients"][0]["identifiers"]=json!("QALEGACYID935");
+    initial["clients"][0]["shortNames"]=json!("QAKEEP935");
+    initial["clients"][0]["active"]=json!(true);
+    let before=write_snapshot(&mut conn,initial,0,true).unwrap();
+    let id=before["clients"][0]["id"].clone();
+    let get_client=|state:&Value|state["clients"].as_array().unwrap().iter()
+        .find(|c|c["id"]==id).unwrap().clone();
+    let check=|state:&Value,term:&str,expected:bool|{
+        let found=business_core::execute("catalog_clients","client_candidates",json!({
+            "state":state,"query":term,"raw":term
+        })).unwrap();
+        assert_eq!(found["ids"].as_array().unwrap().contains(&id),expected);
+        assert_eq!(found["suggestedIds"].as_array().unwrap().contains(&id),expected);
+        let input=json!({"state":state,"windows":[{"kind":"CHAT","handle":"qa-chat-935","title":term}],
+            "activeChatHandle":"qa-chat-935","raw":"QA shipment 1"});
+        let auto=business_core::execute("catalog_clients","auto_match_reception_client",input.clone()).unwrap();
+        let candidates=business_core::execute("catalog_clients","reception_client_candidates",input).unwrap();
+        assert_eq!(candidates["candidates"].as_array().unwrap().iter().any(|c|c["clientId"]==id),expected);
+        if expected {
+            assert_eq!(auto["clientId"],id);
+            assert_eq!(auto["source"],"KAKAO_TITLE");
+            assert_eq!(auto["clientName"],get_client(state)["name"]);
+        }else{
+            assert!(auto["clientId"].is_null());
+            assert_eq!(auto["source"],"NONE");
+        }
+    };
+    let old="QATAGOLD935";let new="QATAGNEW935";
+    check(&before,old,false);check(&before,new,false);
+    check(&before,"QALEGACYID935",true);check(&before,"QAKEEP935",true);
+    let mut current=before.clone();
+    for (tags,old_present,new_present) in [
+        ("QAKEEP935, QATAGOLD935",true,false),
+        ("QAKEEP935, QATAGNEW935",false,true),
+        ("QAKEEP935",false,false)
+    ]{
+        let prior=get_client(&current);
+        let mut edited=prior.clone();
+        edited["shortNames"]=json!(tags);
+        current=bando_data_access::mutate_client_checked_v2(&mut conn,&prior,"upsert_client",&edited).unwrap();
+        assert_eq!(get_client(&current)["shortNames"],tags);
+        assert_eq!(get_client(&current)["identifiers"],"QALEGACYID935");
+        check(&current,old,old_present);
+        check(&current,new,new_present);
+        check(&current,"QAKEEP935",true);
+        check(&current,"QALEGACYID935",true);
+        for key in ["orders","workflow","products","aliases","settings"]{
+            assert_eq!(current[key],before[key],"{key} must not be rewritten by search tag edits");
+        }
+        let mut stale=prior.clone();
+        stale["shortNames"]=json!("obsolete tag");
+        assert!(bando_data_access::mutate_client_checked_v2(&mut conn,&prior,"upsert_client",&stale).is_err());
+        assert_eq!(get_snapshot(&conn).unwrap(),current);
+        drop(conn);
+        conn=initialize_database(&isolated.root.join("state.sqlite")).unwrap();
+        let reopened=get_snapshot(&conn).unwrap();
+        assert_eq!(reopened,current);
+        check(&reopened,old,old_present);
+        check(&reopened,new,new_present);
+        check(&reopened,"QALEGACYID935",true);
+    }
+}
+
 /// Alias UI -> shared Rust patch_product_v2 -> original catalog_clients::save_alias
 /// -> revision-checked SQLite writer. No fake backend or operating DB mutation.
 #[test]
