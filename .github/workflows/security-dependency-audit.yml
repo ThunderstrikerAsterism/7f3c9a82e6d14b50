@@ -18,7 +18,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        crate: [egui-app, crates/bando-data-access, egui-app/packaging]
+        crate: [egui-app, crates/bando-data-access, egui-app/packaging, crates/asterism-license-server]
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:

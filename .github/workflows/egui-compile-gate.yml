@@ -142,12 +142,14 @@ jobs:
           "LCI_EGUI_TARGET=$(Join-Path $cacheRoot 'egui')" >> $env:GITHUB_ENV
           "LCI_TAURI_TARGET=$(Join-Path $cacheRoot 'tauri')" >> $env:GITHUB_ENV
           "LCI_PACKAGER_TARGET=$(Join-Path $cacheRoot 'packager')" >> $env:GITHUB_ENV
+          "LCI_LICENSE_TARGET=$(Join-Path $cacheRoot 'license')" >> $env:GITHUB_ENV
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         if: ${{ (github.event_name != 'push') && runner.environment != 'self-hosted' }}
         with:
           workspaces: |
             egui-app -> target
             egui-app/packaging -> target
+            crates/asterism-license-server -> target
           key: egui-compile-single-root-v2
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         if: ${{ (github.event_name == 'push') && runner.environment != 'self-hosted' }}
@@ -157,11 +159,26 @@ jobs:
             egui-app -> target
             src-tauri -> target
             egui-app/packaging -> target
+            crates/asterism-license-server -> target
           key: windows-native-checkpoint-roots-v1
           cache-targets: true
       - name: Compile current Windows egui source
         id: compile_source
         run: cargo check --locked --manifest-path egui-app/Cargo.toml
+      - name: Verify standalone license authority and loopback contracts (synthetic only)
+        env:
+          CARGO_TARGET_DIR: ${{ env.LCI_LICENSE_TARGET || format('{0}/crates/asterism-license-server/target', github.workspace) }}
+        shell: pwsh
+        run: |
+          $output = cargo test --locked --manifest-path crates/asterism-license-server/Cargo.toml -- --nocapture 2>&1 | Out-String
+          $code = $LASTEXITCODE
+          Write-Host $output
+          if ($code -ne 0) { exit $code }
+          if ($output -notmatch 'test loopback_http_real_registration_and_renewal_no_admin_route \.\.\. ok' -or
+              $output -notmatch 'test simultaneous_registration_cannot_double_redeem_or_exceed_slot \.\.\. ok' -or
+              $output -notmatch 'test result: ok\. (?:[6-9]|[1-9][0-9]+) passed; 0 failed') {
+            throw 'Standalone licensing lifecycle evidence missing.'
+          }
       - name: Verify Rust packager candidate contracts (no release or operating DB)
         id: packager_candidate
         env:

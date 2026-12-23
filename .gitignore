@@ -175,3 +175,7 @@ security-local/
 egui-app/packaging/target/
 crates/bando-data-access/target/
 tests/rust-migration/rules/target/
+
+# License server build outputs and local key material
+crates/asterism-license-server/target/
+signing-key.pk8
