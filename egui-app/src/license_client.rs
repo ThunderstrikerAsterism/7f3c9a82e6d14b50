@@ -678,38 +678,55 @@ impl Panel {
             crate::popup::decision_workspace(ui, |decision| {
                 close = decision.header(title, "나중에", !self.busy);
                 decision.body(|ui| {
-                    let label = match status {
-                        Status::NotRegistered => "고객사에서 발급받은 일회용 등록키를 입력하세요.",
-                        Status::Expired => "라이선스 이용기간이 만료되었습니다.",
-                        Status::Denied => "라이선스 이용이 중지되었습니다.",
-                        Status::ClockInvalid => "PC의 날짜와 시간을 확인한 뒤 다시 인증하세요.",
-                        Status::Unavailable => "라이선스 정보를 확인하지 못했습니다.",
-                        Status::Valid => "",
+                    let status_label = match status {
+                        Status::NotRegistered => "미등록",
+                        Status::Expired => "이용기간 만료",
+                        Status::Denied => "이용 중지",
+                        Status::ClockInvalid => "PC 날짜/시간 확인",
+                        Status::Unavailable => "인증 정보 확인 실패",
+                        Status::Valid => "인증 완료",
                     };
-                    ui.label(label);
-                    if status == Status::NotRegistered {
-                        let width = ui.available_width().max(1.0);
-                        let edit = crate::input::singleline_editor(
-                            &mut *self.token,
-                            crate::typography::input_control_font(),
-                            width,
-                            eframe::egui::Align::LEFT,
-                            crate::typography::form_input_text_margin(),
-                        )
-                        .password(true)
-                        .char_limit(43);
-                        crate::input::allocate_singleline_field(
-                            ui,
-                            eframe::egui::vec2(width, crate::theme::INPUT_HEIGHT),
-                            edit,
-                            Some(!self.busy),
-                        );
-                    }
-                    if self.busy {
-                        ui.label("인증 중입니다. 잠시 기다려 주세요.");
+                    let progress = if self.busy {
+                        "인증 중"
                     } else if self.failed {
-                        ui.label("인증을 완료하지 못했습니다. 등록키와 연결 상태를 확인하세요.");
+                        if status == Status::NotRegistered {
+                            "등록키/연결 확인"
+                        } else {
+                            "연결 상태 확인"
+                        }
+                    } else {
+                        "대기"
+                    };
+                    crate::popup::modal_labeled_row(ui, "인증 상태", |row| {
+                        row.add(crate::ui_primitives::truncated_label(
+                            crate::typography::body(status_label),
+                        ));
+                    });
+                    if status == Status::NotRegistered {
+                        crate::popup::modal_labeled_row(ui, "등록키", |row| {
+                            let width = row.available_width().max(1.0);
+                            let edit = crate::input::singleline_editor(
+                                &mut *self.token,
+                                crate::typography::input_control_font(),
+                                width,
+                                eframe::egui::Align::LEFT,
+                                crate::typography::form_input_text_margin(),
+                            )
+                            .password(true)
+                            .char_limit(43);
+                            crate::input::allocate_singleline_field(
+                                row,
+                                eframe::egui::vec2(width, crate::theme::INPUT_HEIGHT),
+                                edit,
+                                Some(!self.busy),
+                            );
+                        });
                     }
+                    crate::popup::modal_labeled_row(ui, "진행 상태", |row| {
+                        row.add(crate::ui_primitives::truncated_label(
+                            crate::typography::body(progress),
+                        ));
+                    });
                 });
                 decision.actions(|ui| {
                     let label = if status == Status::NotRegistered {
@@ -941,6 +958,28 @@ mod tests {
         let rects = crate::ui_test_support::painted_text_rects(&output, "\u{b4f1}\u{b85d}");
         assert_eq!(rects.len(), 1);
         assert!(crate::ui_test_support::painted_text_rects(&output, &server.token).is_empty());
+        // Same registration geometry for waiting, busy and failure states;
+        // a network error does not move the submit target.
+        let resting = rects[0].0;
+        panel.busy = true;
+        let busy = paint(&mut panel, vec![]);
+        let busy_rect = crate::ui_test_support::painted_text_rects(&busy, "\u{b4f1}\u{b85d}")[0].0;
+        panel.busy = false;
+        panel.failed = true;
+        let failed = paint(&mut panel, vec![]);
+        let fail_rect =
+            crate::ui_test_support::painted_text_rects(&failed, "\u{b4f1}\u{b85d}")[0].0;
+        assert!(
+            (resting.min - busy_rect.min).length() < 1.0
+                && (resting.max - busy_rect.max).length() < 1.0
+        );
+        assert!(
+            (resting.min - fail_rect.min).length() < 1.0
+                && (resting.max - fail_rect.max).length() < 1.0
+        );
+        panel.failed = false;
+        let _ = paint(&mut panel, vec![]);
+
         let pos = rects[0].0.center();
         let pointer = |pressed| eframe::egui::Event::PointerButton {
             pos,

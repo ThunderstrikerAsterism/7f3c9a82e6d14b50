@@ -101,3 +101,5 @@
 | 2026-12-24 | LIC-02 VERIFIED / LIC-03 start | c475120b53dfa1ab16487ac3e9bb535cc9ce5359; Windows Native CI 51368845252/158708113963, lifecycle 6/6 + ACL 4/4; full native 843 passed, 6 ignored. RustSec server 51368845183/158708112835; gitleaks 51368845177/158708111775 passed. | Existing unrelated Python OCR Pillow 13.0.0 CVE-2026-137940 failed; no waiver or deployment. Next: client device key, signed grant verification, registration/renewal, offline status. |
 
 | 2026-12-24 | LIC-03 local checkpoint | Windows 장치 보호키·등록 UI·백그라운드 HTTP·서명 이용권·오프라인/시각·회수 저널·모듈 기간. 로컬 3/3 (실제 egui 포인터→localhost 포함). | [클라이언트 구현 기록](client-implementation.md). 정확한 Native/RustSec/gitleaks 대기. 실제 운영 제한·선등록·ngrok·배포 미적용. |
+
+| 2026-12-24 | LIC-03 CI UI correction | 588e9b2fb: Native license tests 3/3, SQLite 843/843, RustSec server/client and gitleaks pass; shared UI 8 violations. | Existing common modal rows/status labels, stable rendered action rect; local 3/3 and static gates pass. Exact new CI pending. |
