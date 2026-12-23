@@ -3204,6 +3204,94 @@ fn native_bulk_product_channel_membership_updates_filter_without_blocking_curren
     quote(&current);
 }
 
+/// Changing a product's group in Freight Manager must change the next
+/// receipt's automatic parcel charge, independently for each dispatch location.
+#[test]
+fn native_scoped_shipping_group_assignment_reaches_receipt_quote(){
+    let (isolated,mut conn)=IsolatedDatabase::open();
+    let mut base=stage_three(&get_snapshot(&conn).unwrap(),"POSTPAID");
+    base["products"][0]["origin"]=json!("FACTORY");
+    base["products"][0]["variants"][0]["wholesale"]=json!(30000);
+    base["settings"]["dispatchLocations"]=json!([
+        {"id":"FACTORY","name":"QA factory","active":true,"mode":"REQUEST","fulfillmentMethods":["PARCEL"]},
+        {"id":"STORE","name":"QA store","active":true,"mode":"DIRECT","fulfillmentMethods":["PARCEL"]}
+    ]);
+    base["settings"]["salesChannels"].as_array_mut().unwrap().push(json!({
+        "id":"channel:shipping-test","name":"QA shipping group","platform":"b2b","active":true,
+        "businessId":"business:synthetic","defaultDispatchLocationId":"FACTORY",
+        "dispatchLocationIds":["FACTORY","STORE"],"accountId":"synthetic-account",
+        "policy":{"version":2,"transactionType":"B2B","fulfillmentMethods":["PARCEL"],
+            "pricing":"CLIENT_TIER","sender":"RECOGNIZED_CLIENT","freight":"DELIVERY_GROUP",
+            "vat":{"enabled":false,"rateBps":1000}}
+    }));
+    let pid=base["products"][0]["id"].as_str().unwrap().to_owned();
+    base["products"][0].as_object_mut().unwrap().remove("shippingGroupId");
+    base["products"][0].as_object_mut().unwrap().remove("shippingGroupIdsByDispatchLocation");
+    if let Some(rules)=base["shipping"]["productRules"].as_object_mut(){rules.remove(&pid);}
+    let initial=write_snapshot(&mut conn,base,0,true).unwrap();
+    let write=|conn:&mut Connection,action:&str,data:Value|{
+        // Same normalization, reducer and relational transaction as LocalGateway.
+        bando_data_access::update_v2_entity_if_changed(conn,true,|before|{
+            let payload=bando_data_access::shipping_action::action_payload(action,&data,before)?;
+            let result=rust("apply_shipping_action",payload)?;
+            let mut next=if let Some(state)=result.get("state"){state.clone()}else{
+                let mut s=before.clone();s["shipping"]=result["shipping"].clone();s
+            };
+            next["revision"]=before["revision"].clone();
+            Ok((next!=*before).then_some(next))
+        })
+    };
+    let mut groups=Vec::new();
+    for (name,origin,fee) in [("QA package A","FACTORY",3000),("QA package B","FACTORY",5500),("QA store package","STORE",4200)]{
+        let created=write(&mut conn,"create_group",json!({"name":name,"dispatchLocationId":origin})).unwrap();
+        let id=created["shipping"]["groups"].as_array().unwrap().iter()
+            .find(|g|g["name"]==name).unwrap()["id"].as_str().unwrap().to_owned();
+        write(&mut conn,"save_group_rule",json!({"groupId":id,"rule":{"fees":{"1":fee},"maxBundle":1}})).unwrap();
+        groups.push(id);
+    }
+    let assign=|conn:&mut Connection,origin:&str,group:&str|write(conn,"assign_products",
+        json!({"dispatchLocationId":origin,"assignments":{(&pid):group}}));
+    assign(&mut conn,"FACTORY",&groups[0]).unwrap();
+    let a=assign(&mut conn,"STORE",&groups[2]).unwrap();
+    assert_eq!(bando_data_access::shipping_group_id_at(&a["products"][0],&a["shipping"],"FACTORY"),groups[0]);
+    let draft=json!({"id":"order:qa-shipping","orderType":"AGENCY","salesChannelId":"channel:shipping-test",
+        "businessId":"business:synthetic","salesChannelSelection":"MANUAL","clientId":initial["clients"][0]["id"],
+        "recipients":[{"id":"recipient:qa-shipping","name":"QA recipient","address":"QA address","freightCode":"010",
+            "items":[{"id":"item:qa-shipping","productId":pid,"variantId":initial["products"][0]["variants"][0]["id"],
+                "quantity":1,"quantityConfirmed":true}]}]});
+    let quote=|state:&Value,origin:&str,manual:Option<i64>,fee:Option<i64>|{
+        let mut order=draft.clone();
+        order["recipients"][0]["dispatchOrigin"]=json!(origin);
+        order["recipients"][0]["dispatchOriginSource"]=json!("MANUAL");
+        if let Some(amount)=manual{order["recipients"][0]["shippingCharges"]=json!({(origin):amount});}
+        let q=rust("calculate_reception_quote",json!({"state":state,"order":order,"client":initial["clients"][0]})).unwrap();
+        assert_eq!(q["freightLines"].as_array().unwrap().len(),1);
+        assert_eq!(q["freightLines"][0]["origin"],origin);
+        assert_eq!(q["freightLines"][0]["appliedCharge"],json!(fee),"{q}");
+        assert_eq!(q["totals"]["total"],json!(fee.map(|n|30000+n)));
+    };
+    quote(&a,"FACTORY",None,Some(3000));
+    quote(&a,"STORE",None,Some(4200));
+    let invalid=assign(&mut conn,"FACTORY",&groups[2]);
+    assert!(invalid.is_err());
+    assert_eq!(get_snapshot(&conn).unwrap(),a);
+    for (group,amount) in [(&groups[1],Some(5500)),(&String::new(),None),(&groups[0],Some(3000))]{
+        let saved=assign(&mut conn,"FACTORY",group).unwrap();
+        assert_eq!(bando_data_access::shipping_group_id_at(&saved["products"][0],&saved["shipping"],"FACTORY"),group);
+        assert_eq!(bando_data_access::shipping_group_id_at(&saved["products"][0],&saved["shipping"],"STORE"),groups[2]);
+        for field in ["orders","workflow","clients","settings"]{assert_eq!(saved[field],initial[field]);}
+        assert_eq!(saved["products"][0]["variants"],initial["products"][0]["variants"]);
+        assert_eq!(saved["shipping"],a["shipping"]);
+        quote(&saved,"FACTORY",None,amount);
+        quote(&saved,"FACTORY",Some(1700),Some(1700));
+        quote(&saved,"STORE",None,Some(4200));
+        drop(conn);
+        conn=initialize_database(&isolated.root.join("state.sqlite")).unwrap();
+        assert_eq!(get_snapshot(&conn).unwrap(),saved);
+        quote(&get_snapshot(&conn).unwrap(),"FACTORY",None,amount);
+    }
+}
+
 /// Client editor search chips are persisted on shortNames/identifiers.
 /// Both client management and the reception's native matching must consume them.
 #[test]
