@@ -4286,6 +4286,86 @@ fn queued_order_restore_undo_lock_and_amount_comparison_survive_sqlite(){
     assert_eq!(perms(&saved),json!({"client":true,"recipient":true,"order":true}));
 }
 
+
+#[test]
+fn queued_order_restore_requeue_exports_only_revised_order_and_settlement(){
+    let (isolated,mut conn)=IsolatedDatabase::open();
+    let initial=stage_three(&get_snapshot(&conn).unwrap(),"POSTPAID");
+    let mut saved=write_snapshot(&mut conn,initial,0,true).unwrap();
+    let call=|s:&Value,action:&str,id:&str|json!({
+        "state":s,"action":action,"groupId":"group:synthetic","shipmentId":"shipment:synthetic",
+        "eventId":id,"now":"2026-11-26T09:00:00+09:00","actor":"QA"
+    });
+    let output=|op:&str,args:Value|business_core::execute("output",op,args);
+    let export=|s:&Value,ids:Value|output("prepare_factory_export",json!({"state":s,"ids":ids}));
+    let persist=|conn:&mut Connection,s:&Value,next:Value| {
+        rust("validate_workflow",json!({"state":next,"before":s})).unwrap();
+        write_snapshot(conn,next,s["revision"].as_u64().unwrap(),true).unwrap()
+    };
+    for (action,id) in [("advance_group","original-approve"),("process_group","original-queue")]{
+        let result=rust("apply_workflow_action",call(&saved,action,id)).unwrap();
+        saved=persist(&mut conn,&saved,result["state"].clone());
+    }
+    let original=saved["workflow"]["queue"][0].clone();
+    let old_id=original["id"].clone();
+    assert_eq!(original["snapshot"]["total"],36300);
+    let old_preview=export(&saved,json!([old_id])).expect("original eligible export");
+    assert_eq!(old_preview["rows"].as_array().unwrap().len(),1);
+    let returned=rust("apply_workflow_action",call(&saved,"restore_queued_order","return-order")).unwrap();
+    saved=persist(&mut conn,&saved,returned["state"].clone());
+    assert!(export(&saved,json!([old_id])).is_err(),"returned queue must not export");
+    saved=unlock_saved(&mut conn,saved,1,"edit-returned");
+    let mut change=call(&saved,"set_shipment_freight","revised-freight");
+    change["origin"]=json!("FACTORY");
+    change["appliedCharge"]=json!(4000);
+    let revised=rust("apply_workflow_action",change).unwrap();
+    saved=persist(&mut conn,&saved,revised["state"].clone());
+    let freight=rust("apply_workflow_action",call(&saved,"advance_group","revised-freight-complete")).unwrap();
+    saved=persist(&mut conn,&saved,freight["state"].clone());
+    let notice=output("render_payment_notice",json!({"state":saved,"groupId":"group:synthetic"})).unwrap();
+    assert!(notice["payment"].as_str().unwrap().contains("37,400"),"{notice}");
+    assert!(!notice["payment"].as_str().unwrap().contains("36,300"),"{notice}");
+    let mut request=call(&saved,"advance_group","revised-notice");
+    request["noticeId"]=json!("revised-notice-id");
+    request["paymentMessage"]=notice["payment"].clone();
+    let result=rust("apply_workflow_action",request).unwrap();
+    saved=persist(&mut conn,&saved,result["state"].clone());
+    let approved=rust("apply_workflow_action",call(&saved,"advance_group","revised-approve")).unwrap();
+    saved=persist(&mut conn,&saved,approved["state"].clone());
+    let requeued=rust("apply_workflow_action",call(&saved,"process_group","revised-queue")).unwrap();
+    saved=persist(&mut conn,&saved,requeued["state"].clone());
+    assert_eq!(saved["workflow"]["queue"].as_array().unwrap().len(),2);
+    assert_eq!(saved["workflow"]["queue"][0]["status"],"CANCELLED");
+    assert_eq!(saved["workflow"]["queue"][0]["snapshot"],original["snapshot"]);
+    let new=&saved["workflow"]["queue"][1];
+    let new_id=new["id"].clone();
+    assert_ne!(old_id,new_id);
+    assert_eq!(new["status"],"QUEUED");
+    assert_eq!(new["snapshot"]["shipping"],4000);
+    assert_eq!(new["snapshot"]["total"],37400);
+    // After retransfer, both rows reference a transferred shipment. Reject
+    // the stale ID anyway, even when the old preview is no longer on screen.
+    assert!(export(&saved,json!([old_id])).is_err());
+    assert!(export(&saved,json!([old_id,new_id])).is_err());
+    let preview=export(&saved,json!([new_id])).unwrap();
+    assert_eq!(preview["rows"].as_array().unwrap().len(),1);
+    assert_eq!(preview["rows"][0]["queueId"],new_id);
+    assert_eq!(preview["rows"][0]["values"],old_preview["rows"][0]["values"]);
+    let history=rust("list_order_history",json!({"state":saved,"query":"","date":"2026-11-13"})).unwrap();
+    assert_eq!(history.as_array().unwrap().len(),1);
+    let settlement=output("prepare_settlement",json!({"state":saved,"date":"2026-11-13","historyRows":history})).unwrap();
+    assert_eq!(settlement["billedKnown"],37400);
+    assert_eq!(settlement["orderRows"].as_array().unwrap().len(),1);
+    drop(conn);
+    let reopened=initialize_database(&isolated.root.join("state.sqlite")).unwrap();
+    let actual=get_snapshot(&reopened).unwrap();
+    assert_eq!(actual,saved);
+    assert!(export(&actual,json!([old_id])).is_err());
+    assert_eq!(export(&actual,json!([new_id])).unwrap(),preview);
+    let history=rust("list_order_history",json!({"state":actual,"query":"","date":"2026-11-13"})).unwrap();
+    assert_eq!(output("prepare_settlement",json!({"state":actual,"date":"2026-11-13","historyRows":history})).unwrap(),settlement);
+}
+
 /// A second order for the same customer and account; keep recipient,
 /// shipment and audit identities independent.
 fn add_second_synthetic_order(initial:&mut Value){
