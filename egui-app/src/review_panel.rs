@@ -1342,11 +1342,20 @@ mod tests {
         let button=rects("거래처에 문의")[0].0;
         assert!(top.bottom()<button.top());
         assert!(rects("경기도 가람시 솔빛로 170").is_empty());
-        let pos=button.center();
-        let pointer=|pressed|egui::Event::PointerButton{pos,button:egui::PointerButton::Primary,
+        let search=rects("원문 주소로 검색")[0].0.center();
+        let pointer_at=|pos,pressed|egui::Event::PointerButton{pos,button:egui::PointerButton::Primary,
             pressed,modifiers:egui::Modifiers::NONE};
-        let _=paint(vec![egui::Event::PointerMoved(pos),pointer(true)]);
-        let _=paint(vec![pointer(false)]);
+        let _=paint(vec![egui::Event::PointerMoved(search),pointer_at(search,true)]);
+        let opened=paint(vec![pointer_at(search,false)]);
+        let requests=opened.platform_output.commands.iter().filter_map(|cmd|match cmd{
+            egui::OutputCommand::OpenUrl(request)=>Some(request),_=>None
+        }).collect::<Vec<_>>();
+        assert_eq!(requests.len(),1);
+        assert!(requests[0].new_tab);
+        assert_eq!(requests[0].url,url.to_string());
+        let pos=button.center();
+        let _=paint(vec![egui::Event::PointerMoved(pos),pointer_at(pos,true)]);
+        let _=paint(vec![pointer_at(pos,false)]);
         assert!(matches!(action,Some(Action::CustomerInquiry{recipient_id,cancel:false,..}) if recipient_id=="r"));
     }
     #[test]
