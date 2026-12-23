@@ -3360,6 +3360,81 @@ fn native_brand_sqlite_delete_checks_links_stale_entity_and_reopen(){
 }
 
 
+/// The real category drag write feeds both the management list and the
+/// manual reception product picker; unrelated membership and history survive.
+#[test]
+fn native_category_drag_updates_management_and_manual_product_picker(){
+    let (isolated,mut conn)=IsolatedDatabase::open();
+    let initial=stage_three(&get_snapshot(&conn).unwrap(),"POSTPAID");
+    let base=write_snapshot(&mut conn,initial,0,true).unwrap();
+    let pid=base["products"][0]["id"].clone();
+    let group=bando_data_access::product_catalog_key(&base["products"][0]).to_owned();
+    let root=bando_data_access::category_root_id(&group);
+    let patch=|conn:&mut Connection,prior:&Value,action:&str,data:Value|{
+        bando_data_access::patch_product_v2(conn,&json!({
+            "expectedRevision":prior["revision"],"action":action,"data":data
+        })).unwrap_or_else(|e|panic!("{action}: {e}"))
+    };
+    let add=|conn:&mut Connection,prior:&Value,name:&str|{
+        let next=patch(conn,prior,"change_category",json!({
+            "categoryId":"","name":name,"parentId":root,"transfer":true,
+            "expectedScope":bando_data_access::management_scope_token(prior,"categories")
+        }));
+        let id=next["categories"].as_array().unwrap().iter()
+            .find(|c|c["name"]==name).unwrap()["id"].as_str().unwrap().to_owned();
+        (next,id)
+    };
+    let (s,from)=add(&mut conn,&base,"QA Move Source 431");
+    let (s,to)=add(&mut conn,&s,"QA Move Target 431");
+    let (s,keep)=add(&mut conn,&s,"QA Keep Membership 431");
+    let product=|state:&Value|state["products"].as_array().unwrap().iter()
+        .find(|p|p["id"]==pid).unwrap().clone();
+    let mut p=product(&s);
+    p["categories"]=json!([from,keep]);
+    p["category"]=json!(format!("{} > QA Keep Membership 431",bando_data_access::catalog_group_name(&s,&group)));
+    let linked=patch(&mut conn,&s,"upsert_product",json!({"product":p}));
+    let p=product(&linked);
+    let found=|conn:&Connection,category:&str|{
+        let state=bando_data_access::read_v2_catalog_snapshot(conn).unwrap();
+        let manage=business_core::execute("catalog_clients","management_products",json!({
+            "state":state,"category":category,"query":""
+        })).unwrap();
+        let picker=business_core::execute("catalog_clients","search_products_with_urls",json!({
+            "state":state,"major":category,"query":"","clientId":"synthetic-workflow-client","excludeDemo":true
+        })).unwrap();
+        (manage.as_array().unwrap().contains(&pid),picker["ids"].as_array().unwrap().contains(&pid))
+    };
+    assert_eq!(found(&conn,&from),(true,true));
+    assert_eq!(found(&conn,&to),(false,false));
+    assert_eq!(found(&conn,&keep),(true,true));
+    let request=|prior:&Value,source:&str,target:&str,original:&Value|json!({
+        "expectedRevision":prior["revision"],"action":"move_products_to_category","data":{
+            "expectedScope":bando_data_access::management_scope_token(prior,"categories"),
+            "changes":[{"expectedEntity":original,"source":source,"target":target}]
+        }
+    });
+    assert!(bando_data_access::patch_product_v2(&mut conn,&request(&linked,&from,"missing",&p)).is_err());
+    assert_eq!(get_snapshot(&conn).unwrap(),linked);
+    let move_request=request(&linked,&from,&to,&p);
+    let moved=bando_data_access::patch_product_v2(&mut conn,&move_request).unwrap();
+    assert_eq!(found(&conn,&from),(false,false));
+    assert_eq!(found(&conn,&to),(true,true));
+    assert_eq!(found(&conn,&keep),(true,true));
+    let mut expected=p.clone();
+    expected["categories"]=json!([to,keep]);
+    expected["updatedAt"]=product(&moved)["updatedAt"].clone();
+    assert_eq!(product(&moved),expected);
+    assert_eq!(moved["orders"],base["orders"]);
+    assert!(bando_data_access::patch_product_v2(&mut conn,&move_request).is_err());
+    assert_eq!(get_snapshot(&conn).unwrap(),moved);
+    drop(conn);
+    let reopened=initialize_database(&isolated.root.join("state.sqlite")).unwrap();
+    assert_eq!(get_snapshot(&reopened).unwrap(),moved);
+    assert_eq!(found(&reopened,&from),(false,false));
+    assert_eq!(found(&reopened,&to),(true,true));
+    assert_eq!(found(&reopened,&keep),(true,true));
+}
+
 #[test]
 fn native_brand_sqlite_search_follows_registration_rename_and_deletion(){
     let (isolated,mut conn)=IsolatedDatabase::open();
