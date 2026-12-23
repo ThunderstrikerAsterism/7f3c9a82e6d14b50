@@ -179,6 +179,28 @@ jobs:
               $output -notmatch 'test result: ok\. (?:[6-9]|[1-9][0-9]+) passed; 0 failed') {
             throw 'Standalone licensing lifecycle evidence missing.'
           }
+      - name: Verify isolated Windows license client (synthetic only)
+        env:
+          CARGO_TARGET_DIR: ${{ env.LCI_EGUI_TARGET || format('{0}/egui-app/target', github.workspace) }}
+        shell: pwsh
+        run: |
+          $serverRoot = "${{ env.LCI_LICENSE_TARGET || format('{0}/crates/asterism-license-server/target', github.workspace) }}"
+          $env:ASTERISM_LICENSE_TEST_SERVER = (Resolve-Path (Join-Path $serverRoot 'debug/asterism-license-server.exe')).Path
+          $output = cargo test --locked --manifest-path egui-app/Cargo.toml --bin bando-hub-egui license_client::tests -- --nocapture 2>&1 | Out-String
+          $code = $LASTEXITCODE
+          Write-Host $output
+          if ($code -ne 0) { exit $code }
+          if ($output -notmatch 'test license_client::tests::license_client_rejects_forgery_and_clock_rollback \.\.\. ok' -or
+              $output -notmatch 'test license_client::tests::license_client_unconfigured_panel_stays_disabled \.\.\. ok') {
+            throw 'License client local policy evidence missing.'
+          }
+          $output = cargo test --locked --manifest-path egui-app/Cargo.toml --bin bando-hub-egui license_client_real_http_dpapi_reopen_expiry_and_denial -- --ignored --nocapture 2>&1 | Out-String
+          $code = $LASTEXITCODE
+          Write-Host $output
+          if ($code -ne 0) { exit $code }
+          if ($output -notmatch 'test license_client::tests::license_client_real_http_dpapi_reopen_expiry_and_denial \.\.\. ok') {
+            throw 'Actual license client loopback evidence missing.'
+          }
       - name: Verify Rust packager candidate contracts (no release or operating DB)
         id: packager_candidate
         env:

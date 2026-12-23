@@ -57,6 +57,7 @@ mod http_gateway;
 mod preview_store;
 mod source_autosave;
 mod private_storage;
+mod license_client;
 mod clipboard_intake;
 mod folder_image_inbox;
 mod ocr_learning;
@@ -1588,6 +1589,7 @@ enum AutosaveClose {
 }
 
 struct BandoEgui {
+    license_panel: license_client::Panel,
     december_bando_account: december_bando_migration::AccountReview,
     brand_textures: Option<[egui::TextureHandle;2]>,
     gateway: Arc<dyn gateway::BandoGateway>,
@@ -1957,6 +1959,7 @@ impl BandoEgui {
     fn with_layout(layout:layout::LayoutState)->Self{
         Self {
             december_bando_account: Default::default(),
+            license_panel: Default::default(),
             brand_textures: None,
             gateway: Arc::new(gateway::LocalGateway),
             page: Page::Reception,
@@ -12925,6 +12928,7 @@ impl eframe::App for BandoEgui {
             floating_notice::begin_page(ctx,self.page.label());
             self.workflow_ui.stop_preview();
         }
+        self.license_panel.show(ctx,work_area);
         overlay::finish_frame(ctx);
         if matches!(business_state::take_startup_backup_result(&mut self.startup_backup_receiver),Some(Err(()))){
             floating_notice::publish(ctx,"settings.backup",floating_notice::Tone::Error,

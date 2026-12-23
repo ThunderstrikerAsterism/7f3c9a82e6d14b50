@@ -347,8 +347,10 @@ dependencies = [
  "reqwest",
  "resvg",
  "rfd",
+ "ring",
  "rusqlite",
  "rust_xlsxwriter",
+ "serde",
  "serde_json",
  "sha2",
  "unicode-normalization",
@@ -356,6 +358,7 @@ dependencies = [
  "uuid",
  "windows-sys 0.61.2",
  "winres",
+ "zeroize",
  "zip",
 ]
 
