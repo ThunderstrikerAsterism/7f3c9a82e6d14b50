@@ -3,7 +3,7 @@
 - 최초 작성: 2026-12-23 KST
 - 설계 기준: 2026-12-23 별무리 라이선스 설계 인터뷰(정책 8/8, 기술 5/5 사용자 선택 완료)
 - 최초 소스 기준: `a75d67f79d9939d5edde68050991109435131cd1` (main)
-- Current: **LIC-01 VERIFIED / LIC-02 VERIFIED / LIC-03 VERIFIED / LIC-04 IN_PROGRESS**. No production enforcement, key issuance, public tunnel, or release yet.
+- Current: **LIC-01 VERIFIED / LIC-02 VERIFIED / LIC-03 VERIFIED / LIC-04 VERIFIED / LIC-05 IN_PROGRESS**. No production enforcement, key issuance, public tunnel, or release yet.
 - 최초 목표: 반도 사용 환경에서 별도 직원 등록 없이 정상 업무를 유지하면서, 신규 배포판의 무단 복제·이용권 미보유 사용을 제한한다. 향후 Cafe24 및 다른 플랫폼에 설치·결제 경로를 추가할 수 있는 독립적인 인증 구조를 만든다.
 
 ## 1. 확정 정책 (변경은 별도 사용자 승인 필요)
@@ -44,8 +44,8 @@
 | LIC-01 | 실제 앱 실행·업무 생성·쓰기/읽기 경로 인벤토리, 상세 인증 설계 및 최소 인터페이스 확정 | 승인 정책 13개 | 현재 egui 실제 호출 경로와 승인 요구 1:1 대조표, 차단/허용 목록, 오류·비동기·보안 경계, 초기 배포·이전 계획, 테스트 목록. 미확정 항목은 질문/보류로 남김 | VERIFIED (정적 경계 25개 분류·계약 문서; 런타임 검증은 LIC-04) |
 | LIC-02 | 인증 서버 및 독립 SQLite/보호된 서명키, 고객사·PC·이용권 발급/갱신/정지 | LIC-01 | 실제 서버와 테스트 클라이언트, 등록 경쟁조건/토큰 위조·재사용·고객사 격리 테스트, 백업/복원, 실제 운영 개인정보 미사용 | VERIFIED (c475120b5; local & CI 10/10; Native 843/843, RustSec server & gitleaks PASS) |
 | LIC-03 | 신규 앱 등록, Windows 장치키, 인증 상태 관리, 하루 1회 갱신·오프라인 7일 | LIC-02 | 정상/오류/시각 변조/인증서 복제/부품 교체/재시작 검증, UI 스레드 비차단, signed grant 검증 | VERIFIED (c128956e6; Native 51385715959, client 3/3, RustSec Rust 4/4, gitleaks PASS) |
-| LIC-04 | 라이선스 상태를 실제 업무의 허용/제한 경계에 연결 | LIC-03 | 최초 UI 발생→공용 Rust 저장 경계→DB A/B까지 확인. 유효 인증 시 기존 업무 동일, 정지/만료 시 새 업무·수정 불가, 기존 조회·백업·내보내기 정상. 백그라운드 쓰기와 우회 경로 검사 | IN_PROGRESS |
-| LIC-05 | 관리자 기능 및 고객사 PC 직접 교체, 개발자 제어 | LIC-02~04 | 서버 관리자 권한 분리, 고객사 자기 PC 교체·허용 수 제한·폐기, 시간 경계 및 장치 상태 갱신, 승인한 최소 UI 실제 사용 검증 | PENDING |
+| LIC-04 | 라이선스 상태를 실제 업무의 허용/제한 경계에 연결 | LIC-03 | 최초 UI 발생→공용 Rust 저장 경계→DB A/B까지 확인. 유효 인증 시 기존 업무 동일, 정지/만료 시 새 업무·수정 불가, 기존 조회·백업·내보내기 정상. 백그라운드 쓰기와 우회 경로 검사 | VERIFIED (exact Native CI; physical and deployment limits documented) |
+| LIC-05 | 관리자 기능 및 고객사 PC 직접 교체, 개발자 제어 | LIC-02~04 | 서버 관리자 권한 분리, 고객사 자기 PC 교체·허용 수 제한·폐기, 시간 경계 및 장치 상태 갱신, 승인한 최소 UI 실제 사용 검증 | IN_PROGRESS |
 | LIC-06 | ngrok 운영 및 장애·이전·복구 종합 시험 | LIC-02~05 | 고정 주소에서 테스트 요청, 서버 종료/재시작/주소 전환, 백업 복원 후 기존 인증 지속, 키 비밀/관리자 접근격리/실패 처리 검증. 실제 공개 서버 노출은 별도 승인 및 점검 | PENDING |
 | LIC-07 | 반도 선등록 및 신규판 배포 준비 | LIC-01~06 | 운영 데이터와 분리한 테스트 DB의 전체 경로·실화면·CI, 패키지 비밀검사, 기존 데이터 복원 및 0.8.3 호환 기록, 배포 후보 SHA; 사용자 배포 승인 후 제한 동시 활성화 | PENDING |
 | FUT-01 | Cafe24 구매/구독·해지/기간·환불 연동 | 제휴 조건 별도 확인 및 승인 | 인증 모델과 계약 일치. 초기 배포와 독립 | DEFERRED |
@@ -105,3 +105,6 @@
 | 2026-12-24 | LIC-03 CI UI correction | 588e9b2fb: Native license tests 3/3, SQLite 843/843, RustSec server/client and gitleaks pass; shared UI 8 violations. | Existing common modal rows/status labels, stable rendered action rect; local 3/3 and static gates pass. Exact new CI pending. |
 
 | 2026-12-24 17:50 KST | LIC-04 local Windows checkpoint | Base 4583840b3bb3c6682e53ea33230f7c464cf39aeb, updated [access evidence](access-implementation.md). W15 actual confirmed order / pending marker / revoke / one reauth recovery, W18 native backup restore. | Latest isolated 1/1, ordinary 5/5, ledger 3/3, W18 1/1, shared UI and placement 0 violations. Exact Native CI pending; no deployment or real credentials. LIC-05 remains next after CI. |
+
+| 2026-12-24 19:50 KST | LIC-04 exact CI / LIC-05 start | 49ec3f30cda2913a1c3135374b7d84d82d166d91: Native 51551416775 success (12 success, 1 optional integration build skipped); RustSec four success, gitleaks success. | Existing Python OCR Pillow 13.0.0 CVE-2026-137940 still fails; no waiver/deployment. LIC-05 local operator inventory and atomic replacement first, customer-scoped authentication and actual UI remain open. |
+| 2026-12-24 19:55 KST | LIC-05 local operator boundary | Existing local CLI only: list customers, per-customer devices, transactional device replacement + one-use registration key. Windows lifecycle 8/8, including real CLI and rollback on failed key INSERT. | Cross-customer, inactive and expired request refused; old PC online renewal denied; existing signed offline grant unchanged, replacement registration and reopened DB verified. Customer-admin credentials/scoped authorization and actual app UI remain pending, public HTTP admin route absent. No deployment. |

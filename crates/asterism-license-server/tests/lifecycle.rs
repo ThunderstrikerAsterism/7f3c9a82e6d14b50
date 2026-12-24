@@ -436,3 +436,139 @@ fn mismatched_signing_key_and_nonempty_initialization_are_rejected() {
     );
     assert!(!unrelated.0.join("license.sqlite").exists());
 }
+
+#[test]
+fn operator_inventory_and_atomic_replacement_preserve_scope_and_grant_boundary() {
+    let f = Fixture::new();
+    let mut s = Store::init(&f.0).unwrap();
+    let at = 1_800_000_000;
+    setup(&mut s, "qa-company-a", 1, at);
+    setup(&mut s, "qa-company-b", 1, at);
+    let a = Device::new();
+    let b = Device::new();
+    let token = s.issue_key("qa-company-a", at + 3600, at).unwrap();
+    let old = a
+        .prove(&mut s, Operation::Register, Some(&token), at)
+        .unwrap();
+    let old_grant = grant(&s, &old);
+    let other = s.issue_key("qa-company-b", at + 3600, at).unwrap();
+    let other_signed = b
+        .prove(&mut s, Operation::Register, Some(&other), at)
+        .unwrap();
+    let other_grant = grant(&s, &other_signed);
+    assert_eq!(s.customers().unwrap().len(), 2);
+    let before_a = s.customer_devices("qa-company-a").unwrap();
+    let before_b = s.customer_devices("qa-company-b").unwrap();
+    assert_eq!(before_a.len(), 1);
+    assert_eq!(before_a[0].device_id, old_grant.device_id);
+    assert_eq!(before_b[0].device_id, other_grant.device_id);
+    assert_eq!(
+        s.replace_device("qa-company-b", &old_grant.device_id, at + 3600, at + 1),
+        Err("device_not_found_or_inactive")
+    );
+    assert_eq!(
+        s.replace_device("qa-company-a", &old_grant.device_id, at, at + 1),
+        Err("invalid_expiry")
+    );
+    s.set_customer("qa-company-a", false, 1).unwrap();
+    assert_eq!(
+        s.replace_device("qa-company-a", &old_grant.device_id, at + 3600, at + 1),
+        Err("customer_inactive")
+    );
+    assert_eq!(s.customer_devices("qa-company-a").unwrap(), before_a);
+    assert_eq!(s.customer_devices("qa-company-b").unwrap(), before_b);
+    s.set_customer("qa-company-a", true, 1).unwrap();
+    // Simulate a storage failure after revoke and before issuing the new key:
+    // the old active device must survive the whole rolled-back transaction.
+    let probe = rusqlite::Connection::open(f.0.join("license.sqlite")).unwrap();
+    probe.execute_batch("CREATE TRIGGER reject_new_key BEFORE INSERT ON registration_keys BEGIN SELECT RAISE(ABORT,'test failure'); END;").unwrap();
+    assert_eq!(
+        s.replace_device("qa-company-a", &old_grant.device_id, at + 3600, at + 1),
+        Err("database_error")
+    );
+    assert_eq!(s.customer_devices("qa-company-a").unwrap(), before_a);
+    assert_eq!(s.customer_devices("qa-company-b").unwrap(), before_b);
+    probe.execute_batch("DROP TRIGGER reject_new_key").unwrap();
+    drop(probe);
+    let replacement = s
+        .replace_device("qa-company-a", &old_grant.device_id, at + 3600, at + 1)
+        .unwrap();
+    assert_eq!(s.customers().unwrap()[0].active_devices, 0);
+    assert!(!s.customer_devices("qa-company-a").unwrap()[0].active);
+    assert_eq!(s.customer_devices("qa-company-b").unwrap(), before_b);
+    assert_eq!(
+        s.replace_device("qa-company-a", &old_grant.device_id, at + 3600, at + 2),
+        Err("device_not_found_or_inactive")
+    );
+    let denied = a.prove(&mut s, Operation::Renew, None, at + 2).unwrap();
+    assert_eq!(grant(&s, &denied).denial.as_deref(), Some("device_revoked"));
+    // A previously signed offline grant is never extended or rewritten.
+    assert_eq!(grant(&s, &old).valid_until, old_grant.valid_until);
+    let new = Device::new();
+    let renewed = new
+        .prove(&mut s, Operation::Register, Some(&replacement), at + 3)
+        .unwrap();
+    assert_eq!(grant(&s, &renewed).customer_id, "qa-company-a");
+    assert_eq!(s.customers().unwrap()[0].active_devices, 1);
+    let next = Device::new();
+    assert_eq!(
+        next.prove(&mut s, Operation::Register, Some(&replacement), at + 4)
+            .unwrap_err(),
+        "registration_key_used"
+    );
+    drop(s);
+    let reopened = Store::open(&f.0).unwrap();
+    assert_eq!(reopened.customers().unwrap()[0].active_devices, 1);
+    assert_eq!(reopened.customer_devices("qa-company-b").unwrap(), before_b);
+}
+
+#[test]
+fn local_operator_cli_lists_and_replaces_only_the_selected_customer_device() {
+    let fixture = Fixture::new();
+    let mut store = Store::init(&fixture.0).unwrap();
+    let at = now().unwrap();
+    setup(&mut store, "qa-cli-a", 1, at);
+    setup(&mut store, "qa-cli-b", 1, at);
+    let old = Device::new();
+    let token = store.issue_key("qa-cli-a", at + 3600, at).unwrap();
+    let signed = old
+        .prove(&mut store, Operation::Register, Some(&token), at)
+        .unwrap();
+    let device = grant(&store, &signed).device_id;
+    drop(store);
+    let cli = |args: &[&str]| {
+        std::process::Command::new(env!("CARGO_BIN_EXE_asterism-license-server"))
+            .arg(&fixture.0)
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let list = cli(&["list-customers"]);
+    assert!(list.status.success());
+    let customers: serde_json::Value = serde_json::from_slice(&list.stdout).unwrap();
+    assert_eq!(customers[0]["customer_id"], "qa-cli-a");
+    assert_eq!(customers[0]["active_devices"], 1);
+    let listed = cli(&["list-devices", "qa-cli-a"]);
+    assert!(listed.status.success());
+    let devices: serde_json::Value = serde_json::from_slice(&listed.stdout).unwrap();
+    assert_eq!(devices[0]["device_id"], device.as_str());
+    assert!(devices[0].get("public_key").is_none());
+    let until = (at + 3600).to_string();
+    let denied = cli(&["replace-device", "qa-cli-b", &device, &until]);
+    assert!(!denied.status.success());
+    assert!(denied.stdout.is_empty());
+    let replaced = cli(&["replace-device", "qa-cli-a", &device, &until]);
+    assert!(replaced.status.success());
+    let key = std::str::from_utf8(&replaced.stdout).unwrap().trim();
+    assert!(token_digest(key).is_ok());
+    let mut reopened = Store::open(&fixture.0).unwrap();
+    assert!(!reopened.customer_devices("qa-cli-a").unwrap()[0].active);
+    assert!(reopened.customer_devices("qa-cli-b").unwrap().is_empty());
+    let at = now().unwrap();
+    let new = Device::new();
+    let signed = new
+        .prove(&mut reopened, Operation::Register, Some(key), at)
+        .unwrap();
+    assert_eq!(grant(&reopened, &signed).customer_id, "qa-cli-a");
+    assert_eq!(reopened.customers().unwrap()[0].active_devices, 1);
+}

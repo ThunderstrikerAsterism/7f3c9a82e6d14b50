@@ -64,6 +64,24 @@ async fn run() -> Result<(), &'static str> {
             // Explicit local operator action; not included in server logs.
             println!("{token}");
         }
+        ("list-customers", []) => {
+            println!(
+                "{}",
+                serde_json::to_string(&server.customers()?).map_err(|_| "encoding_failed")?
+            );
+        }
+        ("list-devices", [customer]) => {
+            println!(
+                "{}",
+                serde_json::to_string(&server.customer_devices(customer)?)
+                    .map_err(|_| "encoding_failed")?
+            );
+        }
+        ("replace-device", [customer, device, until]) => {
+            let token = server.replace_device(customer, device, parse(until)?, store::now()?)?;
+            // Explicit local operator action; the server never logs this token.
+            println!("{token}");
+        }
         ("revoke-device", [customer, device]) => {
             server.revoke_device(customer, device, store::now()?)?
         }
@@ -77,7 +95,7 @@ async fn run() -> Result<(), &'static str> {
 async fn main() {
     if let Err(error) = run().await {
         if error == "usage" {
-            eprintln!("Usage: asterism-license-server <absolute private data directory> <init|serve PORT|create-customer ID LIMIT|set-customer ID ACTIVE LIMIT|set-entitlement CUSTOMER MODULE SOURCE UNIX_EXPIRY ACTIVE|issue-key CUSTOMER UNIX_EXPIRY|revoke-device CUSTOMER DEVICE|backup ABSOLUTE_DIRECTORY|public-key>");
+            eprintln!("Usage: asterism-license-server <absolute private data directory> <init|serve PORT|create-customer ID LIMIT|set-customer ID ACTIVE LIMIT|set-entitlement CUSTOMER MODULE SOURCE UNIX_EXPIRY ACTIVE|issue-key CUSTOMER UNIX_EXPIRY|list-customers|list-devices CUSTOMER|replace-device CUSTOMER DEVICE UNIX_EXPIRY|revoke-device CUSTOMER DEVICE|backup ABSOLUTE_DIRECTORY|public-key>");
         } else {
             eprintln!("License operation failed: {error}");
         }

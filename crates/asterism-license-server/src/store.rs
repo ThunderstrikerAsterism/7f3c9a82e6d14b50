@@ -86,6 +86,24 @@ fn protect_root(path: &Path) -> Result<PathBuf> {
     }
     storage(private_storage::private_directory(path))
 }
+/// Operator-only overview. No signing material, registration digests or
+/// public device keys are exposed by these summaries.
+#[derive(Debug, serde::Serialize, PartialEq, Eq)]
+pub struct CustomerSummary {
+    pub customer_id: String,
+    pub active: bool,
+    pub pc_limit: u32,
+    pub active_devices: u32,
+    pub base_valid_until: Option<i64>,
+}
+
+#[derive(Debug, serde::Serialize, PartialEq, Eq)]
+pub struct DeviceSummary {
+    pub device_id: String,
+    pub active: bool,
+    pub created_at: i64,
+}
+
 pub struct Store {
     conn: Connection,
     key: Ed25519KeyPair,
@@ -221,6 +239,98 @@ impl Store {
             params![at, customer, device],
         ))?;
         sql(tx.commit())
+    }
+    /// Local operator inventory, including suspended customers.
+    pub fn customers(&self) -> Result<Vec<CustomerSummary>> {
+        let mut stmt = sql(self.conn.prepare(
+            "SELECT c.id,c.active,c.pc_limit,
+              (SELECT count(*) FROM devices d WHERE d.customer=c.id AND d.active=1),
+              (SELECT max(valid_until) FROM entitlements e WHERE e.customer=c.id AND e.module='base' AND e.active=1)
+             FROM customers c ORDER BY c.id",
+        ))?;
+        let rows = sql(stmt.query_map([], |r| {
+            Ok(CustomerSummary {
+                customer_id: r.get(0)?,
+                active: r.get(1)?,
+                pc_limit: r.get(2)?,
+                active_devices: r.get(3)?,
+                base_valid_until: r.get(4)?,
+            })
+        }))?;
+        sql(rows.collect())
+    }
+
+    /// Local operator inventory for one explicit customer.
+    pub fn customer_devices(&self, customer: &str) -> Result<Vec<DeviceSummary>> {
+        if !sql(self.conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM customers WHERE id=?1)",
+            [customer],
+            |r| r.get::<_, bool>(0),
+        ))? {
+            return Err("customer_not_found");
+        }
+        let mut stmt = sql(self.conn.prepare(
+            "SELECT id,active,created_at FROM devices WHERE customer=?1 ORDER BY created_at,id",
+        ))?;
+        let rows = sql(stmt.query_map([customer], |r| {
+            Ok(DeviceSummary {
+                device_id: r.get(0)?,
+                active: r.get(1)?,
+                created_at: r.get(2)?,
+            })
+        }))?;
+        sql(rows.collect())
+    }
+
+    /// Local operator replacement. Revocation and new one-use key issuance
+    /// are one immediate transaction; no key is returned before commit.
+    /// This is NOT an HTTP/customer-admin authorization endpoint.
+    pub fn replace_device(
+        &mut self,
+        customer: &str,
+        device: &str,
+        expires_at: i64,
+        at: i64,
+    ) -> Result<String> {
+        if expires_at <= at {
+            return Err("invalid_expiry");
+        }
+        let tx = sql(self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate))?;
+        check_clock(&tx, at)?;
+        let active: bool = sql(tx
+            .query_row(
+                "SELECT active FROM customers WHERE id=?1",
+                [customer],
+                |r| r.get(0),
+            )
+            .optional())?
+        .ok_or("customer_not_found")?;
+        if !active {
+            return Err("customer_inactive");
+        }
+        if enabled_base(&tx, customer, at)?.is_none() {
+            return Err("base_inactive");
+        }
+        let token = random_token()?;
+        if sql(tx.execute(
+            "UPDATE devices SET active=0 WHERE customer=?1 AND id=?2 AND active=1",
+            params![customer, device],
+        ))? != 1
+        {
+            return Err("device_not_found_or_inactive");
+        }
+        sql(tx.execute(
+            "INSERT INTO registration_keys VALUES(?1,?2,?3,NULL)",
+            params![token_digest(&token)?, customer, expires_at],
+        ))?;
+        sql(tx.execute(
+            "INSERT INTO events(at,customer,device,action) VALUES(?1,?2,?3,'replace')",
+            params![at, customer, device],
+        ))?;
+        sql(tx.commit())?;
+        Ok(token)
     }
     /// Snapshot authority DB and same signing key into a new protected
     /// directory. A restore is opening that complete, key-matched snapshot.
