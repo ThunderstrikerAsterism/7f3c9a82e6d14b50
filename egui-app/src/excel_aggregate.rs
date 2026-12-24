@@ -16,6 +16,7 @@ fn err(e:impl std::fmt::Display)->String{e.to_string()}
 const WORKER_ERROR_RETRY:Duration=Duration::from_secs(60);
 static WORKER:OnceLock<Option<SyncSender<()>>>=OnceLock::new();
 static RECONCILE_REQUESTED:AtomicBool=AtomicBool::new(false);
+static LICENSE_RECONCILE_DEFERRED:AtomicBool=AtomicBool::new(false);
 
 fn encode(rows:&[Vec<String>],reply:bool)->Result<Vec<u8>,String>{
     let columns=if reply{17}else{16};
@@ -290,8 +291,24 @@ fn verify_completed(conn:&Connection)->Result<(),String>{reconcile_files(conn,tr
 #[cfg(test)]
 fn clean_stale_temps(conn:&mut Connection,min_age:Duration)->Result<(),String>{reconcile_files(conn,false,Some(min_age))}
 fn run(reconcile:bool,prepared:&mut PreparedCache)->Result<Option<Duration>,String>{
-    let (mut conn,base)=crate::factory_reply_inbox::open_db()?;
-    if reconcile{
+    let restricted=!crate::license_access::allowed();
+    let (mut conn,base)=if restricted{
+        // Existing committed reservations may be regenerated while read-only.
+        // Schema/legacy history recovery waits for normal authorization.
+        if reconcile{LICENSE_RECONCILE_DEFERRED.store(true,Ordering::Release);}
+        let Some(connection)=crate::business_state::open_bound_aggregate_repair_connection()? else{
+            prepared.clear();
+            LICENSE_RECONCILE_DEFERRED.store(true,Ordering::Release);
+            return Ok(None)
+        };
+        connection
+    }else{crate::factory_reply_inbox::open_db()?};
+    if restricted{
+        if reconcile{
+            prepared.clear();
+            reconcile_files(&conn,true,Some(Duration::from_secs(24*3600)))?;
+        }
+    }else if reconcile{
         prepared.clear();
         // Network/path normalization can block. Do it before taking the
         // writer lock, then recheck the raw setting in the transaction.
@@ -317,18 +334,29 @@ fn run(reconcile:bool,prepared:&mut PreparedCache)->Result<Option<Duration>,Stri
     if next.is_none(){prepared.clear();}
     Ok(next.map(|due|Duration::from_secs(due.saturating_sub(now).max(0) as u64)))
 }
+#[cfg(test)]
+pub(crate) fn verify_license_aggregate_repair(reconcile:bool)->Result<Option<Duration>,String>{
+    run(reconcile,&mut HashMap::new())
+}
 /// Start once on the first application frame, not once per poll interval.
 pub fn start(){
     if cfg!(test){return}
     let _=WORKER.get_or_init(||{
-        // Launch configuration is fixed, but an authorized DB may be
-        // temporarily unavailable. Actual authorization stays in open_db().
-        if !crate::excel_service::writable(){return None}
+        // Path authorization alone admits only committed derived repair;
+        // normal business writers still require a valid license.
+        if crate::business_state::authorized_business_backup_path().is_err(){return None}
         let (tx,rx)=mpsc::sync_channel(1);
         match std::thread::Builder::new().name("bando-excel-aggregate".into()).spawn(move||worker_loop(rx)){
             Ok(_)=>Some(tx),Err(e)=>{eprintln!("Excel aggregate worker: {e}");None}
         }
     });
+    // A deferred startup/history scan needs one authenticated wake, not
+    // periodic polling or an extra worker. A queued wake is sufficient.
+    if LICENSE_RECONCILE_DEFERRED.load(Ordering::Acquire)&&crate::license_access::allowed()
+        &&LICENSE_RECONCILE_DEFERRED.swap(false,Ordering::AcqRel){
+        RECONCILE_REQUESTED.store(true,Ordering::Release);
+        if let Some(Some(tx))=WORKER.get(){let _=tx.try_send(());}
+    }
 }
 /// Only call after a successful business commit. The channel is a wake-up
 /// hint; the transactional SQLite reservation remains authoritative.

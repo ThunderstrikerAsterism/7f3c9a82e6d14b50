@@ -662,19 +662,21 @@ pub(crate) fn start_archive_reconciliation(ctx:&Context){
     if !std::env::var("BANDO_HUB_GATEWAY").unwrap_or_else(|_|"local".into()).trim().eq_ignore_ascii_case("local"){return}
     let ctx=ctx.clone();
     std::thread::spawn(move||{
-        let result=(||->Result<(),String>{
-            let Ok(path)=crate::business_state::authorized_business_write_path() else{return Ok(())};
-            let preview=crate::preview_store::PreviewStore::existing_image_connection()?;
-            let conn=crate::notification_center::open_notification_db(true)?;
-            let _access=lock_archive_file(&path)?;
-            reconcile_image_jobs(&conn,&preview)
-        })();
+        let result=reconcile_bound_image_jobs();
         if result.is_err(){
             crate::floating_notice::publish(&ctx,"reception.folder",crate::floating_notice::Tone::Error,
                 "기존 발주 이미지 보관 상태를 확인하지 못했습니다. 알림센터를 확인하세요.");
         }
         ctx.request_repaint();
     });
+}
+
+pub(crate) fn reconcile_bound_image_jobs()->Result<(),String>{
+    let Ok(path)=crate::business_state::authorized_business_write_path() else{return Ok(())};
+    let preview=crate::preview_store::PreviewStore::existing_image_connection()?;
+    let conn=crate::notification_center::open_notification_db(true)?;
+    let _access=lock_archive_file(&path)?;
+    reconcile_image_jobs(&conn,&preview)
 }
 
 fn reconcile_image_jobs(conn:&rusqlite::Connection,preview:&rusqlite::Connection)->Result<(),String>{
@@ -776,6 +778,14 @@ fn archive_job_at(root:&Path,job:&mut serde_json::Value,persist:impl FnMut(&serd
     archive_job_with_removal(root,job,persist,remove_verified_source)
 }
 
+#[cfg(test)]
+thread_local!{
+    static REVOKE_AFTER_LIBRARY_PLAN:std::cell::Cell<bool>=const{std::cell::Cell::new(false)};
+}
+#[cfg(test)]
+pub(crate) fn revoke_after_library_plan_for_isolated_test(){
+    REVOKE_AFTER_LIBRARY_PLAN.with(|armed|assert!(!armed.replace(true)));
+}
 fn archive_job_with_removal(root:&Path,job:&mut serde_json::Value,mut persist:impl FnMut(&serde_json::Value)->Result<(),String>,
     mut remove:impl FnMut(fs::File,&Path)->Result<(),String>)->Result<(),String>{
     use std::io::Write;
@@ -956,6 +966,12 @@ fn archive_job_with_removal(root:&Path,job:&mut serde_json::Value,mut persist:im
             job["plannedDestination"]=json!(dest.to_string_lossy());
             job["tempReady"]=json!(true);
             persist(job)?;
+            // Simulate loss of the exact admission after the actual durable
+            // plan but before final destination journal / source removal.
+            #[cfg(test)]
+            if library&&REVOKE_AFTER_LIBRARY_PLAN.with(|armed|armed.replace(false)){
+                crate::license_access::revoke_active_isolated_test_gate();
+            }
             match promote_archive_temp(&temp,&dest){
                 Ok(())=>{published=Some(dest);break;}
                 Err(_) if temp.is_file()&&fs::symlink_metadata(&dest).is_ok()=>{

@@ -423,6 +423,136 @@ impl Inbox{
     }
 }
 
+// Invoked only by the isolated end-to-end license fixture after the
+// actual reception/pay/queue/export path has committed its one shipment.
+#[cfg(test)]
+pub(crate) fn verify_license_reply_admission(
+    set:&dyn Fn(Option<Instant>),inbox:&Path,shipment_id:&str,
+){
+    let mut book=rust_xlsxwriter::Workbook::new();
+    let sheet=book.add_worksheet();
+    sheet.write_string(0,0,"수하인명").unwrap();
+    sheet.write_string(0,16,"운송장번호").unwrap();
+    for (column,value) in [(0,"합성 수취인"),(2,"서울특별시 강남구 테헤란로 123, 4층"),
+        (3,"010-1234-5678"),(16,"001234567890")]{
+        sheet.write_string(1,column,value).unwrap();
+    }
+    sheet.write_number(1,6,4000).unwrap();
+    let bytes=book.save_to_buffer().unwrap();
+    let original=inbox.join("synthetic-factory.xlsx");
+    fs::write(&original,&bytes).unwrap();
+    let before=business_state::load().unwrap();
+    let mut cache=Scan::default();
+    set(None);
+    assert!(scan(&mut cache).err().unwrap().contains("라이선스"));
+    assert_eq!(business_state::load().unwrap(),before);
+    assert_eq!(fs::read(&original).unwrap(),bytes);
+    set(Some(Instant::now()+Duration::from_secs(120)));
+    let first=scan(&mut cache).unwrap();
+    assert_eq!(first.files,0);
+    let applied=scan(&mut cache).unwrap();
+    assert!(applied.error.is_none(),"{:?}",applied.error);
+    assert_eq!((applied.files,applied.applied,applied.held),(1,1,0));
+    let after=business_state::load().unwrap();
+    let shipment=after["workflow"]["shipments"].as_array().unwrap().iter()
+        .find(|s|s["id"]==shipment_id).unwrap();
+    assert_eq!(shipment["tracking"]["FACTORY"],"001234567890");
+    assert_eq!(shipment["actualFreight"]["FACTORY"],4000);
+    assert_eq!(shipment["charges"]["FACTORY"],3000);
+    assert_eq!(after["orders"],before["orders"]);
+    let record=&after["factoryReplies"][0];
+    assert_eq!(record["status"],"APPLIED");
+    assert_eq!(fs::read(record["archivedPath"].as_str().unwrap()).unwrap(),bytes);
+    set(None);
+    assert_eq!(business_state::load().unwrap(),after);
+    assert_eq!(fs::read(&original).unwrap(),bytes);
+    assert!(scan(&mut cache).err().unwrap().contains("라이선스"));
+    set(Some(Instant::now()+Duration::from_secs(120)));
+}
+
+// A real held inbox record, not a fixture row inserted into the DB.
+#[cfg(test)]
+pub(crate) fn verify_license_held_reply_approval(
+    set:&dyn Fn(Option<Instant>),inbox:&Path,shipment_ids:&[String],
+){
+    assert_eq!(shipment_ids.len(),2);
+    let mut book=rust_xlsxwriter::Workbook::new();
+    let sheet=book.add_worksheet();
+    sheet.write_string(0,0,"수하인명").unwrap();
+    sheet.write_string(0,16,"운송장번호").unwrap();
+    for (column,value) in [(0,"합성 중복 수취인"),(2,"서울특별시 강남구 테헤란로 123, 4층"),
+        (3,"010-1234-5678"),(16,"000099990001")]{
+        sheet.write_string(1,column,value).unwrap();
+    }
+    sheet.write_number(1,6,5100).unwrap();
+    let bytes=book.save_to_buffer().unwrap();
+    let original=inbox.join("synthetic-held-factory.xlsx");
+    fs::write(&original,&bytes).unwrap();
+    let before=business_state::load().unwrap();
+    let mut cache=Scan::default();
+    set(None);
+    assert!(scan(&mut cache).err().unwrap().contains("라이선스"));
+    assert_eq!(business_state::load().unwrap(),before);
+    set(Some(Instant::now()+Duration::from_secs(120)));
+    assert_eq!(scan(&mut cache).unwrap().files,0);
+    let held=scan(&mut cache).unwrap();
+    assert!(held.error.is_none(),"{:?}",held.error);
+    assert_eq!((held.files,held.applied,held.held),(1,0,1));
+    let before_approval=business_state::load().unwrap();
+    assert_eq!(before_approval["orders"],before["orders"]);
+    assert_eq!(before_approval["workflow"]["shipments"],before["workflow"]["shipments"]);
+    let reply_id=id(&bytes);
+    let record=before_approval["factoryReplies"].as_array().unwrap().iter()
+        .find(|r|r["id"]==reply_id).unwrap().clone();
+    assert_eq!(record["rows"][0]["issueCode"],"AMBIGUOUS_TARGET");
+    assert_eq!(fs::read(record["archivedPath"].as_str().unwrap()).unwrap(),bytes);
+    set(None);
+    let conn=crate::notification_center::open_notification_db(false).unwrap();
+    let notices=bando_data_access::notification_store::load(&conn).unwrap();
+    let notice=notices.iter().find(|n|n["replyId"]==reply_id).unwrap();
+    assert_eq!(notice["issueCode"],"AMBIGUOUS_TARGET");
+    assert_eq!(notice["applied"],false);
+    let request=json!({"id":notice["replyId"],"rowNumber":notice["row"]});
+    let review=review_reply(&conn,&request).unwrap();
+    let candidates=review["candidates"].as_array().unwrap();
+    assert_eq!(candidates.len(),2);
+    assert!(candidates.iter().all(|c|c["eligible"]==true&&
+        shipment_ids.iter().any(|id|c["shipmentId"]==*id)));
+    assert!(review["confirmedText"].is_null());
+    let mut request=request;
+    request["selectedShipmentId"]=json!(shipment_ids[1]);
+    let selected=review_reply(&conn,&request).unwrap();
+    assert!(selected["confirmedText"].as_str().is_some_and(|s|!s.is_empty()));
+    drop(conn);
+    assert!(approve_reply(&selected).unwrap_err().contains("라이선스"));
+    assert_eq!(business_state::load().unwrap(),before_approval);
+    set(Some(Instant::now()+Duration::from_secs(120)));
+    approve_reply(&selected).unwrap();
+    let after=business_state::load().unwrap();
+    assert_eq!(after["orders"],before_approval["orders"]);
+    let ships=after["workflow"]["shipments"].as_array().unwrap();
+    for old in before_approval["workflow"]["shipments"].as_array().unwrap(){
+        let new=ships.iter().find(|s|s["id"]==old["id"]).unwrap();
+        if old["id"]==shipment_ids[1]{
+            assert_eq!(new["tracking"]["FACTORY"],"000099990001");
+            assert_eq!(new["actualFreight"]["FACTORY"],5100);
+            assert_eq!(new["charges"],old["charges"]);
+        }else{assert_eq!(new,old);}
+    }
+    assert_eq!(after["factoryReplies"].as_array().unwrap().iter()
+        .find(|r|r["id"]==reply_id).unwrap(),&record);
+    let reviews=crate::gateway::rules::execute("factory_reply_review_statuses",json!({"state":after})).unwrap();
+    let resolved=reviews["reviews"].as_array().unwrap().iter()
+        .find(|r|r["id"]==reply_id).unwrap();
+    assert_eq!(resolved["resolvedRows"][0]["resolved"],true);
+    assert_eq!(after["factoryReplies"].as_array().unwrap().len(),
+        before_approval["factoryReplies"].as_array().unwrap().len()+1);
+    assert_eq!(fs::read(&original).unwrap(),bytes);
+    assert_eq!(fs::read(record["archivedPath"].as_str().unwrap()).unwrap(),bytes);
+    assert!(approve_reply(&selected).is_err());
+    assert_eq!(business_state::load().unwrap(),after);
+}
+
 #[cfg(test)]
 mod tests{
     use super::*;

@@ -57,6 +57,7 @@ mod http_gateway;
 mod preview_store;
 mod source_autosave;
 mod private_storage;
+mod license_access;
 mod license_client;
 mod clipboard_intake;
 mod folder_image_inbox;
@@ -1590,6 +1591,7 @@ enum AutosaveClose {
 
 struct BandoEgui {
     license_panel: license_client::Panel,
+    license_previous_write_access: Option<bool>,
     december_bando_account: december_bando_migration::AccountReview,
     brand_textures: Option<[egui::TextureHandle;2]>,
     gateway: Arc<dyn gateway::BandoGateway>,
@@ -1960,6 +1962,7 @@ impl BandoEgui {
         Self {
             december_bando_account: Default::default(),
             license_panel: Default::default(),
+            license_previous_write_access: None,
             brand_textures: None,
             gateway: Arc::new(gateway::LocalGateway),
             page: Page::Reception,
@@ -2529,7 +2532,9 @@ impl BandoEgui {
     }
 
     fn retry_pricing_basis_check(&mut self,ctx:&egui::Context){
-        if self.pricing_basis_due.is_none(){return;}
+        // Existing stored quotes remain visible. Repricing can modify the
+        // working order, so keep its pending request until authentication.
+        if !crate::license_access::allowed()||self.pricing_basis_due.is_none(){return;}
         if self.pricing_basis_due!=self.active_id{
             self.pricing_basis_due=None;
             return;
@@ -2599,6 +2604,10 @@ impl BandoEgui {
             return;
         };
         let Some(pending)=self.pricing_basis_check.take() else{return};
+        if !crate::license_access::allowed(){
+            self.pricing_basis_due=self.active_id.clone();
+            return;
+        }
         let latest=self.drafts.iter().find(|row|row.id==pending.order_id);
         if self.active_id.as_deref()!=Some(pending.order_id.as_str()) ||
            self.raw_source!=pending.source_raw ||
@@ -3066,7 +3075,11 @@ impl BandoEgui {
             // This is navigation, not typing: there is nothing to debounce.
             self.analysis_due_at=Some(Instant::now());
         }
-        self.queue_source_save();
+        // Selecting an existing source is a read, even though the normal
+        // editor remembers the last selected draft for the next launch.
+        // Do not turn a restricted user's ordinary navigation into a failed
+        // autosave or enqueue an unnecessary database write.
+        if crate::license_access::allowed(){self.queue_source_save();}
         ctx.request_repaint();
     }
 
@@ -3946,6 +3959,10 @@ impl BandoEgui {
     }
 
     fn open_manual_workspace(&mut self,ctx:&egui::Context) {
+        if !crate::license_access::allowed(){
+            self.source_save_error=Some(crate::license_access::DENIED.into());
+            return;
+        }
         match self.reception_job_admission(
             ReceptionJob::ManualWorkspace,self.manual_workspace.is_some()
         ){
@@ -3986,6 +4003,10 @@ impl BandoEgui {
     }
 
     fn open_direct_workspace(&mut self,ctx:&egui::Context){
+        if !crate::license_access::allowed(){
+            self.source_save_error=Some(crate::license_access::DENIED.into());
+            return;
+        }
         match self.reception_job_admission(
             ReceptionJob::ManualWorkspace,self.manual_workspace.is_some()
         ){
@@ -5758,6 +5779,10 @@ fn vat_recipient_list_height(count:usize,work_area_height:f32)->f32{
     }
 
     fn new_reception_from_button(&mut self,ctx:&egui::Context){
+        if !crate::license_access::allowed(){
+            self.source_save_error=Some(crate::license_access::DENIED.into());
+            return;
+        }
         if self.new_reception(ctx){
             self.reset_folder_selection(ctx);
             ctx.request_repaint();
@@ -5799,6 +5824,10 @@ fn vat_recipient_list_height(count:usize,work_area_height:f32)->f32{
     }
 
     fn start_intake_route(&mut self,route:IntakeRoute,ctx:&egui::Context){
+        if !crate::license_access::allowed(){
+            self.source_save_error=Some(crate::license_access::DENIED.into());
+            return;
+        }
         // Revalidate against the latest visible registry before taking
         // ownership of an empty working receipt. Activation belongs to
         // the settings writer, not the intake button.
@@ -5942,6 +5971,10 @@ fn vat_recipient_list_height(count:usize,work_area_height:f32)->f32{
     }
 
     fn start_source_analysis(&mut self, context: egui::Context) {
+        if !crate::license_access::allowed(){
+            self.analysis_due_at=Some(Instant::now());
+            return;
+        }
         let key=self.source_analysis_key();
         // Repeated same-source scheduling must not spawn another OCR/matcher
         // worker. A changed source is still allowed to supersede old evidence.
@@ -6069,6 +6102,7 @@ fn vat_recipient_list_height(count:usize,work_area_height:f32)->f32{
     /// → calculate_price rules after Rust title/raw matching, before marking
     /// an automatic dealer as applied. No UI-side billing or fake totals.
     fn start_auto_client_change(&mut self, client_id:&str, ctx:&egui::Context) {
+        if !crate::license_access::allowed(){return;}
         let duplicate=self.auto_client_change.as_ref().is_some_and(|pending|
             pending.order_id==self.active_id.as_deref().unwrap_or("") &&
             pending.client_id==client_id &&
@@ -6166,6 +6200,12 @@ fn vat_recipient_list_height(count:usize,work_area_height:f32)->f32{
             return;
         };
         let Some(pending)=self.auto_client_change.take() else{return;};
+        if !crate::license_access::allowed(){
+            if self.active_id.as_deref()==Some(pending.order_id.as_str()){
+                self.analysis_due_at=Some(Instant::now());
+            }
+            return;
+        }
         let latest=self.drafts.iter().find(|row|row.id==pending.order_id);
         let valid=self.analysis_request==pending.request &&
             !self.analysis_pending &&
@@ -6253,6 +6293,11 @@ fn vat_recipient_list_height(count:usize,work_area_height:f32)->f32{
         if let Some(Ok((request, result))) = complete {
             self.analysis_receiver = None;
             let started=self.analysis_running_key.take();
+            if !crate::license_access::allowed(){
+                self.analysis_pending=false;
+                if !self.raw_source.trim().is_empty(){self.analysis_due_at=Some(Instant::now());}
+                return;
+            }
             let is_current=self.active_id.is_some()&&started.as_ref()==Some(&self.source_analysis_key());
             if request != self.analysis_request || !is_current {
                 // A changed source/receipt may never inherit an earlier OCR
@@ -6459,6 +6504,10 @@ fn vat_recipient_list_height(count:usize,work_area_height:f32)->f32{
     }
 
     fn begin_folder_candidate(&mut self,candidate:folder_image_inbox::Candidate,ctx:&egui::Context){
+        if !crate::license_access::allowed(){
+            self.source_save_error=Some(crate::license_access::DENIED.into());
+            return;
+        }
         if !self.folder_job_ready(){return;}
         // Preserve the click during a periodic probe. Recheck eligibility
         // after it completes, before opening any file or starting OCR.
@@ -8342,7 +8391,7 @@ fn vat_recipient_list_height(count:usize,work_area_height:f32)->f32{
                 && !group.dealer_id.is_empty()
                 && shipment.edit_allowed("client");
             Self::section_with_header(ui,"발주 원문",height,|header|{
-                if crate::button::action(header,"+ 새 주문",ButtonRole::Emphasized,no_edit).clicked(){
+                if crate::button::action(header,"+ 새 주문",ButtonRole::Emphasized,no_edit&&crate::license_access::allowed()).clicked(){
                     new_clicked=true;
                 }
             },|body|{
@@ -8444,7 +8493,8 @@ fn vat_recipient_list_height(count:usize,work_area_height:f32)->f32{
         let inbox_path = self.inbox_folder_path.clone();
         let inbox_loaded = self.inbox_folder_loaded;
         let inbox_load_error = self.inbox_folder_error.clone().or_else(||self.folder_watch.error().map(str::to_owned));
-        let folder_can_choose=self.intake_method==IntakeMethod::Folder&&self.folder_job_ready();
+        let reception_writable=crate::license_access::allowed();
+        let folder_can_choose=reception_writable&&self.intake_method==IntakeMethod::Folder&&self.folder_job_ready();
         let folder_retry_available=self.folder_watch.retry_available()&&self.folder_retry_candidate.is_some()
             &&folder_can_choose&&!self.folder_scan_pending();
         let mut folder_retry_requested=false;
@@ -8459,9 +8509,9 @@ fn vat_recipient_list_height(count:usize,work_area_height:f32)->f32{
                 ));
         let mut retry_autosave=false;
         let autosave_retry=self.autosave_failure.is_some_and(source_autosave::SaveFailure::can_retry);
-        let autosave_retry_enabled=!self.autosave_retry_pending&&!ocr_processing&&self.pending_draft_delete.is_none();
+        let autosave_retry_enabled=reception_writable&&!self.autosave_retry_pending&&!ocr_processing&&self.pending_draft_delete.is_none();
         Self::section_with_header(ui, "발주 원문", height, |ui| {
-            if crate::button::action(ui, "+ 새 주문", ButtonRole::Emphasized, !ocr_processing).clicked() {
+            if crate::button::action(ui, "+ 새 주문", ButtonRole::Emphasized, reception_writable&&!ocr_processing).clicked() {
                 begin_new_order = true;
             }
             if autosave_retry{
@@ -8594,7 +8644,7 @@ fn vat_recipient_list_height(count:usize,work_area_height:f32)->f32{
                     |actions|{
                         actions.restrict_shared_clip(actions_rect);
                         if crate::button::action(actions,"직접 입력 수정",ButtonRole::Emphasized,
-                            self.manual_workspace.is_none() && self.client_change.is_none()
+                            reception_writable&&self.manual_workspace.is_none() && self.client_change.is_none()
                                 && self.working_sync.is_none()
                         ).clicked(){
                             begin_input=true;
@@ -8651,7 +8701,7 @@ fn vat_recipient_list_height(count:usize,work_area_height:f32)->f32{
                     if self.order_type==OrderType::Retail{
                         open_retail_channel_chooser=self.retail_channel_card(ui,card_rect);
                     }else if crate::composite_client::reception_client_summary_card_editable(
-                        ui,card_rect,linked_id.is_some(),display,name,true
+                        ui,card_rect,linked_id.is_some(),display,name,reception_writable
                     ){
                         open_client_chooser=true;
                     }
@@ -8709,7 +8759,7 @@ fn vat_recipient_list_height(count:usize,work_area_height:f32)->f32{
                     let mut clicked_link=None;
                     let mut did_scroll=false;
                     // Resolve the delete guard before the closure borrows raw_source.
-                    let source_writable=self.direct_source_entry && !self.active_delete_locked();
+                    let source_writable=crate::license_access::allowed() && self.direct_source_entry && !self.active_delete_locked();
                     let editor=crate::card::reception_document_viewport(ui,viewport,
                         "source-editor-fixed-slot",
                         ("source-editor-vertical-scroll",self.active_id.as_deref()),|scroll_ui|{
@@ -8867,7 +8917,7 @@ fn vat_recipient_list_height(count:usize,work_area_height:f32)->f32{
                         |actions| {
                             actions.restrict_shared_clip(actions_rect);
                             if crate::button::action(actions,"수동 분류",ButtonRole::Standard,
-                                ready && self.manual_workspace.is_none() &&
+                                reception_writable&&ready && self.manual_workspace.is_none() &&
                                 self.client_change.is_none() && self.working_sync.is_none()
                             ).clicked() {
                                 open_manual_workspace=true;
@@ -8925,7 +8975,7 @@ fn vat_recipient_list_height(count:usize,work_area_height:f32)->f32{
                         );
                         intake.add_space(theme::SPACE_8);
                         let routes=&routes_by_method[self.intake_method.index()];
-                        let enabled=!self.clipboard_busy&&!self.folder_scan_pending()&&match self.intake_method{
+                        let enabled=reception_writable&&!self.clipboard_busy&&!self.folder_scan_pending()&&match self.intake_method{
                             IntakeMethod::Clipboard=>can_receive_clipboard,
                             IntakeMethod::Folder=>inbox_path.is_some()&&self.inbox_folder_error.is_none(),
                             IntakeMethod::Capture|IntakeMethod::Direct=>true,
@@ -9099,7 +9149,9 @@ fn vat_recipient_list_height(count:usize,work_area_height:f32)->f32{
             let group=&board.groups[group_index];
             // React also blocks payment copies with actionable Rust issues.
             // Do not enable controls just because the preview has text.
-            let can_copy=self.gateway.workflow_write_enabled()
+            let can_record_copy=self.gateway.workflow_write_enabled();
+            let read_only_copy=!crate::license_access::allowed();
+            let can_copy=(can_record_copy||read_only_copy)
                 && self.workflow_mutation_ready()
                 && self.workflow_freight_editor.is_none()
                 && self.confirmed_cell.is_none()
@@ -9112,7 +9164,7 @@ fn vat_recipient_list_height(count:usize,work_area_height:f32)->f32{
                     ||(group.automatic_payment_issues.is_empty()
                         && group.automatic_signature.as_deref().is_some_and(|value|!value.is_empty())));
             let hover_stage=if self.workflow_ui.active_stage_preview()==Some(group.id.as_str()) && self.workflow_freight_editor.is_none() && !(group.is_direct_shipment() && group.step>=2){one_touch::Stage::from_step(group.step)}else{one_touch::Stage::None};
-            let payment_emphasis=can_copy && group.automatic_phase.as_deref()==Some("payment") && matches!(hover_stage,one_touch::Stage::PaymentCopy|one_touch::Stage::PaymentConfirm);
+            let payment_emphasis=can_copy && can_record_copy && group.automatic_phase.as_deref()==Some("payment") && matches!(hover_stage,one_touch::Stage::PaymentCopy|one_touch::Stage::PaymentConfirm);
             let mut copy_with_greeting=None;
             // A presentation preference survives frames and hover transitions.
             // A group without a validated official URL cannot add links.
@@ -9173,7 +9225,14 @@ fn vat_recipient_list_height(count:usize,work_area_height:f32)->f32{
                     .filter(|text|!text.trim().is_empty()).map(str::to_owned)
                     .ok_or_else(||"복사할 메시지가 없습니다.".into()));
                 let label=if group.automatic_phase.as_deref()==Some("payment"){"계좌 안내 메시지"}else{"자동 메시지"};
-                if floating_notice::copy_text_before_follow_up(ui.ctx(),"reception.automatic.copy",label,text){
+                if read_only_copy||!crate::license_access::allowed(){
+                    // Copy the existing validated text as a read-only export.
+                    // Deliberately do not manufacture payment-send evidence or
+                    // advance the workflow when the current grant is absent.
+                    floating_notice::copy_text(ui.ctx(),"reception.automatic.copy",label,text);
+                    return;
+                }
+                if can_record_copy&&floating_notice::copy_text_before_follow_up(ui.ctx(),"reception.automatic.copy",label,text){
                     let copy_type=if group.automatic_phase.as_deref()==Some("payment"){"PAYMENT"}else{"REQUEST"};
                     self.start_workflow_action_with_args(
                         "record_message_copy",&group.id,None,None,false,
@@ -12739,7 +12798,7 @@ impl eframe::App for BandoEgui {
                 self.clipboard_monitor.refresh(ctx);
             }
         }
-        if !self.direct_source_entry &&
+        if crate::license_access::allowed()&&!self.direct_source_entry &&
             self.analysis_due_at.is_some_and(|at| Instant::now() >= at) {
             self.analysis_due_at = None;
             if !self.raw_source.trim().is_empty() {
@@ -12929,6 +12988,16 @@ impl eframe::App for BandoEgui {
             self.workflow_ui.stop_preview();
         }
         self.license_panel.show(ctx,work_area);
+        let writable=crate::license_access::allowed();
+        if self.license_previous_write_access.replace(writable)==Some(false)&&writable{
+            // Initial/revoked access may have deferred only the metadata
+            // reconciliation. Restore its original retry notices once on
+            // reauthentication; no OCR or file move runs automatically.
+            folder_image_inbox::start_archive_reconciliation(ctx);
+            // Resume the existing authorized learning recovery independently.
+            // The worker coalesces this grant and denies obsolete generations.
+            gateway::request_learning_recovery();
+        }
         overlay::finish_frame(ctx);
         if matches!(business_state::take_startup_backup_result(&mut self.startup_backup_receiver),Some(Err(()))){
             floating_notice::publish(ctx,"settings.backup",floating_notice::Tone::Error,
@@ -13454,6 +13523,7 @@ fn main() -> eframe::Result<()> {
         }
         return Ok(());
     }
+    let license_panel = license_client::Panel::at_startup();
     #[cfg(windows)]
     if std::env::args_os().nth(1).is_some_and(|arg|arg=="--recover-preview-records"){
         let args:Vec<_>=std::env::args_os().skip(2).collect();
@@ -13511,6 +13581,11 @@ fn main() -> eframe::Result<()> {
                             .set_description(format!("상품 이미지 이전을 완료하지 못했습니다. 기존 상품 데이터는 유지됩니다.\n{error}")).show();
                     }
                 }
+            }else if !crate::license_access::allowed(){
+                // Existing business data stays readable. If this launch had
+                // to defer a real migration, a later valid grant must not
+                // admit edits until the normal startup sequence runs again.
+                business_state::defer_startup_maintenance_if_needed();
             }
         },
         Ok(None) => {},
@@ -13580,6 +13655,8 @@ fn main() -> eframe::Result<()> {
                 source_editing,
                 order_type: saved_type,
                 source_autosave: Some(autosave),
+                license_panel,
+                license_previous_write_access: Some(crate::license_access::allowed()),
                 ..BandoEgui::default()
             };
             if app.restore_cached_analysis(){
@@ -14837,6 +14914,88 @@ mod reception_workflow_admission_integration_tests {
         assert!(app.page==Page::Reception);
     }
 
+    #[test]
+    fn license_access_reception_initial_actions_preserve_draft(){
+        use crate::ui_test_support::{painted_text_rects,test_context};
+        let ctx=test_context();
+        let mut app=app();
+        app.gateway=Arc::new(DeleteGateway{fail:false});
+        let draw=|app:&mut BandoEgui,events:Vec<egui::Event>|ctx.run(egui::RawInput{
+            screen_rect:Some(Rect::from_min_size(egui::Pos2::ZERO,egui::vec2(1920.0,1080.0))),
+            events,..Default::default()
+        },|ctx|{
+            egui::CentralPanel::default().show(ctx,|ui|app.source_section(ui,540.0));
+        });
+        let click=|app:&mut BandoEgui,pos:egui::Pos2|{
+            let button=|pressed|egui::Event::PointerButton{
+                pos,button:egui::PointerButton::Primary,pressed,modifiers:egui::Modifiers::NONE};
+            draw(app,vec![egui::Event::PointerMoved(pos),button(true)]);
+            draw(app,vec![button(false)]);
+        };
+        let original=app.raw_source.clone();
+        let active=app.active_id.clone();
+        let count=app.drafts.len();
+        crate::license_access::with_synthetic_gate(|set|{
+            set(None);
+            let _=draw(&mut app,vec![]);
+            let out=draw(&mut app,vec![]);
+            let denied_header=painted_text_rects(&out,"+ 새 주문")[0].0;
+            let denied_manual=painted_text_rects(&out,"수동 분류")[0].0;
+            click(&mut app,denied_header.center());
+            assert_eq!(app.active_id,active);
+            assert_eq!(app.drafts.len(),count);
+            app.new_reception_from_button(&ctx);
+            assert_eq!(app.raw_source,original);
+            assert_eq!(app.active_id,active);
+            assert_eq!(app.drafts.len(),count);
+            assert_eq!(app.source_save_error.as_deref(),Some(crate::license_access::DENIED));
+            app.open_manual_workspace(&ctx);
+            app.open_direct_workspace(&ctx);
+            assert!(app.manual_workspace.is_none());
+            assert_eq!(app.active_id,active);
+            assert_eq!(app.raw_source,original);
+            app.source_save_error=None;
+            app.select_reception("draft-2",&ctx);
+            assert_eq!(app.active_id.as_deref(),Some("draft-2"));
+            assert_eq!(app.raw_source,original);
+            assert!(app.source_save_error.is_none(),"viewing another draft is not a save");
+            app.select_reception("draft-1",&ctx);
+            assert_eq!(app.active_id,active);
+            app.start_source_analysis(ctx.clone());
+            assert!(app.analysis_receiver.is_none());
+            assert!(app.analysis_due_at.is_some(),"defer automatic mutation until renewed");
+            set(Some(std::time::Instant::now()+std::time::Duration::from_secs(120)));
+            app.source_save_error=None;
+            enable_delete_worker(&mut app,&ctx,false);
+            let _=draw(&mut app,vec![]);
+            let out=draw(&mut app,vec![]);
+            let header=painted_text_rects(&out,"+ 새 주문")[0].0;
+            assert_eq!(header,denied_header,"license changes permission, not button placement");
+            assert_eq!(painted_text_rects(&out,"수동 분류")[0].0,denied_manual);
+            click(&mut app,header.center());
+            assert!(app.source_save_error.is_none());
+            assert_ne!(app.active_id,active);
+            app.reception_metadata_ready=true;
+            app.intake_method=IntakeMethod::Direct;
+            app.business_directory=serde_json::json!({"settings":{"salesChannels":[
+                {"id":"c","name":"합성 접수 경로","active":true,"showInReception":true,
+                 "intakeSources":["kakao"],"registrationMethods":["direct"],
+                 "policy":{"version":2,"transactionType":"B2C","orderType":"RETAIL","fulfillmentMethods":["PICKUP"],
+                     "pricing":"RETAIL_PRICE","sender":null,"freight":null,"vat":{"enabled":false,"rateBps":1000}}}
+            ]}});
+            let _=draw(&mut app,vec![]);
+            let allowed=draw(&mut app,vec![]);
+            let route=painted_text_rects(&allowed,"합성 접수 경로")[0].0;
+            let empty_active=app.active_id.clone();
+            set(None);
+            let denied=draw(&mut app,vec![]);
+            assert_eq!(painted_text_rects(&denied,"합성 접수 경로")[0].0,route,
+                "disabled route retains the actual intake layout");
+            click(&mut app,route.center());
+            assert_eq!(app.active_id,empty_active);
+            assert!(app.manual_workspace.is_none());
+        });
+    }
     #[test]
     fn implicit_empty_reception_never_arms_folder_intake(){
         let ctx=egui::Context::default();

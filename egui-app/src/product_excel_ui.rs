@@ -201,7 +201,7 @@ impl ProductExcelUi {
     /// Popup owns outside-click/Escape dismissal and closes after either action.
     pub fn show_menu(
         &mut self,ui:&Ui,trigger:&egui::Response,
-        gateway:Arc<dyn BandoGateway>,allowed:bool
+        gateway:Arc<dyn BandoGateway>,export_allowed:bool,allowed:bool
     ){
         // Result messages must remain visible after the popup closes.
         crate::floating_notice::sync(
@@ -216,9 +216,10 @@ impl ProductExcelUi {
         crate::popup::show_management_menu(
             trigger,Some(egui::RectAlign::BOTTOM_END),crate::popup::ManagementMenuRole::Workbook,|menu|{
                 let enabled=!self.busy()&&allowed;
+                let export_enabled=!self.busy()&&export_allowed;
                 menu.workbook_action(
                     if self.client{"현재 거래처 전체 Excel 다운로드"}else{"현재 상품 전체 Excel 다운로드"},
-                    enabled,|ctx|{
+                    export_enabled,|ctx|{
                         let native=Arc::clone(&gateway);
                         crate::floating_notice::dropdown_option_selected(ctx);
                         let client=self.client;
@@ -471,7 +472,7 @@ mod tests {
                     host,"Excel 관리",148.0,true,None
                 );
                 trigger_rect=trigger.rect;
-                ui.show_menu(host,&trigger,Arc::clone(gateway),allowed);
+                ui.show_menu(host,&trigger,Arc::clone(gateway),allowed,allowed);
             });
         });
         let mut text=Vec::new();

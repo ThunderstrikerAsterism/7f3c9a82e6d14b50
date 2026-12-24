@@ -201,6 +201,33 @@ jobs:
           if ($output -notmatch 'test license_client::tests::license_client_real_http_dpapi_reopen_expiry_and_denial \.\.\. ok') {
             throw 'Actual license client loopback evidence missing.'
           }
+      - name: Verify license business write admission (synthetic only)
+        env:
+          CARGO_TARGET_DIR: ${{ env.LCI_EGUI_TARGET || format('{0}/egui-app/target', github.workspace) }}
+        shell: pwsh
+        run: |
+          $output = cargo test --locked --manifest-path egui-app/Cargo.toml --bin bando-hub-egui license_access -- --nocapture 2>&1 | Out-String
+          $code = $LASTEXITCODE
+          Write-Host $output
+          if ($code -ne 0) { exit $code }
+          foreach ($test in @(
+            'license_access_expiry_denial_and_renewal_epoch',
+            'license_access_revoke_rolls_back_sqlite_commit_and_autocommit',
+            'license_access_reception_initial_actions_preserve_draft',
+            'license_access_legacy_source_read_then_migrate_preserves_raw',
+            'license_access_notification_read_and_hide_are_local_only'
+          )) {
+            if ($output -notmatch ([regex]::Escape($test) + ' \.\.\. ok')) {
+              throw "License boundary evidence missing: $test"
+            }
+          }
+          $output = cargo test --locked --manifest-path egui-app/Cargo.toml --bin bando-hub-egui license_access_native_settings_preview_backup_and_restore -- --ignored --nocapture 2>&1 | Out-String
+          $code = $LASTEXITCODE
+          Write-Host $output
+          if ($code -ne 0) { exit $code }
+          if ($output -notmatch 'license_access_native_settings_preview_backup_and_restore \.\.\. ok') {
+            throw 'Native license SQLite round trip evidence missing.'
+          }
       - name: Verify Rust packager candidate contracts (no release or operating DB)
         id: packager_candidate
         env:

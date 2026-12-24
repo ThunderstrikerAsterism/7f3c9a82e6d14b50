@@ -10,7 +10,10 @@ pub(crate) struct Center{
     pending:Option<Receiver<Result<(Vec<Value>,Option<Vec<String>>,Option<Option<Value>>),String>>>,last:Option<Instant>,
     reply_review:Option<Value>,
     launch_warning:Option<Option<String>>,
+    launch_license_reason:Option<Option<String>>,
     folder_warnings:Option<Vec<String>>,
+    local_read:std::collections::HashSet<String>,
+    local_hidden:std::collections::HashSet<String>,
 }
 enum Action{Load,Read(Option<String>),Dismiss(Option<String>),RetryImage(String),ReviewReply(Value),ApproveReply(Value)}
 pub(crate) fn open_notification_db(write:bool)->Result<crate::business_state::BusinessConnection,String>{
@@ -43,8 +46,47 @@ fn configured_folder_warnings(conn:&rusqlite::Connection)->Result<Vec<String>,St
     Ok(warnings)
 }
 impl Center{
+    // During restriction, reading/closing a notification is only a view
+    // preference for this process. It cannot update the business journal,
+    // clear an unfinished archive, approve a reply or retry a file move.
+    fn local_mark_key(item:&Value)->Option<String>{
+        // A reactivated journal or a newer notification with the same ID
+        // must reach the user again. Bind view preferences to this event.
+        let id=item["id"].as_str()?;
+        Some(serde_json::json!([id,item["at"],item["title"],item["archivePending"],item["detail"]]).to_string())
+    }
+    fn apply_local_marks(&mut self){
+        if self.local_read.is_empty()&&self.local_hidden.is_empty(){return;}
+        self.items.retain(|n|n["archivePending"]==true||
+            Self::local_mark_key(n).is_none_or(|key|!self.local_hidden.contains(&key)));
+        for item in &mut self.items{
+            if Self::local_mark_key(item).is_some_and(|key|self.local_read.contains(&key)){
+                item["read"]=serde_json::json!(true);
+            }
+        }
+    }
+    fn local_view_action(&mut self,action:&Action)->bool{
+        let (id,hide)=match action{
+            Action::Read(id)=>(id.as_deref(),false),
+            Action::Dismiss(id)=>(id.as_deref(),true),
+            _=>return false,
+        };
+        for item in &self.items{
+            let Some(item_id)=item["id"].as_str()else{continue;};
+            if id.is_some_and(|id|id!=item_id)||hide&&item["archivePending"]==true{continue;}
+            let Some(key)=Self::local_mark_key(item)else{continue;};
+            self.local_read.insert(key.clone());
+            if hide{self.local_hidden.insert(key);}
+        }
+        self.apply_local_marks();
+        true
+    }
     fn request(&mut self,ctx:&Context,action:Action){
-        if self.pending.is_some()||cfg!(test){return;}
+        if self.pending.is_some(){return;}
+        if !crate::license_access::allowed()&&self.local_view_action(&action){
+            ctx.request_repaint();return;
+        }
+        if cfg!(test){return;}
         self.last=Some(Instant::now());
         let (tx,rx)=mpsc::channel();self.pending=Some(rx);
         let ctx=ctx.clone();
@@ -85,7 +127,7 @@ impl Center{
         if let Some(rx)=self.pending.as_ref(){
             match rx.try_recv(){
                 Ok(result)=>{self.pending=None;match result{
-                    Ok((items,warnings,review_change))=>{self.items=items;self.error=None;
+                    Ok((items,warnings,review_change))=>{self.items=items;self.apply_local_marks();self.error=None;
                         if let Some(warnings)=warnings{self.folder_warnings=Some(warnings);}
                         if let Some(review)=review_change{self.reply_review=review;}
                     },
@@ -95,8 +137,12 @@ impl Center{
                 Err(mpsc::TryRecvError::Empty)=>{}
             }
         }
-        if !cfg!(test)&&self.launch_warning.is_none(){
-            self.launch_warning=Some(crate::business_state::production_write_warning());
+        if !cfg!(test){
+            let reason=crate::license_access::permit().err();
+            if self.launch_warning.is_none()||self.launch_license_reason.as_ref()!=Some(&reason){
+                self.launch_warning=Some(crate::business_state::production_write_warning());
+                self.launch_license_reason=Some(reason);
+            }
         }
         if !cfg!(test)&&crate::settings_store::data_service_available(){
             if changed||self.last.is_none_or(|t|t.elapsed()>=Duration::from_secs(5)){self.request(ctx,Action::Load);}
@@ -114,12 +160,14 @@ impl Center{
         if !self.open{return;}
         let busy=self.pending.is_some();let mut close=false;let mut action=None;let mut close_review=false;
         let writable=crate::business_state::ui_business_write_available();
+        let local_view_only=!crate::license_access::allowed();
+        let can_mark=writable||local_view_only;
         crate::popup::modal_backdrop(ctx,"notification-center-backdrop",false);
         crate::popup::bounded_modal_window(ctx,"알림","notification-center",area,theme::MODAL_DECISION_MAX_WIDTH).show(ctx,|ui|{
                 crate::popup::modal_flow_workspace(ui,|workspace|{
                     let (closed,chosen)=workspace.header_with_status_actions("알림","닫기",true,self.error.as_deref(),&[
-                        ("전체 삭제",!busy&&writable&&self.items.iter().any(|n|n["archivePending"]!=true)),
-                        ("모두 읽음",!busy&&writable&&!self.items.is_empty()),
+                        (if local_view_only{"전체 숨기기"}else{"전체 삭제"},!busy&&can_mark&&self.items.iter().any(|n|n["archivePending"]!=true)),
+                        ("모두 읽음",!busy&&can_mark&&!self.items.is_empty()),
                     ]);
                     match chosen{
                         Some(0)=>action=Some(Action::Dismiss(None)),
@@ -194,8 +242,8 @@ impl Center{
                                     card.horizontal(|row|{row.with_layout(egui::Layout::right_to_left(egui::Align::Center).with_main_wrap(true),|bar|{
                                             if n["archivePending"]==true{
                                                 if crate::button::action(bar,"보관 재시도",theme::ButtonRole::Standard,!busy&&writable).clicked(){action=Some(Action::RetryImage(text("id").to_owned()));}
-                                            }else if crate::button::action(bar,"삭제",theme::ButtonRole::Standard,!busy&&writable).clicked(){action=Some(Action::Dismiss(Some(text("id").to_owned())));}
-                                            if crate::button::action_with_min_width(bar,if n["read"]==true{"읽음 완료"}else{"읽음"},theme::ButtonRole::Standard,!busy&&writable&&n["read"]!=true,theme::NOTIFICATION_READ_ACTION_WIDTH).clicked(){action=Some(Action::Read(Some(text("id").to_owned())));}
+                                            }else if crate::button::action(bar,if local_view_only{"숨기기"}else{"삭제"},theme::ButtonRole::Standard,!busy&&can_mark).clicked(){action=Some(Action::Dismiss(Some(text("id").to_owned())));}
+                                            if crate::button::action_with_min_width(bar,if n["read"]==true{"읽음 완료"}else{"읽음"},theme::ButtonRole::Standard,!busy&&can_mark&&n["read"]!=true,theme::NOTIFICATION_READ_ACTION_WIDTH).clicked(){action=Some(Action::Read(Some(text("id").to_owned())));}
                                     });});
                                     if n["applied"]!=true&&!text("replyId").is_empty()&&
                                         (text("title").contains("배송 건이 여러 개")||text("title").contains("충돌"))&&
@@ -227,6 +275,40 @@ impl Center{
 mod shared_notification_center_screen_geometry_tests{
     use super::*;
     use crate::ui_test_support::{test_context,begin_component_geometry,finish_component_geometry,assert_component_roles};
+    #[test]
+    fn license_access_notification_read_and_hide_are_local_only(){
+        let ctx=test_context();
+        let mut center=Center::default();
+        let original=vec![
+            serde_json::json!({"id":"complete","read":false,"archivePending":false}),
+            serde_json::json!({"id":"pending","read":false,"archivePending":true}),
+        ];
+        center.items=original.clone();
+        crate::license_access::with_synthetic_gate(|set|{
+            set(None);
+            center.request(&ctx,Action::Read(None));
+            assert!(center.items.iter().all(|n|n["read"]==true));
+            center.request(&ctx,Action::Dismiss(None));
+            assert_eq!(center.items.len(),1);
+            assert_eq!(center.items[0]["id"],"pending");
+            // A real later fetch restores the durable original values;
+            // applying the local view preference still cannot hide a job.
+            center.items=original.clone();
+            center.apply_local_marks();
+            assert_eq!(center.items.len(),1);
+            assert_eq!(center.items[0]["id"],"pending");
+            assert_eq!(center.items[0]["read"],true);
+            assert_eq!(original[0]["read"],false);
+            let mut renewed=original.clone();
+            renewed[0]["archivePending"]=serde_json::json!(true);
+            renewed[0]["title"]=serde_json::json!("보관 재시도 필요");
+            center.items=renewed;
+            center.apply_local_marks();
+            assert_eq!(center.items.len(),2);
+            assert_eq!(center.items[0]["read"],false,"a newly reactivated job must notify again");
+            assert!(center.pending.is_none(),"no database or file worker was started");
+        });
+    }
     #[test]
     fn folder_check_ignores_unconfigured_and_does_not_create_paths(){
         assert!(folder_warning("보관함","").is_none());

@@ -61,10 +61,12 @@ fn used_accounts(clients:&Value)->Vec<String>{
     refs
 }
 fn connection()->Result<Connection,String>{
+    let permit=crate::license_access::permit()?;
     let store=PreviewStore::initialize()?;
-    let conn=Connection::open(store.path())
+    let mut conn=Connection::open(store.path())
         .map_err(|_|"격리 설정 DB를 열지 못했습니다.".to_owned())?;
     conn.busy_timeout(Duration::from_secs(5)).map_err(|e|e.to_string())?;
+    permit.protect_connection(&mut conn)?;
     let defaults=local_defaults().to_string();
     conn.execute_batch(
         "CREATE TABLE IF NOT EXISTS egui_settings (
@@ -99,18 +101,26 @@ pub fn load()->Result<Value,String>{
             .ok_or("운영 설정 데이터가 올바르지 않습니다.")?;
         return Ok(json!({
             "revision":revision,"settings":settings,
-            "readOnly":!writable_business(),"mode":"business",
+            "readOnly":!writable_business(),"writePathAvailable":business_state::authorized_business_backup_path().is_ok(),"mode":"business",
             "dataAvailable":data_service_available(),
             "usedAccounts":used_accounts(&state["clients"])
         }));
     }
-    let conn=connection()?;
-    let (revision,settings)=read_local(&conn)?;
+    let (revision,settings)=if crate::license_access::allowed(){
+        read_local(&connection()?)?
+    }else{
+        let store=PreviewStore::initialize()?;
+        let conn=Connection::open_with_flags(store.path(),rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .map_err(|_|"격리 설정 DB를 열지 못했습니다.")?;
+        let exists:i64=conn.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='egui_settings')",[],|r|r.get(0))
+            .map_err(|e|e.to_string())?;
+        if exists==0{(0,local_defaults())}else{read_local(&conn)?}
+    };
     // The egui preview no longer owns a customer master. Only the live
     // business DB can provide actual account usage references.
     Ok(json!({
         "revision":revision,"settings":settings,
-        "readOnly":false,"mode":"isolated","dataAvailable":false,
+        "readOnly":!crate::license_access::allowed(),"writePathAvailable":true,"mode":"isolated","dataAvailable":false,
         "usedAccounts":[]
     }))
 }
@@ -285,7 +295,7 @@ fn patch_business(changes:Value,expected:Value)->Result<Value,String>{
     // a later unrelated revision (or failed follow-up read) into a save error.
     Ok(json!({
         "revision":committed["revision"],"settings":committed["settings"],
-        "readOnly":!writable_business(),"mode":"business",
+        "readOnly":!writable_business(),"writePathAvailable":business_state::authorized_business_backup_path().is_ok(),"mode":"business",
         "dataAvailable":data_service_available(),"usedAccounts":used_accounts(&committed["clients"])
     }))
 }
@@ -390,7 +400,8 @@ pub fn data(operation:&str,filename:Option<&str>)->Result<Value,String>{
     if !matches!(operation,"archive"|"backups"|"backup"|"restore"){
         return Err("허용되지 않은 데이터 관리 작업입니다.".into());
     }
-    let write=matches!(operation,"backup"|"restore");
+    let write=operation=="restore";
+    if operation=="backup"{business_state::authorized_business_backup_path()?;}
     if write && !writable_business(){
         return Err("현재 운영 데이터는 읽기 전용입니다. 백업 및 복원 권한을 확인하세요.".into());
     }
@@ -402,12 +413,14 @@ pub fn data(operation:&str,filename:Option<&str>)->Result<Value,String>{
     if !path.is_file(){return Err("운영 DB 파일이 없습니다.".into());}
     let flags=if write{OpenFlags::SQLITE_OPEN_READ_WRITE}
         else{OpenFlags::SQLITE_OPEN_READ_ONLY};
-    let mut conn=if operation=="restore"{
-        crate::business_state::open_restore_connection(&path)?
-    }else{crate::business_state::open_business_connection(&path,flags)?};
-    if write{
-        conn.execute_batch("PRAGMA foreign_keys=ON;").map_err(|e|e.to_string())?;
+    if operation=="restore"{
+        let file=filename.filter(|name|!name.is_empty())
+            .ok_or("복원할 백업 파일을 선택하세요.")?;
+        business_state::restore_business_backup(&path,file)?;
+        crate::excel_aggregate::notify(true);
+        return Ok(json!({"restored":true}));
     }
+    let conn=crate::business_state::open_business_connection(&path,flags)?;
     let result=match operation{
         "archive"=>bando_data_access::audit_service::receipt_archive_from_conn(&conn)?,
         "backups"=>match conn.backup_base(false)?{
@@ -417,17 +430,6 @@ pub fn data(operation:&str,filename:Option<&str>)->Result<Value,String>{
         "backup"=>{
             let base=conn.backup_base(true)?.ok_or("백업 폴더 누락")?;
             json!(bando_data_access::backup_service::manual_backup(&conn,&base)?)
-        },
-        "restore"=>{
-            let file=filename.filter(|name|!name.is_empty())
-                .ok_or("복원할 백업 파일을 선택하세요.")?;
-            let base=conn.backup_base(false)?.ok_or("백업 폴더 누락")?;
-            bando_data_access::backup_service::restore_backup_preserving_image_jobs(&mut conn,&base,file)?;
-            // The worker needs the same admission boundary. Release the
-            // exclusive restore connection before sending its wake-up hint.
-            drop(conn);
-            crate::excel_aggregate::notify(true);
-            json!({"restored":true})
         },
         _=>unreachable!(),
     };

@@ -114,7 +114,14 @@ fn write_backup_with(conn:&Connection,base:&Path,kind:&str,date:NaiveDate,
     fs::OpenOptions::new().write(true).create_new(true).open(&pending).map_err(err)?;
     let outcome = (|| {
         protect(&pending)?;
-        conn.execute("VACUUM INTO ?1", [pending.to_string_lossy().to_string()]).map_err(err)?;
+        // A read-only/query_only source must not require write admission.
+        {
+            let mut target=Connection::open_with_flags(&pending,OpenFlags::SQLITE_OPEN_READ_WRITE).map_err(err)?;
+            let copy=rusqlite::backup::Backup::new(conn,&mut target).map_err(err)?;
+            copy.run_to_completion(64,std::time::Duration::from_millis(10),None).map_err(err)?;
+            drop(copy);
+            target.execute_batch("PRAGMA journal_mode=DELETE; VACUUM;").map_err(err)?;
+        }
         plain_entry(&pending,false)?;
         let snapshot=Connection::open_with_flags(&pending,OpenFlags::SQLITE_OPEN_READ_ONLY).map_err(err)?;
         validate(&snapshot)?;
@@ -270,7 +277,7 @@ fn copy_entire_db(source: &Connection, target: &mut Connection) -> Result<(), St
 }
 
 fn restore_selected(conn: &mut Connection, base: &Path, filename: &str,
-    preserve_image_jobs: bool) -> Result<String, String> {
+    preserve_image_jobs: bool, admit:impl FnOnce()->Result<(),String>) -> Result<String, String> {
     let allowed = checked_backup_dir(base, false)?.ok_or("백업 폴더 누락")?;
     plain_entry(Path::new(filename), false)?;
     let selected = fs::canonicalize(filename).map_err(err)?;
@@ -289,6 +296,7 @@ fn restore_selected(conn: &mut Connection, base: &Path, filename: &str,
         .checked_add(1).ok_or("리비전 한도 초과로 복원할 수 없습니다.")?;
     // Save the current entire SQLite DB, not just the app_state JSON.
     let safety = write_backup(conn, base, "pre-restore", Local::now().date_naive())?;
+    admit()?;
     let result = (|| {
         copy_entire_db(&backup, conn)?;
         // Backups made before the split still contain legacy JSON. Convert
@@ -338,7 +346,7 @@ fn restore_selected(conn: &mut Connection, base: &Path, filename: &str,
 
 pub fn restore_backup(conn: &mut Connection, base: &Path, filename: &str)
     -> Result<String, String> {
-    restore_selected(conn, base, filename,false)
+    restore_selected(conn, base, filename,false,||Ok(()))
 }
 
 /// Native egui retains image movement evidence at the current filesystem
@@ -346,7 +354,16 @@ pub fn restore_backup(conn: &mut Connection, base: &Path, filename: &str)
 /// through the ordinary verified pre-restore safety snapshot.
 pub fn restore_backup_preserving_image_jobs(conn:&mut Connection,base:&Path,filename:&str)
     ->Result<String,String>{
-    restore_selected(conn,base,filename,true)
+    restore_selected(conn,base,filename,true,||Ok(()))
+}
+
+/// A license-aware caller validates its specific operation after the verified
+/// pre-restore snapshot and immediately before any replacement. Once begun,
+/// the exclusive restore must be able to complete or restore that safety copy.
+pub fn restore_backup_preserving_image_jobs_with_admission(
+    conn:&mut Connection,base:&Path,filename:&str,admit:impl FnOnce()->Result<(),String>
+)->Result<String,String>{
+    restore_selected(conn,base,filename,true,admit)
 }
 
 
@@ -436,6 +453,21 @@ mod operational_backup_tests {
             "SELECT payload FROM product_index WHERE id='p'",
             "SELECT status FROM order_index WHERE id='o'"
         ].iter().map(|sql|conn.query_row(sql,[],|r|r.get::<_,String>(0)).unwrap()).collect()
+    }
+
+    #[test]
+    fn denied_restore_admission_preserves_original_after_safety_snapshot(){
+        let temp=Temp::new();
+        let mut conn=fixture(&temp.0);
+        let selected=manual_backup(&conn,&temp.0).unwrap();
+        let before=get_snapshot(&conn).unwrap();
+        let mut called=false;
+        let result=restore_backup_preserving_image_jobs_with_admission(
+            &mut conn,&temp.0,&selected,||{called=true;Err("license denied".into())});
+        assert!(called);
+        assert_eq!(result.unwrap_err(),"license denied");
+        assert_eq!(get_snapshot(&conn).unwrap(),before);
+        assert_eq!(list_backups(&temp.0).unwrap().len(),2);
     }
 
     #[test]

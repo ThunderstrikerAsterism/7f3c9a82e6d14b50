@@ -475,9 +475,11 @@ impl PreviewStore {
         let path=base.join("egui-preview.sqlite3");
         crate::private_storage::protect_sqlite_files(&path)?;
         verify_preview_identity(&path)?;
+        let permit=crate::license_access::permit()?;
         let mut current=Connection::open_with_flags(&path,OpenFlags::SQLITE_OPEN_READ_WRITE)
             .map_err(|_|"기존 접수 및 학습 DB 연결 실패")?;
         current.busy_timeout(Duration::from_secs(5)).map_err(|e|e.to_string())?;
+        permit.protect_connection(&mut current)?;
         let business=crate::business_state::open_bound_business_connection(OpenFlags::SQLITE_OPEN_READ_ONLY)?;
         business.execute_batch("PRAGMA query_only=ON; BEGIN;")
             .map_err(|_|"운영 이미지 반환 이력 조회 실패")?;
@@ -519,7 +521,15 @@ impl PreviewStore {
         let store = Self { path };
         let existed = prepare_preview_primary(&store.path)?;
         if existed{verify_preview_identity(&store.path)?;}
-        let conn = store.open_connection()?;
+        // Existing rows and migrations are never modified in restricted mode.
+        // Only the verified new isolated database may receive its initial schema.
+        let permit = crate::license_access::permit();
+        if existed && permit.is_err() {
+            let conn=store.open_read_connection()?;
+            return Ok((store,conn));
+        }
+        let mut conn = store.open_unchecked_new_connection()?;
+        if existed { permit?.protect_connection(&mut conn)?; }
         if existed {
             let signature: Option<String> = conn.query_row(
                 "SELECT name FROM sqlite_master WHERE type='table' AND name='preview_meta'",
@@ -755,10 +765,31 @@ impl PreviewStore {
         }
         // Preserve the fresh permission check formerly performed by reopening.
         crate::private_storage::protect_sqlite_files(&store.path)?;
+        if !existed {
+            drop(conn);
+            let conn=if crate::license_access::allowed(){store.open_connection()?}
+                else{store.open_read_connection()?};
+            return Ok((store,conn));
+        }
         Ok((store,conn))
     }
 
+    fn open_read_connection(&self)->Result<Connection,String>{
+        crate::private_storage::protect_sqlite_files(&self.path)?;
+        let conn=Connection::open_with_flags(&self.path,OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .map_err(|e|format!("egui 전용 SQLite 조회 오류: {e}"))?;
+        conn.busy_timeout(Duration::from_secs(5)).map_err(|e|e.to_string())?;
+        conn.execute_batch("PRAGMA query_only=ON;").map_err(|e|e.to_string())?;
+        Ok(conn)
+    }
     fn open_connection(&self) -> Result<Connection, String> {
+        let permit=crate::license_access::permit()?;
+        let mut conn=self.open_unchecked_new_connection()?;
+        permit.protect_connection(&mut conn)?;
+        Ok(conn)
+    }
+    // Only called by the guarded writer or an exclusive fresh bootstrap.
+    fn open_unchecked_new_connection(&self)->Result<Connection,String>{
         crate::private_storage::protect_sqlite_files(&self.path)?;
         let flags = OpenFlags::SQLITE_OPEN_READ_WRITE;
         let conn = Connection::open_with_flags(&self.path, flags)
@@ -770,7 +801,7 @@ impl PreviewStore {
     }
 
     pub fn load_catalog(&self) -> Result<Value, String> {
-        let conn = self.open_connection()?;
+        let conn = self.open_read_connection()?;
         Self::read_catalog(&conn)
     }
     pub(crate) fn read_catalog(conn:&Connection)->Result<Value,String>{
@@ -795,18 +826,37 @@ impl PreviewStore {
 
     #[cfg(test)]
     pub fn load_source(&self) -> Result<WorkingSource, String> {
-        let conn = self.open_connection()?;
+        let conn = self.open_read_connection()?;
         Self::read_source(&conn)
     }
 
     pub(crate) fn read_source(conn:&Connection)->Result<WorkingSource,String>{
-        let (raw, order_type, rev, active, encoded): (String, String, i64, String, String) =
-            conn.query_row(
-                "SELECT raw,order_type,revision,active_id,drafts_json
-                 FROM working_source WHERE id=1",
-                [],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
-            ).map_err(|e| format!("egui 접수 원문을 복원하지 못했습니다: {e}"))?;
+        let query=|sql:&str|conn.query_row(sql,[],|r|Ok((
+            r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,i64>(2)?,
+            r.get::<_,String>(3)?,r.get::<_,String>(4)?)));
+        let result=query("SELECT raw,order_type,revision,active_id,drafts_json FROM working_source WHERE id=1");
+        let (raw, order_type, rev, active, encoded)=match result{
+            Ok(row)=>row,
+            Err(original) if !crate::license_access::allowed()=>{
+                // The old schema migration adds exactly these three defaults.
+                // Read them virtually until registration permits the migration;
+                // never create a blank replacement for a real legacy draft.
+                let mut stmt=conn.prepare("PRAGMA table_info(working_source)").map_err(|e|e.to_string())?;
+                let cols=stmt.query_map([],|r|r.get::<_,String>(1)).map_err(|e|e.to_string())?
+                    .collect::<Result<Vec<_>,_>>().map_err(|e|e.to_string())?;
+                let has=|name:&str|cols.iter().any(|col|col==name);
+                if !["id","raw","revision"].iter().all(|name|has(name))||
+                    ["order_type","active_id","drafts_json"].iter().all(|name|has(name)){
+                    return Err(format!("egui 접수 원문을 복원하지 못했습니다: {original}"));
+                }
+                let kind=if has("order_type"){"order_type"}else{"'AGENCY'"};
+                let active=if has("active_id"){"active_id"}else{"''"};
+                let drafts=if has("drafts_json"){"drafts_json"}else{"'[]'"};
+                query(&format!("SELECT raw,{kind},revision,{active},{drafts} FROM working_source WHERE id=1"))
+                    .map_err(|e|format!("egui 접수 원문을 복원하지 못했습니다: {e}"))?
+            }
+            Err(e)=>return Err(format!("egui 접수 원문을 복원하지 못했습니다: {e}")),
+        };
         if !matches!(order_type.as_str(), "AGENCY" | "DEALER" | "RETAIL") {
             return Err("egui 저장된 접수 유형이 잘못되었습니다.".into());
         }
@@ -896,13 +946,16 @@ impl PreviewStore {
     }
 
     fn open_existing_image_connection(flags:OpenFlags)->Result<Connection,String>{
+        let permit=if flags==OpenFlags::SQLITE_OPEN_READ_WRITE{
+            Some(crate::license_access::permit()?)
+        }else{None};
         let directory=Self::directory()?;
         if !directory.is_dir(){return Err("기존 접수 및 학습 DB 저장 폴더 누락".into())}
         let base=crate::private_storage::private_directory(&directory)?;
         let path=base.join("egui-preview.sqlite3");
         crate::private_storage::protect_sqlite_files(&path)?;
         if flags==OpenFlags::SQLITE_OPEN_READ_WRITE{verify_preview_identity(&path)?;}
-        let conn=Connection::open_with_flags(&path,flags)
+        let mut conn=Connection::open_with_flags(&path,flags)
             .map_err(|_|"기존 접수 및 학습 DB 연결 실패")?;
         conn.busy_timeout(Duration::from_secs(5)).map_err(|e|e.to_string())?;
         if flags==OpenFlags::SQLITE_OPEN_READ_ONLY{
@@ -911,6 +964,7 @@ impl PreviewStore {
                 .map_err(|_|"기존 egui 전용 DB 식별자 확인 실패")?;
             if signature!=SIGNATURE{return Err("egui 전용 DB 식별자가 다릅니다.".into())}
         }
+        if let Some(permit)=permit{permit.protect_connection(&mut conn)?;}
         Ok(conn)
     }
 
@@ -984,7 +1038,7 @@ impl PreviewStore {
     }
 
     pub(crate) fn folder_image_accepted(&self,key:&str)->Result<bool,String>{
-        let conn=self.open_connection()?;
+        let conn=self.open_read_connection()?;
         conn.query_row("SELECT EXISTS(SELECT 1 FROM folder_image_receipts WHERE image_key=?1)",[key],|row|row.get(0))
             .map_err(|e|e.to_string())
     }
@@ -993,6 +1047,7 @@ impl PreviewStore {
     /// This never changes the Tauri ledger or marks a receipt confirmed.
     pub(crate) fn save_initialized_source(source:&WorkingSource,deleted:Option<&str>,
         images:&[(String,crate::folder_image_inbox::Candidate)])->Result<u64,String>{
+        crate::license_access::permit()?;
         let (_,conn)=Self::initialize_open(Self::directory()?)?;
         Self::save_source_using(source,deleted,images,||Ok(conn))
     }
@@ -1176,7 +1231,7 @@ impl PreviewStore {
     /// cannot reinforce themselves as independent employee corrections.
     pub fn list_ocr_feedback(limit: usize) -> Result<Vec<(String,String,String,String)>,String> {
         let store=Self::initialize()?;
-        let conn=store.open_connection()?;
+        let conn=store.open_read_connection()?;
         let mut stmt=conn.prepare(
             "SELECT id,order_id,original_text,corrected_text
              FROM ocr_feedback
@@ -1199,7 +1254,7 @@ impl PreviewStore {
     )->Result<Vec<OcrLayoutExample>,String>{
         if client_id.trim().is_empty(){return Ok(Vec::new());}
         let store=Self::initialize()?;
-        let conn=store.open_connection()?;
+        let conn=store.open_read_connection()?;
         let mut stmt=conn.prepare(
             "SELECT order_id,client_id,original_text,corrected_text
              FROM ocr_feedback
@@ -1406,6 +1461,11 @@ impl PreviewStore {
         conn.query_row("PRAGMA data_version",[],|r|r.get(0)).map_err(|e|e.to_string())
     }
     fn learning_connection()->Result<(Connection,PathBuf,String),String>{
+        Self::learning_connection_with_permit(crate::license_access::permit()?)
+    }
+    fn learning_connection_with_permit(permit:crate::license_access::WritePermit)
+        ->Result<(Connection,PathBuf,String),String>{
+        permit.validate()?;
         let business=crate::business_state::authorized_business_write_path()?.canonicalize()
             .map_err(|_|"업무 DB 식별 실패")?;
         let scope=learning_scope(&business);
@@ -1414,13 +1474,14 @@ impl PreviewStore {
         let directory=crate::private_storage::private_directory(&directory)?;
         let path=directory.join("egui-preview.sqlite3");
         crate::private_storage::protect_sqlite_files(&path)?;
-        let conn=Connection::open_with_flags(path,OpenFlags::SQLITE_OPEN_READ_WRITE)
+        let mut conn=Connection::open_with_flags(path,OpenFlags::SQLITE_OPEN_READ_WRITE)
             .map_err(|_|"기존 정정 이력 DB 연결 실패")?;
         conn.busy_timeout(Duration::from_secs(5)).map_err(|e|e.to_string())?;
         conn.execute_batch("PRAGMA foreign_keys=ON").map_err(|e|e.to_string())?;
         let signature:String=conn.query_row("SELECT value FROM preview_meta WHERE key='signature'",[],|r|r.get(0))
             .map_err(|e|e.to_string())?;
         if signature!=SIGNATURE{return Err("egui 전용 DB 식별자가 다릅니다.".into());}
+        permit.protect_connection(&mut conn)?;
         Ok((conn,business,scope))
     }
 
@@ -1562,15 +1623,17 @@ impl PreviewStore {
 
     // Reconcile at startup, including the gap between the business commit
     // and the first pending write. The isolated adapter owns authorization.
-    pub(crate) fn recover_learning(state:&Value,
+    pub(crate) fn recover_learning(state:&Value,permit:crate::license_access::WritePermit,
         summarize:impl Fn(&Value)->Result<Value,String>)->Result<(),String>{
-        let (mut conn,business,scope)=Self::learning_connection()?;
+        let (mut conn,business,scope)=Self::learning_connection_with_permit(permit.clone())?;
+        permit.validate()?;
         recognition_learning_store::prepare(&conn)?;
         let business_conn=Connection::open_with_flags(&business,OpenFlags::SQLITE_OPEN_READ_ONLY)
             .map_err(|e|e.to_string())?;
         business_conn.busy_timeout(Duration::from_secs(5)).map_err(|e|e.to_string())?;
         let revision=state["revision"].as_u64().ok_or("학습 원본 revision 누락")?;
         let verify=||->Result<(),String>{
+            permit.validate()?;
             let current:u64=business_conn.query_row("SELECT json_extract(payload,'$.revision') FROM app_state WHERE id=1",
                 [],|r|r.get(0)).map_err(|e|e.to_string())?;
             if current!=revision||crate::business_state::authorized_business_write_path()?.canonicalize()
@@ -2145,6 +2208,8 @@ fn recover_learning_in(conn:&mut Connection,scope:&str,state:&Value,business:Opt
         }
         if matches!(&selected,Ok((_,Some(_)))){continue;}
         // No foreground lock or SQLite write transaction during summarization.
+        // A revoked generation cannot start another derived calculation.
+        verify()?;
         let prepared=match &selected{
             Ok((_,None))=>summarize(&input).and_then(|report|
                 recognition_learning_store::prepare_order(&input,&report)),
@@ -2207,6 +2272,7 @@ fn recover_learning_in(conn:&mut Connection,scope:&str,state:&Value,business:Opt
         deferred+=recognition_learning_store::verify_revocation_audits(&tx,&mut revocations)?;
         let source_guard=if revocations.is_empty(){None}else{business.map(|path|lock_approval_source(path,
             state["revision"].as_u64().ok_or("승인 원본 개정 누락")?)).transpose()?};
+        verify()?;
         deferred+=recognition_learning_store::apply_approval_revocations(&tx,scope,&revocations)?;
         verify()?;
         tx.commit().map_err(|e|e.to_string())?;
@@ -5919,6 +5985,42 @@ mod preview_security_tests{
         assert!(directory.join("egui-preview.sqlite3").is_file());
         assert!(!operating.exists());
         drop(guard);
+
+        // W18: use the same isolated DEV startup binding and actual
+        // Windows recovery routine called by --recover-preview-records.
+        // Produce a real backup first, then simulate missing historical data.
+        let store=PreviewStore::initialize_at(directory.clone()).unwrap();
+        let conn=store.open_connection().unwrap();
+        conn.execute_batch("UPDATE working_source SET raw='saved',revision=2;
+            INSERT INTO ocr_feedback(id,order_id,original_text,corrected_text,changes_json)
+            VALUES('w18-record','synthetic-order','raw','corrected','[]');").unwrap();
+        let day=chrono::NaiveDate::from_ymd_opt(2026,12,24).unwrap();
+        let saved=PreviewStore::automatic_backup_at(directory.clone(),day).unwrap().unwrap();
+        conn.execute_batch("DELETE FROM ocr_feedback WHERE id='w18-record';
+            UPDATE working_source SET raw='current',revision=41;").unwrap();
+        drop(conn);
+        let path=PathBuf::from(saved);
+        let filename=path.file_name().unwrap();
+        let bytes=fs::read(&path).unwrap();
+        let snapshot=crate::business_state::load().unwrap();
+        crate::license_access::with_synthetic_gate(|set|{
+            assert_eq!(PreviewStore::recover_learning_records(filename).unwrap_err(),crate::license_access::DENIED);
+            let conn=Connection::open_with_flags(store.path(),OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+            assert_eq!(conn.query_row("SELECT count(*) FROM ocr_feedback WHERE id='w18-record'",[],|r|r.get::<_,i64>(0)).unwrap(),0);
+            assert_eq!(PreviewStore::read_source(&conn).unwrap().revision,41);
+            drop(conn);
+            set(Some(std::time::Instant::now()+Duration::from_secs(60)));
+            assert_eq!(PreviewStore::recover_learning_records(filename).unwrap(),json!({"ocr":1,"audit":0,"receipts":0}));
+            assert_eq!(PreviewStore::recover_learning_records(filename).unwrap(),json!({"ocr":0,"audit":0,"receipts":0}));
+            set(None);
+            let conn=Connection::open_with_flags(store.path(),OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+            assert_eq!(conn.query_row("SELECT corrected_text FROM ocr_feedback WHERE id='w18-record'",[],|r|r.get::<_,String>(0)).unwrap(),"corrected");
+            let source=PreviewStore::read_source(&conn).unwrap();
+            assert_eq!((source.raw.as_str(),source.revision),("current",41));
+            assert_eq!(crate::business_state::load().unwrap(),snapshot);
+            assert_eq!(fs::read(&path).unwrap(),bytes);
+        });
+        assert!(!operating.exists());
     }
     #[cfg(windows)]
     #[test]
@@ -6013,5 +6115,47 @@ mod preview_security_tests{
         let conn=PreviewStore{path}.open_connection().unwrap();
         let value:String=conn.query_row("SELECT value FROM unrelated",[],|r|r.get(0)).unwrap();
         assert_eq!(value,"synthetic");
+    }
+}
+
+
+#[cfg(test)]
+mod license_legacy_source_tests{
+    use super::*;
+    #[test]
+    fn license_access_legacy_source_read_then_migrate_preserves_raw(){
+        let root=std::env::temp_dir().join(format!("asterism-lic-legacy-{}",uuid::Uuid::new_v4()));
+        fs::create_dir(&root).unwrap();
+        struct Cleanup(PathBuf);
+        impl Drop for Cleanup{fn drop(&mut self){let _=fs::remove_dir_all(&self.0);}}
+        let _cleanup=Cleanup(root.clone());
+        let (store,conn)=PreviewStore::initialize_open(root.clone()).unwrap();
+        conn.execute_batch("DROP TABLE working_source;
+            CREATE TABLE working_source(id INTEGER PRIMARY KEY CHECK(id=1),raw TEXT NOT NULL,
+                revision INTEGER NOT NULL CHECK(revision>=0),updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
+            INSERT INTO working_source(id,raw,revision) VALUES(1,'합성 구버전 원문',12);").unwrap();
+        drop(conn);
+        let original=fs::read(&store.path).unwrap();
+        crate::license_access::with_synthetic_gate(|set|{
+            set(None);
+            let (_,conn)=PreviewStore::initialize_open(root.clone()).unwrap();
+            let before=PreviewStore::read_source(&conn).unwrap();
+            assert_eq!(before.raw,"합성 구버전 원문");
+            assert_eq!(before.revision,12);
+            assert_eq!(before.order_type,"AGENCY");
+            assert_eq!(before.drafts[0].id,"legacy-working-source");
+            let count:i64=conn.query_row("SELECT count(*) FROM pragma_table_info('working_source')",[],|r|r.get(0)).unwrap();
+            assert_eq!(count,4,"restricted startup cannot migrate the old table");
+            drop(conn);
+            assert_eq!(fs::read(&store.path).unwrap(),original);
+            set(Some(std::time::Instant::now()+std::time::Duration::from_secs(120)));
+            let (_,conn)=PreviewStore::initialize_open(root.clone()).unwrap();
+            let after=PreviewStore::read_source(&conn).unwrap();
+            assert_eq!(after.raw,before.raw);
+            assert_eq!(after.revision,before.revision);
+            assert_eq!(after.drafts[0].id,before.drafts[0].id);
+            let count:i64=conn.query_row("SELECT count(*) FROM pragma_table_info('working_source')",[],|r|r.get(0)).unwrap();
+            assert_eq!(count,7,"valid registration resumes the existing schema migration");
+        });
     }
 }

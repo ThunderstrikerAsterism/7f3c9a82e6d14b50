@@ -256,7 +256,8 @@ impl ClientManager {
     }
     fn editable(&self)->bool {
         !self.loading.required() && self.state.is_object() &&
-        self.state.get("readOnly")!=Some(&Value::Bool(true))
+        crate::license_access::allowed() && self.state["writePathAvailable"].as_bool()
+            .unwrap_or(self.state.get("readOnly")!=Some(&Value::Bool(true)))
     }
     fn dirty(&self)->bool {
         !self.tag_input.trim().is_empty() ||
@@ -391,9 +392,11 @@ impl ClientManager {
             ).clicked(){
                 self.begin(empty_client());
             }
-            let allowed=self.ready&&self.editable()&&self.saving.is_none()&&self.draft.is_none()&&!self.excel.blocks_navigation();
-            let response=crate::button::action(actions,"Excel 관리",ButtonRole::Standard,allowed);
-            self.excel.show_menu(actions,&response,gateway,allowed);
+            let available=self.ready&&self.saving.is_none()&&self.draft.is_none()&&!self.excel.blocks_navigation();
+            let allowed=available&&self.editable();
+            let export_allowed=available&&self.state["exportAvailable"].as_bool().unwrap_or_else(||self.editable());
+            let response=crate::button::action(actions,"Excel 관리",ButtonRole::Standard,allowed||export_allowed);
+            self.excel.show_menu(actions,&response,gateway,export_allowed,allowed);
         });
     }
 

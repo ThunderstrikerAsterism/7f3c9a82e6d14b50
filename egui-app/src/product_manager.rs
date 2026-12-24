@@ -1633,7 +1633,9 @@ impl ProductManager {
                     self.excel.show_menu(
                         actions,&trigger,Arc::clone(&self.gateway),
                         self.catalog.is_some()&&!self.result.required()&&self.writing.is_none()
-                            &&!self.has_pending_prices()
+                            &&!self.has_pending_prices(),
+                        self.catalog.is_some()&&!self.result.required()&&self.writing.is_none()
+                            &&!self.has_pending_prices()&&self.gateway.product_write_enabled()
                     );
                 }
             );

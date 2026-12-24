@@ -1767,7 +1767,9 @@ impl SettingsView{
             self.folder_picker.is_some()||self.address_popup.is_some()||self.account_transfer.is_some()||self.sender_modal.is_some()||self.dispatch_modal.is_some()||self.business_modal.is_some()||self.catalog_tab.active()||self.has_channel_modal()
     }
     pub fn read_only(&self)->bool {
-        self.loading.required() || self.source.get("readOnly").and_then(Value::as_bool).unwrap_or(true)
+        self.loading.required() || !crate::license_access::allowed() ||
+            !self.source["writePathAvailable"].as_bool().unwrap_or_else(||
+                !self.source.get("readOnly").and_then(Value::as_bool).unwrap_or(true))
     }
     pub fn discard(&mut self){
         self.draft=settings(&self.source).clone();

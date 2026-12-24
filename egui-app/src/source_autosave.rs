@@ -145,13 +145,14 @@ fn merge_worker_command(
 
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
 pub(crate) enum SaveFailure{
-    Busy, OtherWindow, DiskFull, Permission, DraftMismatch, StorageRead, Other,
+    Busy, OtherWindow, DiskFull, Permission, License, DraftMismatch, StorageRead, Other,
 }
 impl SaveFailure{
     pub(crate) fn from_error(error:&str)->Self{
         let lower=error.to_ascii_lowercase();
         let has=|phrases:&[&str]|phrases.iter().any(|text|lower.contains(text));
-        if has(&["database is locked","database table is locked","database is busy","sqlite_busy","sqlite_locked"]){Self::Busy}
+        if has(&["라이선스 인증이 필요합니다"]){Self::License}
+        else if has(&["database is locked","database table is locked","database is busy","sqlite_busy","sqlite_locked"]){Self::Busy}
         else if has(&["다른 egui 창에서 원문이 변경","source autosave revision conflict"]){Self::OtherWindow}
         else if has(&["disk is full","disk full","no space left","디스크 공간 부족"]){Self::DiskFull}
         else if has(&["read-only","readonly","permission denied","access is denied","읽기 전용","권한이 없습니다"]){Self::Permission}
@@ -166,6 +167,7 @@ impl SaveFailure{
             Self::OtherWindow=>"다른 창에서 발주서를 먼저 저장했습니다. 덮어쓰지 않았습니다. 이 창을 닫기 전에 변경 내용을 따로 보관해 주세요.",
             Self::DiskFull=>"저장 공간이 부족합니다. 공간을 확보한 뒤 ‘저장 다시 시도’를 눌러 주세요.",
             Self::Permission=>"저장 위치에 쓰기 권한이 없습니다. 권한을 확인한 뒤 ‘저장 다시 시도’를 눌러 주세요.",
+            Self::License=>"라이선스 인증이 필요합니다. 창을 닫지 말고 인증 후 ‘저장 다시 시도’를 눌러 주세요.",
             Self::DraftMismatch=>"수정 내용과 저장할 발주서가 일치하지 않습니다. 창을 닫지 말고 ‘저장 다시 시도’를 눌러 주세요.",
             Self::StorageRead=>"저장된 발주서를 읽지 못했습니다. 창을 닫기 전에 변경 내용을 따로 보관하고 저장 위치를 확인해 주세요.",
             Self::Other=>"변경 내용을 저장하지 못했습니다. 창을 닫지 말고 ‘저장 다시 시도’를 눌러 주세요.",
@@ -457,6 +459,7 @@ mod source_delta_tests{
             ("다른 egui 창에서 원문이 변경됐습니다.",SaveFailure::OtherWindow,"덮어쓰지 않았습니다"),
             ("database or disk is full",SaveFailure::DiskFull,"공간을 확보"),
             ("permission denied",SaveFailure::Permission,"권한을 확인"),
+            (crate::license_access::DENIED,SaveFailure::License,"인증 후"),
             ("직접 입력 저장 대상 발주서가 없습니다.",SaveFailure::DraftMismatch,"저장 다시 시도"),
         ]{
             let diagnostic=SaveFailure::from_error(&format!("{raw} [private-order-path]"));

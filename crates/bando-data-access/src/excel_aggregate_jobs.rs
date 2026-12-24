@@ -18,14 +18,17 @@ const CREATE_JOBS:&str="CREATE TABLE IF NOT EXISTS excel_aggregate_jobs(
     PRIMARY KEY(business_date,origin,target_path));";
 const JOB_COLUMNS:&str="business_date,origin,target_path,desired_revision,saved_revision,retry_count,next_retry_at,last_error,file_hash,legacy_reply_ids";
 
-pub fn initialize(conn:&Connection)->Result<(),String>{
-    // Normal reads and writes must not execute schema DDL.
-    let ready:bool=conn.query_row("SELECT
+/// Read-only check; restricted repair must never provision or migrate jobs.
+pub fn schema_ready(conn:&Connection)->Result<bool,String>{
+    conn.query_row("SELECT
         EXISTS(SELECT 1 FROM pragma_table_info('excel_aggregate_jobs') WHERE name='legacy_reply_ids')
         AND EXISTS(SELECT 1 FROM sqlite_master WHERE type='index' AND name='idx_excel_aggregate_pending')
         AND EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='excel_aggregate_jobs'
-            AND instr(sql,'REPLYLOC:')>0)",[],|r|r.get(0)).map_err(err)?;
-    if ready{return Ok(())}
+            AND instr(sql,'REPLYLOC:')>0)",[],|r|r.get(0)).map_err(err)
+}
+pub fn initialize(conn:&Connection)->Result<(),String>{
+    // Normal reads and writes must not execute schema DDL.
+    if schema_ready(conn)?{return Ok(())}
     // A savepoint also works when the caller already owns the business transaction.
     conn.execute_batch("SAVEPOINT dispatch_aggregate_schema").map_err(err)?;
     let migrated=(||->Result<(),String>{

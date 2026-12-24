@@ -103,3 +103,5 @@
 | 2026-12-24 | LIC-03 local checkpoint | Windows 장치 보호키·등록 UI·백그라운드 HTTP·서명 이용권·오프라인/시각·회수 저널·모듈 기간. 로컬 3/3 (실제 egui 포인터→localhost 포함). | [클라이언트 구현 기록](client-implementation.md). 정확한 Native/RustSec/gitleaks 대기. 실제 운영 제한·선등록·ngrok·배포 미적용. |
 
 | 2026-12-24 | LIC-03 CI UI correction | 588e9b2fb: Native license tests 3/3, SQLite 843/843, RustSec server/client and gitleaks pass; shared UI 8 violations. | Existing common modal rows/status labels, stable rendered action rect; local 3/3 and static gates pass. Exact new CI pending. |
+
+| 2026-12-24 17:50 KST | LIC-04 local Windows checkpoint | Base 4583840b3bb3c6682e53ea33230f7c464cf39aeb, updated [access evidence](access-implementation.md). W15 actual confirmed order / pending marker / revoke / one reauth recovery, W18 native backup restore. | Latest isolated 1/1, ordinary 5/5, ledger 3/3, W18 1/1, shared UI and placement 0 violations. Exact Native CI pending; no deployment or real credentials. LIC-05 remains next after CI. |

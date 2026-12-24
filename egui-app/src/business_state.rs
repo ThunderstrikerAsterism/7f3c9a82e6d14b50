@@ -97,7 +97,7 @@ pub fn test_directory(name:&str)->Result<PathBuf,String>{
     if !matches!(name,"Excel"|"factory-inbox"|"order-image-inbox"|"preview"){
         return Err("허용되지 않은 테스트 폴더".into());
     }
-    let db=authorized_business_write_path()?;
+    let db=authorized_business_backup_path()?;
     let root=db.parent().ok_or("테스트 DB 폴더 오류")?;
     let folder=root.join(name);
     std::fs::create_dir_all(&folder).map_err(|e|e.to_string())?;
@@ -106,10 +106,12 @@ pub fn test_directory(name:&str)->Result<PathBuf,String>{
     Ok(actual)
 }
 fn prepare_test_directories(db:&PathBuf)->Result<(),String>{
+    let permit=crate::license_access::permit()?;
     let mut conn=Connection::open_with_flags(db,OpenFlags::SQLITE_OPEN_READ_WRITE)
         .map_err(|e|e.to_string())?;
     conn.busy_timeout(std::time::Duration::from_secs(5)).map_err(|e|e.to_string())?;
     conn.execute_batch("PRAGMA foreign_keys=ON").map_err(|e|e.to_string())?;
+    permit.protect_connection(&mut conn)?;
     let state=bando_data_access::read_v2_settings_snapshot(&conn)?;
     let mut changes=serde_json::Map::new();
     let mut expected=serde_json::Map::new();
@@ -268,8 +270,17 @@ pub(crate) fn open_business_connection(path:impl AsRef<std::path::Path>,flags:Op
 pub(crate) fn open_bound_business_connection(flags:OpenFlags)->Result<BusinessConnection,String>{
     open_business_connection_with_access(None,flags,false,false,None)
 }
-pub(crate) fn open_restore_connection(path:impl AsRef<std::path::Path>)->Result<BusinessConnection,String>{
-    open_business_connection_with_access(Some(path.as_ref()),OpenFlags::SQLITE_OPEN_READ_WRITE,true,false,None)
+pub(crate) fn restore_business_backup(path:&std::path::Path,filename:&str)->Result<String,String>{
+    let permit=crate::license_access::permit()?;
+    let mut conn=open_business_connection_with_access(Some(path),OpenFlags::SQLITE_OPEN_READ_WRITE,true,false,None)?;
+    conn.execute_batch("PRAGMA foreign_keys=ON;").map_err(|e|e.to_string())?;
+    let base=conn.backup_base(false)?.ok_or("백업 경로 누락")?;
+    // Restore uses multiple transactions plus an independently verified safety
+    // snapshot. Check immediately before replacing any data, then allow ONLY
+    // this exclusive restore/rollback to finish. A generic commit hook would
+    // also abort the necessary rollback if the license is revoked mid-copy.
+    bando_data_access::backup_service::restore_backup_preserving_image_jobs_with_admission(
+        &mut conn,&base,filename,||permit.validate())
 }
 /// Return the guarded connection and its canonical authorized parent path.
 pub(crate) fn open_bound_business_write_connection(denied:&str)->Result<(BusinessConnection,PathBuf),String>{
@@ -277,18 +288,58 @@ pub(crate) fn open_bound_business_write_connection(denied:&str)->Result<(Busines
     let path=conn.bound_path.clone();
     Ok((conn,path))
 }
+/// Restricted aggregate repair owns only status columns of already committed
+/// reservations. No DDL, job creation, path/revision/legacy rebinding, attached
+/// DBs, business mutation, or triggers/views are admitted on this handle.
+pub(crate) fn open_bound_aggregate_repair_connection()->Result<Option<(BusinessConnection,PathBuf)>,String>{
+    if crate::license_access::maintenance_restart_required(){return Ok(None)}
+    let access=acquire_business_access(&BUSINESS_ACCESS,false)?;
+    let allowed=authorized_business_backup_path()?;
+    let mut conn=Connection::open_with_flags(&allowed,OpenFlags::SQLITE_OPEN_READ_WRITE)
+        .map_err(|_|"기존 업무 DB를 열지 못했습니다.")?;
+    conn.busy_timeout(std::time::Duration::from_secs(5)).map_err(|e|e.to_string())?;
+    validate_business_schema(&conn)?;
+    if !bando_data_access::excel_aggregate_jobs::schema_ready(&conn)?{return Ok(None)}
+    // Initialize read-only JSON1 eponymous virtual table before the hook;
+    // SQLite may request schema access while declaring the virtual table.
+    conn.query_row("SELECT COUNT(*) FROM json_each('[]')",[],|r|r.get::<_,i64>(0))
+        .map_err(|e|e.to_string())?;
+    conn.authorizer(Some(aggregate_repair_authorization)).map_err(|e|e.to_string())?;
+    let base=allowed.parent().ok_or("업무 DB 경로 오류")?.to_path_buf();
+    Ok(Some((BusinessConnection{connection:conn,_access:access,bound_path:allowed},base)))
+}
+fn aggregate_repair_authorization(ctx:rusqlite::hooks::AuthContext<'_>)->rusqlite::hooks::Authorization{
+    use rusqlite::hooks::{AuthAction as A,Authorization as Z};
+    if ctx.accessor.is_some(){return Z::Deny}
+    match ctx.action{
+        A::Select|A::Transaction{..}=>Z::Allow,
+        A::Read{table_name,..} if matches!(ctx.database_name,Some("main")|None)
+            &&matches!(table_name,"sqlite_master"|"sqlite_schema"|"core_schema"|"app_state"|
+                "core_orders"|"core_workflow_shipments"|"excel_aggregate_jobs"|"json_each")=>Z::Allow,
+        A::Function{function_name} if matches!(function_name,"json_extract"|"json_type"|"json_array_length"|
+            "instr"|"min"|"coalesce"|"count")=>Z::Allow,
+        A::Update{table_name:"excel_aggregate_jobs",column_name}
+            if ctx.database_name==Some("main")&&matches!(column_name,
+                "saved_revision"|"file_hash"|"retry_count"|"next_retry_at"|"last_error")=>Z::Allow,
+        _=>Z::Deny,
+    }
+}
+
 fn open_business_connection_with_access(supplied:Option<&std::path::Path>,flags:OpenFlags,restore:bool,
     read_snapshot:bool,denied:Option<&str>)->Result<BusinessConnection,String>{
     if flags!=OpenFlags::SQLITE_OPEN_READ_ONLY&&flags!=OpenFlags::SQLITE_OPEN_READ_WRITE{
         return Err("업무 DB 연결 모드가 올바르지 않습니다.".into())
     }
+    let permit=if flags==OpenFlags::SQLITE_OPEN_READ_WRITE{
+        Some(crate::license_access::permit()?)
+    }else{None};
     let access=acquire_business_access(&BUSINESS_ACCESS,restore)?;
     let allowed=if flags==OpenFlags::SQLITE_OPEN_READ_WRITE{
         authorized_business_write_path()
     }else{authorized_business_read_path()}
         .map_err(|error|denied.map(str::to_owned).unwrap_or(error))?;
     if supplied.is_some_and(|path|path!=allowed){return Err("업무 DB 연결 경로가 변경되었습니다.".into())}
-    let conn=Connection::open_with_flags(&allowed,flags)
+    let mut conn=Connection::open_with_flags(&allowed,flags)
         .map_err(|_|"기존 업무 DB를 열지 못했습니다.")?;
     conn.busy_timeout(std::time::Duration::from_secs(5)).map_err(|e|e.to_string())?;
     if flags==OpenFlags::SQLITE_OPEN_READ_ONLY{
@@ -300,6 +351,7 @@ fn open_business_connection_with_access(supplied:Option<&std::path::Path>,flags:
             .map_err(|_|"운영 DB 읽기 전용 트랜잭션을 열지 못했습니다.".to_owned())?;
     }
     validate_business_schema(&conn)?;
+    if !restore{if let Some(permit)=permit{permit.protect_connection(&mut conn)?;}}
     Ok(BusinessConnection{connection:conn,_access:access,bound_path:allowed})
 }
 
@@ -323,8 +375,10 @@ pub fn bind_existing_tauri_database() -> Result<Option<PathBuf>,String>{
         std::env::set_var("BANDO_HUB_GATEWAY","local");
         std::env::remove_var("BANDO_EGUI_CLIENT_INDEX");
         std::env::set_var("BANDO_EGUI_BUSINESS_DB",&db);
-        prepare_test_directories(&db)?;
-        developer_ui_samples::seed_if_requested()?;
+        if crate::license_access::allowed(){
+            prepare_test_directories(&db)?;
+            developer_ui_samples::seed_if_requested()?;
+        }
         return Ok(Some(db));
     }
     let mode=std::env::var("BANDO_HUB_GATEWAY").unwrap_or_else(|_|"local".into());
@@ -881,6 +935,11 @@ fn require_standard_write_target(path:PathBuf,standard:&std::path::Path)->Result
     Ok(actual)
 }
 pub fn authorized_business_write_path()->Result<PathBuf,String>{
+    crate::license_access::permit()?;
+    authorized_business_backup_path()
+}
+// Path admission is distinct from authorization to alter business data.
+pub(crate) fn authorized_business_backup_path()->Result<PathBuf,String>{
     if cfg!(debug_assertions)&&!test_launch()&&!cfg!(test){
         return Err("디버그 빌드에서는 운영 DB에 저장할 수 없습니다. Release 실행파일을 사용하세요.".into());
     }
@@ -913,6 +972,7 @@ thread_local!{
     static UI_WRITE_PROBE:std::cell::RefCell<Option<UiWriteProbe>>=const{std::cell::RefCell::new(None)};
 }
 pub(crate) fn ui_business_write_available()->bool{
+    if !crate::license_access::allowed(){return false;}
     // Test fixtures and relative bindings retain immediate validation.
     // Relative paths could change meaning with the working directory.
     let key:UiWriteKey=["BANDO_EGUI_BUSINESS_DB","BANDO_HUB_GATEWAY",
@@ -945,6 +1005,21 @@ mod ui_write_probe_tests{
         let mut remote=key.clone();remote[1]=Some("http".into());
         assert_eq!(probe.cached(&remote,now),None);
     }
+}
+
+// A restricted launch skips existing version migrations. Determine whether
+// there really is deferred work by reading the existing metadata and catalog;
+// an already-current workspace does not require an unnecessary restart.
+pub(crate) fn defer_startup_maintenance_if_needed(){
+    if authorized_business_backup_path().is_err(){return;}
+    let pending=(||->Result<bool,String>{
+        if test_launch(){return Ok(true);} // test folders/sample setup was deferred
+        let metadata=load_settings_metadata()?;
+        if bando_data_access::legacy_directory_upgrade_needed(&metadata["settings"]){return Ok(true);}
+        let mut catalog=load_product_maintenance_snapshot()?;
+        Ok(bando_data_access::product_colors::normalize_catalog_attributes(&mut catalog)?>0)
+    })();
+    if pending.unwrap_or(true){crate::license_access::require_maintenance_restart();}
 }
 
 /// Explicit startup maintenance, separate from read-only DB binding.
@@ -1028,15 +1103,19 @@ pub(crate) type StartupBackupResult=std::sync::mpsc::Receiver<Result<(),()>>;
 
 pub(crate) fn start_automatic_backup(ctx:&eframe::egui::Context)->Option<StartupBackupResult>{
     if cfg!(test)||(cfg!(debug_assertions)&&!test_launch())||
-        authorized_business_write_path().is_err(){
+        authorized_business_backup_path().is_err(){
         return None;
     }
+    Some(spawn_startup_backup(ctx))
+}
+
+fn spawn_startup_backup(ctx:&eframe::egui::Context)->StartupBackupResult{
     let (tx,rx)=std::sync::mpsc::channel();
     let worker_ctx=ctx.clone();
     if std::thread::Builder::new().name("bando-startup-backup".into()).spawn(move||{
         let result=(||{
-            let path=authorized_business_write_path()?;
-            let conn=open_business_connection(&path,OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+            let path=authorized_business_backup_path()?;
+            let conn=open_business_connection(&path,OpenFlags::SQLITE_OPEN_READ_ONLY)?;
             let base=conn.backup_base(true)?.ok_or("백업 폴더를 확인할 수 없습니다.")?;
             bando_data_access::backup_service::automatic_backup_if_needed(
                 &conn,&base,chrono::Local::now().date_naive())?;
@@ -1052,7 +1131,7 @@ pub(crate) fn start_automatic_backup(ctx:&eframe::egui::Context)->Option<Startup
         // Dropping the failed spawn's closure disconnects the receiver.
         ctx.request_repaint();
     }
-    Some(rx)
+    rx
 }
 
 // Consume only after the current frame's page and overlay initialization.
@@ -1372,6 +1451,966 @@ mod auto_database_location_tests {
         drop(a_conn);drop(b_conn);
         std::fs::remove_dir_all(root).unwrap();
     }
+    // Must run as an isolated process: environment variables select a real
+    // native gateway fixture, never another employee/test process's database.
+    #[test]
+    #[ignore = "isolated process required; explicit Native CI invocation"]
+    fn license_access_native_settings_preview_backup_and_restore(){
+        use crate::{gateway::{BandoGateway,LocalGateway},preview_store::WorkingReception};
+        use serde_json::{json,Value};
+        use std::time::{Duration,Instant};
+        let fixture=SchemaFixture::new();
+        let root=&fixture.0;
+        let db=root.join("synthetic.sqlite");
+        test_workspace_init::initialize_new(&db).unwrap();
+        let local=root.join("local");
+        let excel=root.join("excel");
+        std::fs::create_dir_all(&local).unwrap();
+        std::fs::create_dir_all(&excel).unwrap();
+        for (name,_) in std::env::vars_os(){
+            let key=name.to_string_lossy().to_ascii_uppercase();
+            if key.starts_with("BANDO_EGUI_")||key.starts_with("BANDO_HUB_"){
+                std::env::remove_var(name);
+            }
+        }
+        std::env::set_var("LOCALAPPDATA",&local);
+        std::env::set_var("BANDO_EGUI_BUSINESS_DB",&db);
+        let gateway=LocalGateway;
+        crate::license_access::with_isolated_process_synthetic_gate(|set|{
+            assert!(!crate::license_access::allowed());
+            let empty=load().unwrap();
+            let conn=open_bound_business_connection(OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+            let ready=bando_data_access::excel_aggregate_jobs::schema_ready(&conn).unwrap();
+            drop(conn);
+            assert!(crate::excel_aggregate::verify_license_aggregate_repair(true).unwrap().is_none());
+            let conn=open_bound_business_connection(OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+            assert_eq!(bando_data_access::excel_aggregate_jobs::schema_ready(&conn).unwrap(),ready);
+            drop(conn);
+            // Real per-PC display preferences and cached public holidays
+            // remain available without granting any business DB writes.
+            crate::window_state::save_effect_level(crate::ui_effects::EffectLevel::Simple).unwrap();
+            assert_eq!(crate::window_state::load_effect_level(),crate::ui_effects::EffectLevel::Simple);
+            let cache=crate::window_state::ui_state_path("holidays.json").unwrap();
+            crate::window_state::write_atomic(&cache,r#"{"schemaVersion":1,"source":"KASI","years":{"2030":{"2030-01-01":"1월1일","2030-12-25":"기독탄신일"}}}"#.as_bytes()).unwrap();
+            let stamp=crate::window_state::ui_state_path("holidays-attempt.txt").unwrap();
+            let today=(chrono::Utc::now()+chrono::Duration::hours(9)).date_naive().to_string();
+            crate::window_state::write_atomic(&stamp,today.as_bytes()).unwrap();
+            let ctx=eframe::egui::Context::default();
+            crate::holiday_calendar::initialize(&ctx);
+            assert_eq!(crate::holiday_calendar::name(&crate::holiday_calendar::snapshot(&ctx),
+                chrono::NaiveDate::from_ymd_opt(2030,12,25).unwrap()),Some("성탄절"));
+            assert_eq!(load().unwrap(),empty);
+            set(Some(Instant::now()+Duration::from_secs(120)));
+            let state=gateway.load_settings().unwrap();
+            gateway.patch_settings(json!({"operatorName":"Synthetic Operator","excelDirectory":excel}),
+                json!({"operatorName":state["settings"]["operatorName"],"excelDirectory":state["settings"]["excelDirectory"]})).unwrap();
+            let before=load().unwrap();
+            gateway.mutate_shipping(before["revision"].as_u64().unwrap(),"create_group",json!({"name":"Synthetic Shipping"})).unwrap();
+            let before=load().unwrap();
+            let at=chrono::Utc::now().to_rfc3339();
+            let product=json!({"id":"","code":"LIC-SYNTHETIC","name":"Synthetic Product",
+                "subtitle":"","category":"","categories":[],"catalog":"BANDOSTAND",
+                "origin":"FACTORY","defaultColor":"","active":true,"saleStatus":"판매중",
+                "saleUnit":true,"colorStatus":"NOT_REQUIRED","createdAt":at,"updatedAt":at,
+                "variants":[{"id":"","color":"","option":"","wholesale":1000,"semi":1500,
+                    "retail":2000,"url":"","source":"MANUAL"}]});
+            gateway.mutate_product(before["revision"].as_u64().unwrap(),"upsert_product",
+                json!({"product":product,"expectedEntity":null})).unwrap();
+            let client=json!({"id":uuid::Uuid::new_v4().to_string(),"name":"Synthetic Client",
+                "shortNames":"","identifiers":"","address":"Synthetic Address",
+                "phone":"02-0000-0000","mobile":"","tier":"wholesale","payment":"PREPAID",
+                "preferredAccountId":null,"shippingFeeExcluded":false,"defaultApplyVat":false,
+                "active":true,"contact":"","overrides":{}});
+            gateway.mutate_client_master(Value::Null,"upsert_client",client.clone()).unwrap();
+            let mut source=gateway.load_working_source().unwrap();
+            source.raw="Synthetic purchase order".into();
+            source.active_id=Some("lic-draft".into());
+            source.drafts=vec![WorkingReception{
+                id:"lic-draft".into(),raw:source.raw.clone(),order_type:source.order_type.clone(),
+                source_input_method:Some("TEXT_PASTE".into()),last_input_method:Some("TEXT_PASTE".into()),
+                analysis_raw:None,analysis_evidence:None,analysis_view:None,client_match:None,
+                chat_handle:None,chat_title:None,client_id:None,client_selection:None,
+                business_id:None,sales_channel_id:None,pricing_preview:None,working_version:None,
+                working_synced:false,manual_model:None,edit_history:vec![],folder_image_key:None,
+            }];
+            gateway.save_working_source(&source).unwrap();
+            let before=load().unwrap();
+            let draft=gateway.load_working_source().unwrap();
+            assert_eq!(draft.raw,source.raw);
+            assert_eq!(before["settings"]["operatorName"],"Synthetic Operator");
+            assert!(before["products"].as_array().unwrap().iter().any(|p|p["code"]=="LIC-SYNTHETIC"));
+            assert!(before["clients"].as_array().unwrap().iter().any(|c|c["name"]=="Synthetic Client"));
+            set(None);
+            assert!(!gateway.product_write_enabled());
+            assert!(!gateway.shipping_write_enabled());
+            assert!(!gateway.workflow_write_enabled());
+            assert!(gateway.patch_settings(json!({"operatorName":"Denied"}),
+                json!({"operatorName":"Synthetic Operator"})).is_err());
+            assert!(gateway.mutate_shipping(before["revision"].as_u64().unwrap(),"create_group",json!({"name":"Denied"})).is_err());
+            assert!(gateway.mutate_product(before["revision"].as_u64().unwrap(),"upsert_product",
+                json!({"product":product,"expectedEntity":null})).is_err());
+            let mut edited_client=client.clone();edited_client["name"]=json!("Denied");
+            assert!(gateway.mutate_client_master(client,"upsert_client",edited_client).is_err());
+            let mut edited=draft.clone();edited.raw="Denied".into();edited.drafts[0].raw=edited.raw.clone();
+            assert!(gateway.save_working_source(&edited).is_err());
+            let reopened=gateway.load_working_source().unwrap();
+            assert_eq!(reopened.raw,draft.raw);assert_eq!(reopened.revision,draft.revision);
+            license_access_autosave_worker(&gateway,set);
+            set(None);
+            assert!(gateway.load_settings().unwrap()["readOnly"].as_bool().unwrap());
+            let product_file=gateway.archive_product_workbook().unwrap();
+            let client_file=gateway.archive_client_workbook().unwrap();
+            assert!(PathBuf::from(product_file).is_file()&&PathBuf::from(client_file).is_file());
+            let backup=gateway.settings_data("backup",None).unwrap();
+            let path=PathBuf::from(backup.as_str().unwrap());
+            let backup_conn=bando_data_access::backup_service::read_backup(&path).unwrap();
+            assert_eq!(bando_data_access::read_v2_snapshot(&backup_conn).unwrap(),before);
+            drop(backup_conn);
+            license_access_automatic_backup(&gateway,&local,&before);
+            assert!(gateway.settings_data("restore",path.to_str()).is_err());
+            assert_eq!(load().unwrap(),before);
+            set(Some(Instant::now()+Duration::from_secs(120)));
+            gateway.patch_settings(json!({"operatorName":"Reauthenticated"}),
+                json!({"operatorName":"Synthetic Operator"})).unwrap();
+            assert_eq!(load().unwrap()["settings"]["operatorName"],"Reauthenticated");
+            // Verify the same path is a real valid restore rather than a
+            // denial caused by an invalid filename or fixture.
+            gateway.settings_data("restore",path.to_str()).unwrap();
+            assert_eq!(load().unwrap()["settings"]["operatorName"],"Synthetic Operator");
+            license_access_catalog_registries(&gateway,set);
+            license_access_order_lifecycle(&gateway,set,&excel);
+            license_access_import_and_learning(&gateway,set);
+            license_access_image_stage_and_notification(&gateway,set,root);
+            license_access_deferred_startup_migration(&gateway,set,root);
+        });
+    }
+
+    // Exercise the same spawned worker used after ordinary startup, bypassing
+    // only the cfg(test) launch guard. Both databases are isolated fixtures.
+    fn license_access_automatic_backup(gateway:&crate::gateway::LocalGateway,local:&std::path::Path,
+        before:&serde_json::Value){
+        use crate::{gateway::BandoGateway,preview_store::PreviewStore};
+        use bando_data_access::backup_service as backups;
+        assert!(!crate::license_access::allowed());
+        let source=gateway.load_working_source().unwrap();
+        let conn=open_bound_business_connection(OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+        let base=conn.backup_base(false).unwrap().unwrap();
+        drop(conn);
+        let old=backups::list_backups(&base).unwrap();
+        let preview_base=local.join("BANDO-HUB-egui-preview");
+        let old_preview=backups::list_backups(&preview_base).unwrap();
+        let worker=||{
+            let rx=spawn_startup_backup(&eframe::egui::Context::default());
+            assert_eq!(rx.recv_timeout(std::time::Duration::from_secs(20)).unwrap(),Ok(()));
+        };
+        worker();
+        let saved=backups::list_backups(&base).unwrap();
+        let saved_preview=backups::list_backups(&preview_base).unwrap();
+        let new=saved.iter().filter(|p|!old.contains(p)).collect::<Vec<_>>();
+        let new_preview=saved_preview.iter().filter(|p|!old_preview.contains(p)).collect::<Vec<_>>();
+        assert_eq!(new.len(),1);assert_eq!(new_preview.len(),1);
+        let db=backups::read_backup(std::path::Path::new(new[0])).unwrap();
+        assert_eq!(bando_data_access::read_v2_snapshot(&db).unwrap(),*before);
+        drop(db);
+        let db=rusqlite::Connection::open_with_flags(new_preview[0],OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+        let copy=PreviewStore::read_source(&db).unwrap();
+        assert_eq!(copy.raw,source.raw);assert_eq!(copy.revision,source.revision);
+        assert_eq!(copy.active_id,source.active_id);
+        drop(db);
+        worker();
+        assert_eq!(backups::list_backups(&base).unwrap(),saved);
+        assert_eq!(backups::list_backups(&preview_base).unwrap(),saved_preview);
+        assert_eq!(load().unwrap(),*before);
+        assert_eq!(gateway.load_working_source().unwrap().revision,source.revision);
+    }
+
+    fn license_access_autosave_worker(gateway:&crate::gateway::LocalGateway,set:&dyn Fn(Option<std::time::Instant>)){
+        use crate::{gateway::BandoGateway,source_autosave::{SourceAutosave,SourceTextEdit,SaveStatus,SaveFailure}};
+        use std::{sync::Arc,time::{Duration,Instant}};
+        let before=gateway.load_working_source().unwrap();
+        set(Some(Instant::now()+Duration::from_secs(120)));
+        let worker=SourceAutosave::new(Arc::new(crate::gateway::LocalGateway),before.clone(),eframe::egui::Context::default());
+        let updated="Synthetic edited before revocation";
+        let active=before.active_id.clone().unwrap();
+        worker.queue_source_edit(SourceTextEdit{order_id:active,raw:updated.into(),
+            order_type:before.order_type.clone(),source_input_method:Some("TEXT_PASTE".into()),
+            last_input_method:Some("TEXT_PASTE".into())}).unwrap();
+        // Revoke before the production worker's debounce / durable commit.
+        set(None);
+        assert!(worker.flush());
+        let wait=|expect_success:bool|{
+            let end=Instant::now()+Duration::from_secs(10);
+            let mut found=false;
+            while Instant::now()<end{
+                match worker.try_status(){
+                    Some(SaveStatus::Failed(error))=>{
+                        assert!(!expect_success);
+                        assert_eq!(SaveFailure::from_error(&error),SaveFailure::License);
+                        found=true;
+                    }
+                    Some(SaveStatus::Saved{raw,..})=>{
+                        assert!(expect_success);assert_eq!(raw,updated);found=true;
+                    }
+                    Some(SaveStatus::FlushFinished(result))=>{
+                        assert_eq!(result.is_ok(),expect_success);
+                        assert!(found,"flush must acknowledge the actual attempted write");
+                        return;
+                    }
+                    Some(_)=>{},
+                    None=>std::thread::sleep(Duration::from_millis(5)),
+                }
+            }
+            panic!("isolated autosave worker timed out");
+        };
+        wait(false);
+        let unchanged=gateway.load_working_source().unwrap();
+        assert_eq!(unchanged.revision,before.revision);
+        assert_eq!(unchanged.raw,before.raw);
+        // A close/flush while still restricted cannot silently acknowledge
+        // unsaved edits; after reauthentication the worker owns the same edit.
+        assert!(worker.flush());
+        wait(false);
+        set(Some(Instant::now()+Duration::from_secs(120)));
+        assert!(worker.flush());
+        wait(true);
+        drop(worker);
+        let saved=gateway.load_working_source().unwrap();
+        assert_eq!(saved.raw,updated);
+        assert!(saved.revision>before.revision);
+        assert_eq!(saved.drafts[0].raw,updated);
+        // Restore original synthetic draft only; subsequent fixture stages
+        // deliberately operate on the established raw order.
+        let mut reset=before;
+        reset.revision=saved.revision;
+        gateway.save_working_source(&reset).unwrap();
+    }
+
+    // Each registry is driven through the same public gateway mutation as
+    // its editor, with an identical well-formed request across the boundary.
+    fn license_access_catalog_registries(gateway:&crate::gateway::LocalGateway,
+        set:&dyn Fn(Option<std::time::Instant>)){
+        use crate::gateway::BandoGateway;
+        use serde_json::{json,Value};
+        use std::time::{Duration,Instant};
+        let allow=||set(Some(Instant::now()+Duration::from_secs(120)));
+        let trial=|action:&str,data:Value|{
+            let before=load().unwrap();
+            let rev=before["revision"].as_u64().unwrap();
+            set(None);
+            assert!(gateway.mutate_product(rev,action,data.clone()).unwrap_err().contains("라이선스"));
+            assert_eq!(load().unwrap(),before);
+            allow();
+            gateway.mutate_product(rev,action,data).unwrap_or_else(|error|panic!("{action}: {error}"));
+            load().unwrap()
+        };
+        let brand=trial("upsert_brand",json!({"editing":null,"expectedEntity":null,
+            "name":"Synthetic QA Brand","korean":"","aliases":[],"evidence":"https://example.invalid/qa-brand"}));
+        assert!(brand["brands"].as_array().unwrap().iter().any(|b|b["name"]=="Synthetic QA Brand"));
+        let product=brand["products"].as_array().unwrap().iter()
+            .find(|p|p["code"]=="LIC-SYNTHETIC").unwrap().clone();
+        let aliased=trial("save_alias",json!({"expectedEntity":null,"record":{
+            "id":"","text":"LICENSE-QA-ALIAS","productId":product["id"],"clientId":null}}));
+        assert!(aliased["aliases"].as_array().unwrap().iter().any(|a|
+            a["text"]=="LICENSE-QA-ALIAS"&&a["productId"]==product["id"]));
+        let grouped=trial("change_category",json!({"categoryId":"","catalogGroup":true,"name":"Synthetic QA Catalog"}));
+        let group=bando_data_access::catalog_groups(&grouped).into_iter()
+            .find(|(_,name)|name=="Synthetic QA Catalog").expect("registered catalog group");
+        let parent=format!("catalog-root:{}",group.0);
+        let categorized=trial("change_category",json!({"categoryId":"","name":"Synthetic QA Category","parentId":parent}));
+        assert!(categorized["categories"].as_array().unwrap().iter().any(|c|
+            c["name"]=="Synthetic QA Category"&&c["parentId"]==parent));
+        let mut another=product.clone();
+        another["id"]=json!("");another["code"]=json!("LIC-SYNTHETIC-SECOND");
+        another["name"]=json!("Synthetic Product Second");another["variants"][0]["id"]=json!("");
+        let after=trial("upsert_product",json!({"product":another,"expectedEntity":null}));
+        let second=after["products"].as_array().unwrap().iter()
+            .find(|p|p["code"]=="LIC-SYNTHETIC-SECOND").unwrap();
+        let prior=after["settings"]["colorGuidanceGroups"].clone();
+        let mut groups=prior.as_object().cloned().unwrap_or_default();
+        groups.insert("license:group".into(),json!({"name":"Synthetic QA Model Group",
+            "productIds":[product["id"],second["id"]],"representativeProductId":product["id"]}));
+        let groups=Value::Object(groups);
+        set(None);
+        assert!(gateway.patch_model_groups(groups.clone(),prior.clone()).unwrap_err().contains("라이선스"));
+        assert_eq!(load().unwrap(),after);
+        allow();
+        gateway.patch_model_groups(groups.clone(),prior).unwrap();
+        assert_eq!(load().unwrap()["settings"]["colorGuidanceGroups"],groups);
+    }
+
+    // Start at the actual selected sales path and quote, not a manufactured
+    // confirmed row. Every rejected action is repeated on that same fixture
+    // with a fresh grant, so malformed inputs cannot masquerade as enforcement.
+    fn license_access_order_lifecycle(
+        gateway:&crate::gateway::LocalGateway,
+        set:&dyn Fn(Option<std::time::Instant>),
+        excel:&std::path::Path,
+    ){
+        use crate::gateway::{BandoGateway,ReadOperation};
+        use serde_json::{json,Value};
+        use std::time::{Instant,Duration};
+        let allow=||set(Some(Instant::now()+Duration::from_secs(120)));
+        let state=load().unwrap();
+        let mut client=state["clients"].as_array().unwrap().iter()
+            .find(|c|c["name"]=="Synthetic Client").unwrap().clone();
+        let prior=client.clone();
+        client["address"]=json!("서울특별시 강남구 테헤란로 123");
+        client["phone"]=json!("02-1234-5678");
+        client["tier"]=json!("retail");
+        client["payment"]=json!("PREPAID");
+        client["preferredAccountId"]=Value::Null;
+        gateway.mutate_client_master(prior,"upsert_client",client.clone()).unwrap();
+        let state=load().unwrap();
+        let settings=&state["settings"];
+        let account=json!({"id":"account:lic","bank":"가상은행","holder":"합성 계좌","number":"123-456"});
+        let sender=json!({"id":"sender:lic","active":true,"name":"합성 송하인",
+            "address":"서울특별시 강남구 테헤란로 123","phone":"02-1234-5678"});
+        let business=json!({"id":"business:lic","name":"합성 사업자","active":true});
+        let mut channel=json!({"id":"channel:lic","name":"합성 판매 경로","platform":"발주서 접수",
+            "businessId":"business:lic","active":false,"accountId":"account:lic",
+            "showInReception":true,"defaultDispatchLocationId":"FACTORY","senderId":"sender:lic",
+            "policy":{"version":2,"transactionType":"B2B","fulfillmentMethod":"PARCEL_QUICK",
+                "pricing":"CLIENT_TIER","sender":"REGISTERED_SENDER","freight":"DELIVERY_GROUP",
+                "vat":{"enabled":false,"rateBps":1000}}});
+        gateway.patch_settings(json!({"accounts":[account],"senderProfiles":[sender],
+            "businessProfiles":[business],"salesChannels":[channel],"dispatchLocations":[
+                {"id":"STORE","name":"매장","active":true,"mode":"DIRECT","fulfillmentMethods":["PARCEL"]},
+                {"id":"FACTORY","name":"공장","active":true,"mode":"REQUEST","fulfillmentMethods":["PARCEL","QUICK"]}]}),
+            json!({"accounts":settings["accounts"],"senderProfiles":settings["senderProfiles"],
+                "businessProfiles":settings["businessProfiles"],"salesChannels":settings["salesChannels"],
+                "dispatchLocations":settings["dispatchLocations"]})).unwrap();
+        let state=load().unwrap();
+        channel["active"]=json!(true);
+        gateway.patch_settings(json!({"salesChannels":[channel]}),
+            json!({"salesChannels":state["settings"]["salesChannels"]})).unwrap();
+        let state=load().unwrap();
+        let product=state["products"].as_array().unwrap().iter().find(|p|p["code"]=="LIC-SYNTHETIC").unwrap();
+        let at=chrono::Utc::now().to_rfc3339();
+        let id="order:lic-lifecycle";
+        let group="group:order:lic-lifecycle";
+        let draft=json!({"id":id,"businessId":"business:lic","salesChannelId":"channel:lic",
+            "salesChannelSelection":"MANUAL","receptionVersion":1,"clientId":client["id"],
+            "orderType":"DEALER","raw":"합성 상품 1개","createdAt":at,"updatedAt":at,
+            "confirmedAt":null,"status":"REVIEW","recipients":[{
+                "id":"recipient:lic","name":"합성 수취인","address":"서울특별시 강남구 테헤란로 123, 4층",
+                "addressStatus":"COMPLETE","phone":"010-1234-5678","mobile":"","note":"",
+                "freightCode":"010","dispatchOrigin":"FACTORY","shippingCharges":{"FACTORY":3000},
+                "vatDefault":false,"vatOverride":false,"items":[{
+                    "id":"item:lic","productId":product["id"],"variantId":product["variants"][0]["id"],
+                    "name":product["name"],"color":product["variants"][0]["color"],"quantity":1,
+                    "quantityConfirmed":true,"unitPrice":2000,"manualUnitPrice":2000,"origin":"FACTORY"
+                }]
+            }],"applyVat":false,"freightCode":"010","shippingFee":0,"shippingVersion":null,
+            "vatAmount":null,"pricesLocked":false,"clientSnapshot":null,"senderSnapshot":null,
+            "receipt":null,"confirmationSnapshot":null,"rawCorrections":[]});
+        let mut quote=gateway.execute(ReadOperation::CalculateReceptionQuote,json!({"state":state,"order":draft,"client":client})).unwrap();
+        assert_eq!(quote["totals"]["total"],5000);
+        // Register the same order in the actual durable folder intake path
+        // before confirmation, rather than manufacturing a paid image job.
+        let (paid_key,paid_original,paid_stage,paid_bytes)={
+            use sha2::{Sha256,Digest};
+            use crate::folder_image_inbox::{self,Candidate};
+            let inbox=excel.parent().unwrap().join("paid-image-inbox");
+            std::fs::create_dir(&inbox).unwrap();
+            let inbox=inbox.canonicalize().unwrap();
+            let original=inbox.join("synthetic.png");
+            image::RgbaImage::from_pixel(2,2,image::Rgba([60,80,100,255])).save(&original).unwrap();
+            let bytes=std::fs::read(&original).unwrap();
+            let mut hash=Sha256::new();
+            hash.update(original.to_string_lossy().as_bytes());hash.update([0]);hash.update(&bytes);
+            let key=format!("{:x}",hash.finalize());
+            let candidate=Candidate::synthetic(inbox,key.clone());
+            assert!(candidate.decode().is_ok());
+            let mut source=gateway.load_working_source().unwrap();
+            let mut row=source.drafts[0].clone();
+            row.id=id.into();row.raw=quote["order"]["raw"].as_str().unwrap().into();
+            // Capture the real recognition result on the accepted original,
+            // exactly as the confirmation UI does, before the business commit.
+            let analysis=crate::reception_service::analyze_raw(gateway,&row.raw,json!([]),
+                None,Some(client["id"].as_str().unwrap().to_owned()),"DEALER").unwrap();
+            row.order_type=quote["order"]["orderType"].as_str().unwrap().to_owned();
+            row.analysis_raw=Some(row.raw.clone());
+            row.analysis_view=Some(analysis.cached_view());
+            row.client_match=Some(analysis.client_match);
+            row.analysis_evidence=Some(analysis.recognition);
+            row.client_id=Some(client["id"].as_str().unwrap().to_owned());
+            row.client_selection=Some("MANUAL".into());
+            row.folder_image_key=Some(key.clone());
+            row.source_input_method=Some("OCR".into());row.last_input_method=Some("OCR".into());
+            crate::native_order_change::attach_recognition_baseline(&mut quote["order"],&row);
+            assert_eq!(quote["order"]["recognitionBaseline"]["schemaVersion"],1);
+            source.drafts.push(row);
+            gateway.save_working_source_with_images(&source,None,&[(id.into(),candidate)]).unwrap();
+            folder_image_inbox::stage_received(id,&key).unwrap();
+            let conn=crate::notification_center::open_notification_db(false).unwrap();
+            let job=bando_data_access::notification_store::image_archive_job(&conn,&format!("image-processing:{id}")).unwrap();
+            let staged=PathBuf::from(job["destination"].as_str().unwrap());
+            assert_eq!(std::fs::read(&staged).unwrap(),bytes);assert!(!original.exists());
+            (key,original,staged,bytes)
+        };
+        // Actual gateway calls, not direct reducer or fixture mutation.
+        let trial=|action:&str,args:Value|{
+            let before=load().unwrap();
+            let rev=before["revision"].as_u64().unwrap();
+            set(None);
+            let err=gateway.mutate_workflow(rev,action,args.clone()).unwrap_err();
+            assert!(err.contains("라이선스"),"{action}: {err}");
+            assert_eq!(load().unwrap(),before,"denial must leave the full snapshot unchanged");
+            allow();
+            gateway.mutate_workflow(rev,action,args).unwrap_or_else(|e|panic!("{action}: {e}"));
+            load().unwrap()
+        };
+        let confirmed=trial("advance_group",json!({"groupId":group,"draft":quote["order"]}));
+        assert_eq!(confirmed["workflow"]["shipments"][0]["step"],1);
+        assert_eq!(confirmed["orders"][0]["id"],id);
+        assert_eq!(confirmed["orders"][0]["pricesLocked"],true);
+        assert_eq!(confirmed["orders"][0]["confirmationSnapshot"]["recognitionBaseline"]["schemaVersion"],1);
+        license_access_learning_recovery(&confirmed,id,set);
+        // Confirmed order is no longer an unconfirmed source, but is not a
+        // deletion: ownership must remain bound to the confirmed order.
+        let mut source=gateway.load_working_source().unwrap();
+        source.drafts.retain(|row|row.id!=id);
+        gateway.save_working_source(&source).unwrap();
+        let shipment=confirmed["workflow"]["shipments"][0]["id"].as_str().unwrap().to_owned();
+        trial("set_shipment_freight",json!({"groupId":group,"shipmentId":shipment,"origin":"FACTORY","value":3000}));
+        let billed=trial("advance_group",json!({"groupId":group}));
+        assert_eq!(billed["workflow"]["shipments"][0]["step"],2);
+        let wire=billed["settings"]["accounts"].as_array().unwrap().iter()
+            .map(|a|json!({"id":a["id"],"json":a.to_string()})).collect::<Vec<_>>();
+        let render=||gateway.execute(ReadOperation::RenderAutomaticMessage,
+            json!({"state":load().unwrap(),"groupId":group,"includeLinks":false,"accountWire":wire})).unwrap();
+        let message=render();
+        assert_eq!(message["phase"],"payment");
+        assert!(message["text"].as_str().unwrap().contains("5,000"));
+        set(None);
+        assert_eq!(render(),message,"existing confirmed notice remains readable");
+        allow();
+        trial("record_message_copy",json!({"groupId":group,"copyType":"PAYMENT",
+            "messageText":message["text"],"signature":message["signature"],"includeLinks":false,
+            "token":uuid::Uuid::new_v4().to_string()}));
+        let noticed=trial("advance_group",json!({"groupId":group,"ack":true}));
+        assert_eq!(noticed["workflow"]["shipments"][0]["step"],3);
+        let paid=trial("confirm_group_payment",json!({"groupId":group}));
+        assert_eq!(paid["workflow"]["shipments"][0]["step"],4);
+        // This is the same post-payment worker entry point the UI uses.
+        let ids=crate::folder_image_inbox::paid_order_ids(&paid,group);
+        assert_eq!(ids,vec![id.to_owned()]);
+        set(None);
+        assert!(crate::folder_image_inbox::archive_paid(&ids).unwrap_err().contains("라이선스"));
+        assert_eq!(std::fs::read(&paid_stage).unwrap(),paid_bytes);
+        assert!(!paid_original.exists());
+        let conn=crate::notification_center::open_notification_db(false).unwrap();
+        assert!(bando_data_access::notification_store::find_image_archive_job(&conn,&format!("image-archive:{id}")).unwrap().is_none());
+        drop(conn);
+        assert_eq!(load().unwrap(),paid);
+        // No new writes during restricted startup reconciliation. After
+        // reauth the same production reconciliation creates only the
+        // pending retry notice for the committed, fully-paid order.
+        crate::folder_image_inbox::reconcile_bound_image_jobs().unwrap();
+        let conn=crate::notification_center::open_notification_db(false).unwrap();
+        assert!(bando_data_access::notification_store::find_image_archive_job(&conn,&format!("image-archive:{id}")).unwrap().is_none());
+        drop(conn);
+        allow();
+        crate::folder_image_inbox::reconcile_bound_image_jobs().unwrap();
+        let conn=crate::notification_center::open_notification_db(false).unwrap();
+        let retry_id=format!("image-archive:{id}");
+        assert_eq!(bando_data_access::notification_store::image_archive_job(&conn,&retry_id).unwrap()["archivePending"],true);
+        drop(conn);
+        // The existing notification retry is authorized only after reauth.
+        assert_eq!(std::fs::read(&paid_stage).unwrap(),paid_bytes);
+        set(None);
+        assert!(crate::folder_image_inbox::retry_archive(&retry_id).unwrap_err().contains("라이선스"));
+        assert_eq!(std::fs::read(&paid_stage).unwrap(),paid_bytes);
+        allow();
+        // Revoke inside the actual retry immediately after the durable
+        // planned destination was stored. The existing journal and original
+        // survive; the same destination is reused on valid reauthentication.
+        crate::folder_image_inbox::revoke_after_library_plan_for_isolated_test();
+        assert!(crate::folder_image_inbox::retry_archive(&retry_id).is_err());
+        assert!(!crate::license_access::allowed());
+        assert_eq!(std::fs::read(&paid_stage).unwrap(),paid_bytes);
+        let conn=crate::notification_center::open_notification_db(false).unwrap();
+        let interrupted=bando_data_access::notification_store::image_archive_job(&conn,&retry_id).unwrap();
+        assert_eq!(interrupted["archivePending"],true);
+        assert_eq!(interrupted["tempReady"],true);
+        assert!(interrupted["destination"].is_null());
+        let planned=PathBuf::from(interrupted["plannedDestination"].as_str().unwrap());
+        assert_eq!(std::fs::read(&planned).unwrap(),paid_bytes);
+        drop(conn);
+        assert_eq!(load().unwrap(),paid);
+        assert!(crate::folder_image_inbox::retry_archive(&retry_id).is_err());
+        assert_eq!(std::fs::read(&paid_stage).unwrap(),paid_bytes);
+        allow();
+        crate::folder_image_inbox::retry_archive(&retry_id).unwrap();
+        let conn=crate::notification_center::open_notification_db(false).unwrap();
+        let job=bando_data_access::notification_store::image_archive_job(&conn,&format!("image-archive:{id}")).unwrap();
+        assert_eq!(PathBuf::from(job["destination"].as_str().unwrap()),planned);
+        assert_eq!(job["archivePending"],false);
+        assert_eq!(job["imageKey"],paid_key);
+        let archived=PathBuf::from(job["destination"].as_str().unwrap());
+        assert!(archived.starts_with(excel.canonicalize().unwrap()));
+        assert_eq!(std::fs::read(&archived).unwrap(),paid_bytes);
+        assert!(!paid_stage.exists());assert!(!paid_original.exists());
+        drop(conn);
+        set(None);
+        // Already completed paid archive is a read-only idempotent retry.
+        crate::folder_image_inbox::archive_paid(&ids).unwrap();
+        assert_eq!(std::fs::read(&archived).unwrap(),paid_bytes);
+        assert_eq!(load().unwrap(),paid);
+        allow();
+        let queued=trial("process_group",json!({"groupId":group}));
+        let queue_id=queued["workflow"]["queue"][0]["id"].as_str().unwrap().to_owned();
+        let rev=queued["revision"].as_u64().unwrap();
+        set(None);
+        assert!(gateway.save_shipment_management_memo(rev,&shipment,"합성 메모").is_err());
+        let files=std::fs::read_dir(excel).unwrap().count();
+        assert!(gateway.export_excel("FACTORY",&[queue_id.clone()]).unwrap_err().contains("라이선스"));
+        assert_eq!(std::fs::read_dir(excel).unwrap().count(),files);
+        assert_eq!(load().unwrap(),queued);
+        let date=chrono::Utc::now().with_timezone(&chrono::FixedOffset::east_opt(9*3600).unwrap()).format("%Y-%m-%d").to_string();
+        let history=gateway.execute(ReadOperation::ListOrderHistory,json!({"state":queued,"query":"","date":date})).unwrap();
+        assert_eq!(history.as_array().unwrap().len(),1);
+        let settlement=gateway.execute(ReadOperation::PrepareSettlement,json!({"state":queued,"date":date,"historyRows":history})).unwrap();
+        assert_eq!(settlement["billedKnown"],5000);
+        allow();
+        gateway.save_shipment_management_memo(rev,&shipment,"합성 메모").unwrap();
+        let memo=load().unwrap();
+        assert_eq!(memo["workflow"]["shipments"][0]["managementMemo"],"합성 메모");
+        let exported=gateway.export_excel("FACTORY",&[queue_id]).unwrap();
+        let file=std::path::PathBuf::from(exported["savedPath"].as_str().unwrap());
+        assert!(file.is_file());
+        let bytes=std::fs::read(&file).unwrap();
+        assert!(bytes.starts_with(b"PK\x03\x04"));
+        let saved=load().unwrap();
+        assert_eq!(saved["workflow"]["queue"][0]["status"],"EXPORTED");
+        set(None);
+        let existing=crate::excel_service::existing_export_path(exported["exportId"].as_str().unwrap()).unwrap();
+        assert_eq!(existing,file.canonicalize().unwrap());
+        assert_eq!(std::fs::read(existing).unwrap(),bytes);
+        assert_eq!(load().unwrap(),saved);
+        license_access_verify_aggregate_repair(&saved,&file);
+        allow();
+        let inbox=excel.parent().unwrap().join("synthetic-reply-inbox");
+        std::fs::create_dir(&inbox).unwrap();
+        gateway.patch_settings(json!({"factoryReplyDirectory":inbox}),
+            json!({"factoryReplyDirectory":saved["settings"]["factoryReplyDirectory"]})).unwrap();
+        crate::factory_reply_inbox::verify_license_reply_admission(set,&inbox,&shipment);
+        let replied=load().unwrap();
+        set(None);
+        license_access_verify_aggregate_repair(&replied,&file);
+        allow();
+        let revision=replied["revision"].as_u64().unwrap();
+        let exported_queue=replied["workflow"]["queue"][0]["id"].as_str().unwrap();
+        set(None);
+        assert!(gateway.mutate_excel_workflow(revision,"record_actual_freight",&shipment,exported_queue,"FACTORY",json!(4100)).is_err());
+        assert_eq!(load().unwrap(),replied);
+        allow();
+        gateway.mutate_excel_workflow(revision,"record_actual_freight",&shipment,exported_queue,"FACTORY",json!(4100)).unwrap();
+        let actual=load().unwrap();
+        assert_eq!(actual["workflow"]["shipments"][0]["actualFreight"]["FACTORY"],4100);
+        assert_eq!(actual["workflow"]["shipments"][0]["charges"]["FACTORY"],3000);
+
+        // The quick-driver editor is reachable only after a real quick
+        // order progresses through the existing reception/payment/transfer path.
+        let quick_group="group:order:lic-quick";
+        let mut quick=draft.clone();
+        quick["id"]=json!("order:lic-quick");
+        quick["recipients"][0]["id"]=json!("recipient:lic-quick");
+        quick["recipients"][0]["items"][0]["id"]=json!("item:lic-quick");
+        quick["recipients"][0]["quickDelivery"]=json!(true);
+        quick["recipients"][0]["fulfillmentMethod"]=json!("QUICK");
+        quick["recipients"][0]["shippingCharges"]["FACTORY"]=json!(25000);
+        let quick_quote=gateway.execute(ReadOperation::CalculateReceptionQuote,
+            json!({"state":actual,"order":quick,"client":client})).unwrap();
+        assert_eq!(quick_quote["totals"]["total"],27000);
+        let confirmed=trial("advance_group",json!({"groupId":quick_group,"draft":quick_quote["order"]}));
+        let ship=confirmed["workflow"]["shipments"].as_array().unwrap().iter()
+            .find(|ship|ship["groupId"]==quick_group).unwrap();
+        let quick_id=ship["id"].as_str().unwrap().to_owned();
+        trial("set_shipment_freight",json!({"groupId":quick_group,"shipmentId":quick_id,"origin":"FACTORY","value":25000}));
+        trial("advance_group",json!({"groupId":quick_group}));
+        let message=gateway.execute(ReadOperation::RenderAutomaticMessage,
+            json!({"state":load().unwrap(),"groupId":quick_group,"includeLinks":false,"accountWire":wire})).unwrap();
+        assert_eq!(message["phase"],"payment");
+        assert!(message["text"].as_str().unwrap().contains("27,000"));
+        trial("record_message_copy",json!({"groupId":quick_group,"copyType":"PAYMENT",
+            "messageText":message["text"],"signature":message["signature"],"includeLinks":false,
+            "token":uuid::Uuid::new_v4().to_string()}));
+        trial("advance_group",json!({"groupId":quick_group,"ack":true}));
+        trial("confirm_group_payment",json!({"groupId":quick_group}));
+        let transferred=trial("process_group",json!({"groupId":quick_group}));
+        let find=|state:&Value|state["workflow"]["shipments"].as_array().unwrap().iter()
+            .find(|ship|ship["id"]==quick_id).unwrap().clone();
+        assert_eq!(find(&transferred)["transferred"],true);
+        assert!(find(&transferred)["quickSnapshot"].is_object());
+        assert!(find(&transferred)["quickDriverPhone"].as_str().is_none_or(str::is_empty));
+        assert_eq!(transferred["workflow"]["queue"],actual["workflow"]["queue"]);
+        for phone in ["010-1234-5678","010-9876-5432"]{
+            let before=load().unwrap();
+            let rev=before["revision"].as_u64().unwrap();
+            set(None);
+            assert!(gateway.save_quick_driver_phone(rev,&quick_id,phone).is_err());
+            assert_eq!(load().unwrap(),before);
+            allow();
+            gateway.save_quick_driver_phone(rev,&quick_id,phone).unwrap();
+            let next=load().unwrap();
+            assert_eq!(find(&next)["quickDriverPhone"],phone);
+            assert_eq!(find(&next)["actualFreight"]["FACTORY"],25000);
+            assert_eq!(next["workflow"]["shipments"][0],actual["workflow"]["shipments"][0]);
+        }
+
+        // W13: create two live exported parcel orders with the same frozen
+        // recipient, then let the real scanner produce the held reply.
+        let mut held_shipments=Vec::new();
+        let mut held_queues=Vec::new();
+        for suffix in ["a","b"]{
+            let mut order=draft.clone();
+            let order_id=format!("order:lic-held-{suffix}");
+            let group_id=format!("group:{order_id}");
+            order["id"]=json!(order_id);
+            order["recipients"][0]["id"]=json!(format!("recipient:lic-held-{suffix}"));
+            order["recipients"][0]["name"]=json!("합성 중복 수취인");
+            order["recipients"][0]["items"][0]["id"]=json!(format!("item:lic-held-{suffix}"));
+            let quote=gateway.execute(ReadOperation::CalculateReceptionQuote,
+                json!({"state":load().unwrap(),"order":order,"client":client})).unwrap();
+            assert_eq!(quote["totals"]["total"],5000);
+            let confirmed=trial("advance_group",json!({"groupId":group_id,"draft":quote["order"]}));
+            let sid=confirmed["workflow"]["shipments"].as_array().unwrap().iter()
+                .find(|s|s["groupId"]==group_id).unwrap()["id"].as_str().unwrap().to_owned();
+            trial("set_shipment_freight",json!({"groupId":group_id,"shipmentId":sid,"origin":"FACTORY","value":3000}));
+            trial("advance_group",json!({"groupId":group_id}));
+            let msg=gateway.execute(ReadOperation::RenderAutomaticMessage,
+                json!({"state":load().unwrap(),"groupId":group_id,"includeLinks":false,"accountWire":wire})).unwrap();
+            assert_eq!(msg["phase"],"payment");
+            trial("record_message_copy",json!({"groupId":group_id,"copyType":"PAYMENT",
+                "messageText":msg["text"],"signature":msg["signature"],"includeLinks":false,
+                "token":uuid::Uuid::new_v4().to_string()}));
+            trial("advance_group",json!({"groupId":group_id,"ack":true}));
+            trial("confirm_group_payment",json!({"groupId":group_id}));
+            let queued=trial("process_group",json!({"groupId":group_id}));
+            let q=queued["workflow"]["queue"].as_array().unwrap().iter()
+                .find(|q|q["shipmentId"]==sid&&q["origin"]=="FACTORY").unwrap();
+            held_queues.push(q["id"].as_str().unwrap().to_owned());
+            held_shipments.push(sid);
+        }
+        let exported=gateway.export_excel("FACTORY",&held_queues).unwrap();
+        assert!(PathBuf::from(exported["savedPath"].as_str().unwrap()).is_file());
+        crate::factory_reply_inbox::verify_license_held_reply_approval(set,&inbox,&held_shipments);
+    }
+
+    // The real worker is invoked after an actual committed export/reply,
+    // not a manufactured job. Strictly scoped SQL protection persists even
+    // if this connection is accidentally passed to an unrelated mutator.
+    fn license_access_verify_aggregate_repair(state:&Value,original:&std::path::Path){
+        use bando_data_access::excel_aggregate_jobs as jobs;
+        use calamine::{Reader,Xlsx};
+        assert!(!crate::license_access::allowed());
+        let original_bytes=std::fs::read(original).unwrap();
+        let (conn,_)=open_bound_aggregate_repair_connection().unwrap().expect("existing reservations");
+        let before=jobs::all_initialized(&conn).unwrap();
+        assert!(!before.is_empty());
+        assert!(conn.execute("UPDATE app_state SET payload=payload WHERE id=1",[]).is_err());
+        assert!(conn.execute("UPDATE core_schema SET version=version WHERE key='business-core'",[]).is_err());
+        assert!(conn.execute("UPDATE excel_aggregate_jobs SET desired_revision=desired_revision",[]).is_err());
+        assert!(conn.execute("UPDATE excel_aggregate_jobs SET target_path=target_path",[]).is_err());
+        assert!(conn.execute("UPDATE excel_aggregate_jobs SET legacy_reply_ids='[]'",[]).is_err());
+        assert!(conn.execute("DELETE FROM excel_aggregate_jobs",[]).is_err());
+        assert!(conn.execute("INSERT INTO excel_aggregate_jobs(business_date,origin,target_path,desired_revision) VALUES('2000-01-01','FACTORY','new',1)",[]).is_err());
+        assert!(conn.execute_batch("CREATE TABLE unauthorized_write(x)").is_err());
+        assert!(conn.execute_batch("PRAGMA writable_schema=ON").is_err());
+        assert!(conn.execute_batch("ATTACH DATABASE ':memory:' AS other").is_err());
+        drop(conn);
+        // Existing committed work is allowed: first publication completes,
+        // missing aggregate is repaired, and original individual is unmodified.
+        assert!(crate::excel_aggregate::verify_license_aggregate_repair(true).unwrap().is_none());
+        let snapshot=|p:&std::path::Path|{
+            let mut workbook=Xlsx::new(std::fs::File::open(p).unwrap()).unwrap();
+            workbook.worksheet_range("로젠택배").unwrap()
+        };
+        let (conn,_)=open_bound_aggregate_repair_connection().unwrap().unwrap();
+        let published=jobs::all_initialized(&conn).unwrap();
+        assert_eq!(published.len(),before.len());
+        for (old,job) in before.iter().zip(&published){
+            assert_eq!((&old.date,&old.origin,&old.path,old.desired),(&job.date,&job.origin,&job.path,job.desired));
+            assert_eq!(job.saved,job.desired);
+            assert!(job.hash.is_some());
+        }
+        drop(conn);
+        let content=published.iter().map(|job|{
+            let path=std::path::PathBuf::from(&job.path);
+            assert_ne!(path,original);
+            let rows=snapshot(&path);
+            std::fs::remove_file(&path).unwrap();
+            (path,rows)
+        }).collect::<Vec<_>>();
+        assert!(crate::excel_aggregate::verify_license_aggregate_repair(true).unwrap().is_none());
+        for (path,rows) in content{assert_eq!(snapshot(&path),rows);}
+        assert_eq!(std::fs::read(original).unwrap(),original_bytes);
+        assert_eq!(&load().unwrap(),state,"derived repair must not mutate the business snapshot");
+        let (conn,_)=open_bound_aggregate_repair_connection().unwrap().unwrap();
+        let repaired=jobs::all_initialized(&conn).unwrap();
+        assert_eq!(repaired.len(),before.len());
+        assert!(repaired.iter().all(|j|j.saved==j.desired&&j.hash.is_some()));
+    }
+
+    // Review and apply only a single valid row per workbook. This exercises
+    // the production import boundary, not a large XLSX performance workload.
+    // The real confirmed order precedes the durable pending marker. Simulate
+    // an interrupted derived summary via the existing callback, then exercise
+    // the startup/reauth worker, not a parallel recovery implementation.
+    fn license_access_learning_recovery(state:&serde_json::Value,id:&str,
+        set:&dyn Fn(Option<std::time::Instant>)){
+        use std::time::{Instant,Duration};
+        use crate::{gateway,preview_store::PreviewStore};
+        let allow=||set(Some(Instant::now()+Duration::from_secs(120)));
+        gateway::wait_for_learning_recovery_for_test();
+        assert_eq!(crate::preview_store::learning_input(state,id)["learningActive"],true);
+        let counts=||{
+            let conn=PreviewStore::audit_read_connection().unwrap();
+            let pending:i64=conn.query_row("SELECT count(*) FROM recognition_learning_pending WHERE order_id=?1",
+                [id],|r|r.get(0)).unwrap();
+            let sealed:(String,i64)=conn.query_row(
+                "SELECT fingerprint,fact_count FROM recognition_learning_fingerprints WHERE order_id=?1",
+                [id],|r|Ok((r.get(0)?,r.get(1)?))).unwrap();
+            let proof:String=conn.query_row("SELECT digest FROM recognition_learning_fact_proofs WHERE order_id=?1",
+                [id],|r|r.get(0)).unwrap();
+            (pending,sealed,proof)
+        };
+        let initial=counts();
+        assert_eq!(initial.0,0);
+        assert!(PreviewStore::synchronize_learning(state,&[id.to_owned()],&[],|_,_|
+            Err("synthetic interrupted learning summary".into())).is_err());
+        let pending=counts();
+        assert_eq!(pending,(1,initial.1.clone(),initial.2.clone()));
+        set(None);
+        assert!(!gateway::request_learning_recovery());
+        assert_eq!(counts(),pending);
+        assert_eq!(load().unwrap(),*state);
+        allow();
+        let obsolete=crate::license_access::permit().unwrap();
+        let summaries=std::cell::Cell::new(0);
+        assert!(PreviewStore::recover_learning(state,obsolete.clone(),|input|{
+            summaries.set(summaries.get()+1);
+            let result=gateway::summarize_learning_for_test(input);
+            set(None);
+            result
+        }).is_err());
+        assert_eq!(summaries.get(),1);
+        assert_eq!(counts(),pending,"revocation must not publish a derived replacement");
+        assert_eq!(load().unwrap(),*state);
+        allow();
+        assert!(obsolete.validate().is_err());
+        assert!(gateway::request_learning_recovery());
+        assert!(!gateway::request_learning_recovery(),"same grant must not queue another scan");
+        gateway::wait_for_learning_recovery_for_test();
+        assert_eq!(counts(),initial,"recovery must clear the residual without changing sealed facts");
+        assert_eq!(load().unwrap(),*state);
+        assert!(!gateway::request_learning_recovery());
+    }
+
+    fn license_access_import_and_learning(
+        gateway:&crate::gateway::LocalGateway,set:&dyn Fn(Option<std::time::Instant>),
+    ){
+        use crate::{gateway::BandoGateway,preview_store::{PreviewStore,OcrFeedback}};
+        use serde_json::json;
+        use std::time::{Instant,Duration};
+        let allow=||set(Some(Instant::now()+Duration::from_secs(120)));
+        let before=load().unwrap();
+        let product_source=json!({"revision":before["revision"],"products":[
+            {"row":2,"cells":["","LIC-IMPORT","합성 반입 상품","","","BANDOSTAND","FACTORY","","","","","",""]}],
+            "options":[{"row":2,"cells":["","LIC-IMPORT","","","","","","8900","",""]}]});
+        #[cfg(windows)]
+        let review=gateway.preview_product_workbook(product_source).unwrap();
+        #[cfg(not(windows))]
+        let review=bando_data_access::preview_unified_product_workbook(&before,&product_source).unwrap();
+        assert_eq!(review["rows"][0]["status"],"ADD","{review}");
+        set(None);
+        assert!(gateway.apply_product_workbook(review.clone()).unwrap_err().contains("라이선스"));
+        assert_eq!(load().unwrap(),before);
+        allow();
+        gateway.apply_product_workbook(review).unwrap();
+        let products=load().unwrap();
+        let imported=products["products"].as_array().unwrap().iter().find(|p|p["name"]=="합성 반입 상품").expect("reviewed new synthetic product persisted");
+        assert_eq!(imported["variants"][0]["retail"],8900,"{imported}");
+        let client=products["clients"].as_array().unwrap().iter().find(|c|c["name"]=="Synthetic Client").unwrap();
+        let mut row=vec!["";17];
+        row[0]=client["id"].as_str().unwrap();
+        row[2]="서울특별시 종로구 세종대로 175";
+        let client_source=json!({"sourceRevision":products["revision"],"input":[{"row":2,"cells":row}],
+            "newIds":["unused-import-id"]});
+        #[cfg(windows)]
+        let review=gateway.preview_client_workbook(client_source).unwrap();
+        #[cfg(not(windows))]
+        let review=bando_data_access::preview_client_workbook(&products,&client_source).unwrap();
+        assert_eq!(review["rows"][0]["status"],"UPDATE");
+        set(None);
+        assert!(gateway.apply_client_workbook(review.clone()).is_err());
+        assert_eq!(load().unwrap(),products);
+        allow();
+        gateway.apply_client_workbook(review).unwrap();
+        let clients=load().unwrap();
+        assert!(clients["clients"].as_array().unwrap().iter().any(|c|c["id"]==client["id"]&&c["address"]=="서울특별시 종로구 세종대로 175"));
+        assert_eq!(clients["orders"],products["orders"],"import must not rewrite frozen orders");
+        let feedback=OcrFeedback{id:uuid::Uuid::new_v4().to_string(),order_id:"lic-draft".into(),
+            client_id:Some(client["id"].as_str().unwrap().to_owned()),original_text:"합성 상픔".into(),
+            corrected_text:"합성 상품".into(),learning_used:false,model_suggestion:None};
+        let before_feedback=PreviewStore::list_ocr_feedback(100).unwrap();
+        set(None);
+        assert!(PreviewStore::append_ocr_feedback(std::slice::from_ref(&feedback)).unwrap_err().contains("라이선스"));
+        assert_eq!(PreviewStore::list_ocr_feedback(100).unwrap(),before_feedback);
+        allow();
+        PreviewStore::append_ocr_feedback(std::slice::from_ref(&feedback)).unwrap();
+        set(None);
+        let stored=PreviewStore::list_ocr_feedback(100).unwrap();
+        assert_eq!(stored.len(),before_feedback.len()+1);
+        assert!(stored.iter().any(|row|row.0==feedback.id&&row.3=="합성 상품"));
+        assert_eq!(load().unwrap(),clients);
+        allow();
+    }
+
+    // Actual source ownership and file journal: a denied intake or pending
+    // move never consumes the original file. Resume that same recorded
+    // operation with a valid grant and verify the exact destination bytes.
+    fn license_access_image_stage_and_notification(
+        gateway:&crate::gateway::LocalGateway,set:&dyn Fn(Option<std::time::Instant>),
+        root:&std::path::Path,
+    ){
+        use crate::{gateway::BandoGateway,preview_store::PreviewStore,folder_image_inbox::{self,Candidate}};
+        use bando_data_access::notification_store as notifications;
+        use sha2::{Sha256,Digest};
+        use std::time::{Instant,Duration};
+        let allow=||set(Some(Instant::now()+Duration::from_secs(120)));
+        let dir=root.join("image-inbox");
+        std::fs::create_dir(&dir).unwrap();
+        let dir=dir.canonicalize().unwrap();
+        let path=dir.join("synthetic.png");
+        image::RgbaImage::from_pixel(2,2,image::Rgba([20,40,60,255])).save(&path).unwrap();
+        let bytes=std::fs::read(&path).unwrap();
+        let mut hash=Sha256::new();
+        hash.update(path.to_string_lossy().as_bytes());hash.update([0]);hash.update(&bytes);
+        let key=format!("{:x}",hash.finalize());
+        let candidate=Candidate::synthetic(dir.clone(),key.clone());
+        assert!(candidate.decode().is_ok(),"valid native image fixture");
+        let before=gateway.load_working_source().unwrap();
+        let mut source=before.clone();
+        source.drafts[0].folder_image_key=Some(key.clone());
+        source.drafts[0].source_input_method=Some("OCR".into());
+        source.drafts[0].last_input_method=Some("OCR".into());
+        let id=source.drafts[0].id.clone();
+        let images=[(id.clone(),candidate)];
+        set(None);
+        assert!(gateway.save_working_source_with_images(&source,None,&images).unwrap_err().contains("라이선스"));
+        assert_eq!(gateway.load_working_source().unwrap().revision,before.revision);
+        assert_eq!(std::fs::read(&path).unwrap(),bytes);
+        assert!(!dir.join("처리 중").exists());
+        allow();
+        gateway.save_working_source_with_images(&source,None,&images).unwrap();
+        let accepted=gateway.load_working_source().unwrap();
+        assert_eq!(accepted.drafts[0].folder_image_key.as_deref(),Some(key.as_str()));
+        set(None);
+        assert!(folder_image_inbox::stage_received(&id,&key).unwrap_err().contains("라이선스"));
+        assert_eq!(std::fs::read(&path).unwrap(),bytes);
+        assert!(!dir.join("처리 중").exists());
+        let conn=crate::notification_center::open_notification_db(false).unwrap();
+        assert!(notifications::find_image_archive_job(&conn,&format!("image-processing:{id}")).unwrap().is_none());
+        drop(conn);
+        allow();
+        folder_image_inbox::stage_received(&id,&key).unwrap();
+        let conn=crate::notification_center::open_notification_db(false).unwrap();
+        let job=notifications::image_archive_job(&conn,&format!("image-processing:{id}")).unwrap();
+        assert_eq!(job["archivePending"],false);
+        assert!(!path.exists());
+        let dest=std::path::PathBuf::from(job["destination"].as_str().unwrap());
+        assert_eq!(std::fs::read(&dest).unwrap(),bytes);
+        assert_eq!(dest.parent(),Some(dir.join("처리 중").as_path()));
+        drop(conn);
+        set(None);
+        // Read-only notification and accepted source remain accessible; the
+        // actual business writer will not permit a read/dismiss mutation.
+        let conn=crate::notification_center::open_notification_db(false).unwrap();
+        assert_eq!(notifications::image_archive_job(&conn,&format!("image-processing:{id}")).unwrap(),job);
+        assert!(notifications::load(&conn).is_ok());
+        drop(conn);
+        assert!(crate::notification_center::open_notification_db(true).err().unwrap().contains("라이선스"));
+        assert_eq!(std::fs::read(&dest).unwrap(),bytes);
+        let conn=PreviewStore::existing_image_read_connection().unwrap();
+        assert!(PreviewStore::owns_folder_image(&conn,&key,&id).unwrap());
+        drop(conn);
+        // The first occasion that creates a return intent is an actual
+        // explicit deletion of the persisted, unconfirmed source.
+        let mut deleted=gateway.load_working_source().unwrap();
+        deleted.drafts.retain(|row|row.id!=id);
+        deleted.active_id=None;deleted.raw.clear();
+        assert!(gateway.save_working_source_with_images(&deleted,Some(&id),&[]).unwrap_err().contains("라이선스"));
+        assert_eq!(gateway.load_working_source().unwrap().revision,deleted.revision);
+        allow();
+        gateway.save_working_source_with_images(&deleted,Some(&id),&[]).unwrap();
+        let conn=PreviewStore::existing_image_read_connection().unwrap();
+        assert!(PreviewStore::pending_image_return(&conn,&key,&id).unwrap());drop(conn);
+        set(None);
+        assert!(folder_image_inbox::return_deleted(&id,&key).unwrap_err().contains("라이선스"));
+        assert_eq!(std::fs::read(&dest).unwrap(),bytes);assert!(!path.exists());
+        let conn=PreviewStore::existing_image_read_connection().unwrap();
+        assert!(PreviewStore::owns_folder_image(&conn,&key,&id).unwrap());
+        assert!(PreviewStore::pending_image_return(&conn,&key,&id).unwrap());drop(conn);
+        allow();
+        folder_image_inbox::reconcile_bound_image_jobs().unwrap();
+        let retry_id=format!("image-return:{id}");
+        let conn=crate::notification_center::open_notification_db(false).unwrap();
+        assert_eq!(notifications::image_archive_job(&conn,&retry_id).unwrap()["archivePending"],true);
+        drop(conn);
+        folder_image_inbox::retry_archive(&retry_id).unwrap();
+        let conn=PreviewStore::existing_image_read_connection().unwrap();
+        assert!(PreviewStore::folder_image_returned(&conn,&key,&id).unwrap());
+        assert!(!PreviewStore::pending_image_return(&conn,&key,&id).unwrap());
+        assert!(!PreviewStore::owns_folder_image(&conn,&key,&id).unwrap());drop(conn);
+        assert_eq!(std::fs::read(&path).unwrap(),bytes);assert!(!dest.exists());
+        // Retrying cannot alter the returned image.
+        folder_image_inbox::return_deleted(&id,&key).unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(),bytes);
+    }
+
+    // Separate old-version fixture; never turn a current or real business
+    // database back into a legacy one. Simulate the next process's startup
+    // latch reset, then execute the original backed-up migration.
+    fn license_access_deferred_startup_migration(
+        gateway:&crate::gateway::LocalGateway,set:&dyn Fn(Option<std::time::Instant>),
+        root:&std::path::Path,
+    ){
+        use crate::gateway::BandoGateway;
+        use serde_json::json;
+        use std::time::{Instant,Duration};
+        let path=root.join("legacy-lic.sqlite");
+        let mut seed=test_workspace_init::bundled_seed().unwrap();
+        seed["settings"]["legacySalesRoutesMigrated"]=json!(false);
+        seed["settings"]["operatorName"]=json!("합성 구버전 운영자");
+        test_workspace_init::initialize_from_seed(&path,seed).unwrap();
+        let original_binding=std::env::var_os("BANDO_EGUI_BUSINESS_DB").unwrap();
+        std::env::set_var("BANDO_EGUI_BUSINESS_DB",&path);
+        let before=load().unwrap();
+        assert!(bando_data_access::legacy_directory_upgrade_needed(&before["settings"]));
+        set(None);
+        defer_startup_maintenance_if_needed();
+        assert!(crate::license_access::maintenance_restart_required());
+        assert_eq!(load().unwrap(),before);
+        set(Some(Instant::now()+Duration::from_secs(120)));
+        assert_eq!(crate::license_access::permit().err().as_deref(),Some(crate::license_access::RESTART_REQUIRED));
+        assert!(!gateway.workflow_write_enabled());
+        let backup=gateway.settings_data("backup",None).unwrap();
+        let connection=bando_data_access::backup_service::read_backup(std::path::Path::new(backup.as_str().unwrap())).unwrap();
+        assert_eq!(bando_data_access::read_v2_snapshot(&connection).unwrap(),before);
+        drop(connection);
+        assert_eq!(load().unwrap(),before);
+        crate::license_access::simulate_process_restart_after_maintenance_test();
+        migrate_bound_legacy_sales_routes().unwrap();
+        let migrated=load().unwrap();
+        assert_eq!(migrated["settings"]["legacySalesRoutesMigrated"],true);
+        assert_eq!(migrated["orders"],before["orders"]);
+        assert_eq!(migrated["clients"],before["clients"]);
+        assert!(gateway.workflow_write_enabled());
+        std::env::set_var("BANDO_EGUI_BUSINESS_DB",original_binding);
+    }
+
     #[test]
     fn resolves_only_the_existing_operating_database(){
         let root=std::env::temp_dir();

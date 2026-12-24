@@ -157,6 +157,7 @@ pub fn create(origin:&str,ids:&[String])->Result<Value,String>{
     // Namespace shipment origins separately from product/client/reply archives.
     // The reducer validates the selected frozen queue entries before file I/O.
     let archive_origin=bando_data_access::excel_aggregate_jobs::export_job_origin(origin)?;
+    let permit=crate::license_access::permit()?;
     if !writable(){return Err("Excel 출력 권한 또는 운영 DB 연결이 없습니다.".into())}
     if ids.is_empty()||ids.len()>500{return Err("배송 건 1~500개를 선택하세요.".into())}
     let (operation,_,_)=kind(&archive_origin)?;
@@ -167,12 +168,18 @@ pub fn create(origin:&str,ids:&[String])->Result<Value,String>{
     // Exact native manual backup before file write and DB transaction.
     settings_store::data("backup",None)?;
     let bytes=encode(&preview)?;
+    // A long serializer/backup must not revive an export admitted by a
+    // previous grant. No new file is created if the original permit expired.
+    permit.validate()?;
     let path=save(&root,&archive_origin,&bytes)?;
     let saved=path.to_string_lossy().to_string();
     let (date,aggregate)=bando_data_access::excel_aggregate_jobs::export_target(&path,&archive_origin)?;
     let aggregate=aggregate.to_str().ok_or("취합 경로 인코딩 오류")?;
     let outcome=||->Result<Value,String>{
         let mut db=conn()?;
+        // Preserve the original admission across file I/O and the SQLite
+        // commit. A renewal after a denial cannot reauthorize this operation.
+        permit.protect_connection(&mut db)?;
         let current=bando_data_access::read_v2_snapshot(&db)?;
         if current["revision"].as_u64()!=Some(revision){
             return Err("다른 작업으로 주문 데이터가 변경되었습니다.".into())
@@ -274,10 +281,12 @@ pub fn workflow_action(
         "action":action,"queueId":queue_id,"shipmentId":shipment_id}))
 }
 
-pub fn open_file(id:&str)->Result<(),String>{
+pub(crate) fn existing_export_path(id:&str)->Result<PathBuf,String>{
     let state=business_state::load_export_metadata()?;
-    let path=recorded_export::resolve_export_path(&state,id)?;
-    open::that(path).map_err(|_|"저장된 Excel 파일을 열지 못했습니다.".to_owned())
+    recorded_export::resolve_export_path(&state,id)
+}
+pub fn open_file(id:&str)->Result<(),String>{
+    open::that(existing_export_path(id)?).map_err(|_|"저장된 Excel 파일을 열지 못했습니다.".to_owned())
 }
 pub fn open_directory(id:&str)->Result<(),String>{
     let state=business_state::load_export_metadata()?;

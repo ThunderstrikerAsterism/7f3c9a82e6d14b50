@@ -1462,6 +1462,7 @@ pub(crate) fn read_recognition_correction_page(query:&Value)->Result<Value,Strin
 static FIT_RUNNING:std::sync::atomic::AtomicBool=std::sync::atomic::AtomicBool::new(false);
 static FIT_REQUESTED:std::sync::atomic::AtomicBool=std::sync::atomic::AtomicBool::new(false);
 fn request_learning_review(){
+    if !crate::license_access::allowed(){return;}
     use std::sync::atomic::Ordering::SeqCst;
     FIT_REQUESTED.store(true,SeqCst);
     if FIT_RUNNING.swap(true,SeqCst){return;}
@@ -1606,6 +1607,65 @@ pub(crate) fn run_learning_worker_for_test(){
     }
 }
 
+// Startup and license reauthentication share one recovery consumer. A queued
+// request is tied to its own valid generation; renewal within that generation
+// cannot duplicate a scan. A newer grant supersedes only the queued request,
+// not the in-flight connection's permit.
+struct LearningRecovery {
+    running:bool,
+    last_requested:Option<u64>,
+    pending:Option<crate::license_access::WritePermit>,
+}
+static LEARNING_RECOVERY:std::sync::Mutex<LearningRecovery>=std::sync::Mutex::new(
+    LearningRecovery{running:false,last_requested:None,pending:None});
+pub(crate) fn request_learning_recovery()->bool{
+    if std::env::var("BANDO_HUB_GATEWAY").is_ok_and(|mode|!mode.trim().eq_ignore_ascii_case("local")){
+        return false;
+    }
+    let Ok(permit)=crate::license_access::permit()else{return false;};
+    if crate::business_state::authorized_business_write_path().is_err(){return false;}
+    let Ok(mut recovery)=LEARNING_RECOVERY.lock()else{return false;};
+    if recovery.last_requested==Some(permit.generation()){return false;}
+    recovery.last_requested=Some(permit.generation());
+    recovery.pending=Some(permit);
+    if recovery.running{return true;}
+    recovery.running=true;
+    if std::thread::Builder::new().name("recognition-learning-recovery".into()).spawn(||loop{
+        let permit={
+            let Ok(mut recovery)=LEARNING_RECOVERY.lock()else{return;};
+            match recovery.pending.take(){
+                Some(permit)=>permit,
+                None=>{recovery.running=false;return;}
+            }
+        };
+        if permit.validate().is_err(){continue;}
+        let result=crate::business_state::load().and_then(|state|
+            PreviewStore::recover_learning(&state,permit.clone(),|order|
+                recognition::execute("summarize_learning_confirmation",order.clone())));
+        if result.is_err(){eprintln!("recognition learning recovery deferred");}
+        // Committed review notices must survive unrelated recovery errors,
+        // but an obsolete grant must never launch their write consumer.
+        if permit.validate().is_ok(){request_learning_review();}
+    }).is_err(){
+        recovery.running=false;
+        recovery.last_requested=None;
+        recovery.pending=None;
+        eprintln!("recognition learning recovery worker unavailable");
+        return false;
+    }
+    true
+}
+
+#[cfg(test)]
+pub(crate) fn wait_for_learning_recovery_for_test(){
+    use std::sync::atomic::Ordering::SeqCst;
+    let deadline=std::time::Instant::now()+std::time::Duration::from_secs(120);
+    while LEARNING_RECOVERY.lock().unwrap().running||FIT_RUNNING.load(SeqCst){
+        assert!(std::time::Instant::now()<deadline,"native learning recovery did not finish");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
 pub fn from_environment() -> Result<Arc<dyn BandoGateway>, String> {
     let mode = std::env::var("BANDO_HUB_GATEWAY")
         .unwrap_or_else(|_| "local".to_owned());
@@ -1614,23 +1674,9 @@ pub fn from_environment() -> Result<Arc<dyn BandoGateway>, String> {
             // Fail early if the isolated DB cannot be initialized or opened.
             // Never attempt to recover by opening a Tauri/production DB.
             PreviewStore::initialize()?;
-            // Startup-only reconciliation, separate from interactive input.
-            // Use the same authorized DB and serialized contribution writer.
-            // Failure cannot prevent the reception workspace from opening.
-            if crate::business_state::authorized_business_write_path().is_ok(){
-                if std::thread::Builder::new().name("recognition-learning-recovery".into())
-                    .spawn(||{
-                        let result=crate::business_state::load().and_then(|state|
-                            PreviewStore::recover_learning(&state,|order|
-                                recognition::execute("summarize_learning_confirmation",order.clone())));
-                        if result.is_err(){eprintln!("recognition learning startup recovery deferred");}
-                        // Even a later independent recovery error cannot
-                        // hide previously committed review notifications.
-                        request_learning_review();
-                    }).is_err(){
-                    eprintln!("recognition learning startup recovery worker unavailable");
-                }
-            }
+            // Failure cannot prevent the reception workspace opening.
+            // A restricted startup defers reconciliation to reauthentication.
+            request_learning_recovery();
             Ok(Arc::new(LocalGateway))
         },
         #[cfg(debug_assertions)]

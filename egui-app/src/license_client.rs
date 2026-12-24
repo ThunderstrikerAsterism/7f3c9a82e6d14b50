@@ -410,6 +410,20 @@ impl Client {
             Some(_) => Status::Valid,
         }
     }
+    fn report_access(&mut self) -> Status {
+        let wall = wall_now();
+        let status = self.status_at(wall);
+        let deadline = if status == Status::Valid {
+            let effective = wall.max(self.anchor.saturating_add(self.started.elapsed().as_secs() as i64))
+                .max(self.record.max_seen).saturating_add(self.record.server_ahead);
+            self.grant.as_ref().and_then(|g| {
+                let seconds = g.valid_until.saturating_sub(effective);
+                (seconds > 0).then(|| Instant::now().checked_add(Duration::from_secs(seconds as u64))).flatten()
+            })
+        } else { None };
+        crate::license_access::report(deadline);
+        status
+    }
     pub(crate) fn should_renew(&mut self) -> bool {
         let now = self
             .observe(wall_now())
@@ -566,10 +580,13 @@ impl Worker {
         let (updates, rx) = mpsc::channel();
         std::thread::spawn(move || {
             let Ok(mut client) = Client::open(&dir, trust) else {
+                crate::license_access::report(None);
                 let _ = updates.send((Status::Unavailable, true));
                 return;
             };
-            let mut previous = None;
+            let initial = (client.report_access(), false);
+            if updates.send(initial).is_err() { return; }
+            let mut previous = Some(initial);
             loop {
                 let mut failed = previous.is_some_and(|(_, failed)| failed);
                 let mut completed = false;
@@ -589,7 +606,7 @@ impl Worker {
                         }
                     }
                 }
-                let report = (client.status(), failed);
+                let report = (client.report_access(), failed);
                 if completed || previous != Some(report) {
                     if updates.send(report).is_err() {
                         break;
@@ -652,6 +669,18 @@ impl Panel {
         }
         self.status = Some(Status::Unavailable);
     }
+    pub(crate) fn at_startup() -> Self {
+        let mut panel = Self::default();
+        panel.initialize();
+        // Only protected local credential loading; no HTTP wait.
+        if let Some(worker) = panel.worker.as_ref() {
+            if let Ok((status, failed)) = worker.rx.recv_timeout(Duration::from_secs(2)) {
+                panel.status = Some(status);
+                panel.failed = failed;
+            }
+        }
+        panel
+    }
     pub(crate) fn show(&mut self, ctx: &eframe::egui::Context, area: eframe::egui::Rect) {
         if !self.initialized {
             self.initialize();
@@ -667,17 +696,21 @@ impl Panel {
             }
             ctx.request_repaint_after(Duration::from_millis(if self.busy { 200 } else { 1000 }));
         }
-        if self.dismissed || self.status.is_none() || self.status == Some(Status::Valid) {
-            return;
-        }
-        let status = self.status.unwrap();
+        if self.dismissed || self.status.is_none(){return;}
+        let status=self.status.unwrap();
+        let restart=status==Status::Valid&&crate::license_access::maintenance_restart_required();
+        if status==Status::Valid&&!restart{return;}
         let mut submit = false;
         let mut close = false;
-        let title = "라이선스 등록";
+        let title = if restart{"라이선스 인증 완료"}else{"라이선스 등록"};
         crate::popup::show_decision_window(ctx, title, "license-registration", area, |ui| {
             crate::popup::decision_workspace(ui, |decision| {
-                close = decision.header(title, "나중에", !self.busy);
+                close = decision.header(title, if restart{"닫기"}else{"나중에"}, !self.busy);
                 decision.body(|ui| {
+                    if restart{
+                        ui.add(eframe::egui::Label::new(crate::typography::body(crate::license_access::RESTART_REQUIRED)).wrap());
+                        return;
+                    }
                     let status_label = match status {
                         Status::NotRegistered => "미등록",
                         Status::Expired => "이용기간 만료",
@@ -729,6 +762,10 @@ impl Panel {
                     });
                 });
                 decision.actions(|ui| {
+                    if restart{
+                        if crate::button::action(ui,"확인",crate::theme::ButtonRole::Primary,true).clicked(){close=true;}
+                        return;
+                    }
                     let label = if status == Status::NotRegistered {
                         "등록"
                     } else {

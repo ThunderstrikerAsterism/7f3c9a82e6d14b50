@@ -49,6 +49,8 @@ pub fn load()->Result<Value,String>{
                 "businessProfiles":state.pointer("/settings/businessProfiles").cloned().unwrap_or_else(||json!([])),
                 "priceTiers":state["settings"]["priceTiers"]},
             "readOnly":!editable(),
+            "writePathAvailable":crate::business_state::authorized_business_backup_path().is_ok(),
+            "exportAvailable":crate::business_state::authorized_business_backup_path().is_ok(),
         }));
     }
     if external_index(){
@@ -127,7 +129,7 @@ pub fn mutate(expected:Value,action:&str,mut client:Value)->Result<Value,String>
 }
 
 pub fn archive_workbook()->Result<String,String>{
-    if !editable(){return Err("거래처 Excel 권한이 없습니다.".into());}
+    crate::business_state::authorized_business_backup_path()?;
     let state=crate::business_state::load_catalog()?;
     let bytes=crate::native_workbooks::export_clients(&state)?;
     crate::excel_service::archive_client_workbook(&state,&bytes)
