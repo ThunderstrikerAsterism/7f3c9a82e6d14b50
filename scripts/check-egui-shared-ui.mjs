@@ -1595,6 +1595,7 @@ const compositeContracts = {
     "button::remove_at":1,"table::reception_item_value":1,"table::editable_cell_hit":3,"table::reception_item_row_layout":1
   },
   "model_group_manager.rs:show_editor":reviewedComposition({"popup::modal_flow_workspace":1,"popup::bounded_modal_window":1,".body_region":1,"table::registry_table":1},"modal"),
+  "license_client.rs:show_admin":reviewedComposition({"popup::modal_flow_workspace":1,"popup::bounded_modal_window":1,".fixed_form_region":1},"modal"),
   "brand_manager.rs:show_editor":reviewedComposition({"popup::modal_flow_workspace":1,"popup::bounded_modal_window":1,".fixed_form_region":1},"modal"),
   "alias_manager.rs:show_editor":reviewedComposition({"popup::modal_flow_workspace":1,"popup::bounded_modal_window":1,".fixed_form_region":1},"modal"),
   "category_manager.rs:show_overlays":reviewedComposition({"popup::bounded_modal_window":1,"popup::modal_flow_workspace":1,".body_region":1, "ui_layout::fixed_result_viewport":1,"popup::show_delete_confirmation":1},"modal"),

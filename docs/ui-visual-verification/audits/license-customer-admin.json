@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "id": "license-customer-admin",
+  "screen": "License registration and customer PC administration, settings entry",
+  "files": [
+    "egui-app/src/license_client.rs",
+    "egui-app/src/settings_view.rs"
+  ],
+  "visualStatus": "NOT_VERIFIED",
+  "reason": "Native UI implementation checkpoint; physical Windows interaction and both actual viewport sizes not yet verified."
+}

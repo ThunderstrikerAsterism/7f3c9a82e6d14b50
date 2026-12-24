@@ -3748,7 +3748,11 @@ impl SettingsView{
                     self.address_install_job.submit(area.ctx().clone(),||crate::address_service::synchronize(true));
                 }
             });
-            card(stack.next(),"프로그램 정보",|area|{
+            settings_layout::card_surface(stack.next(),|area|{
+                let action = crate::license_client::Panel::configured().then_some(("고객사 PC 관리",true));
+                if settings_layout::card_header(area,"프로그램 정보",None,action){
+                    crate::license_client::Panel::request_admin(area.ctx());
+                }
                 let version=concat!("v",env!("CARGO_PKG_VERSION"));
                 let build=option_env!("BANDO_BUILD_ID").unwrap_or("미지정");
                 let items=[("현재 버전",version),("빌드 ID",build)];
