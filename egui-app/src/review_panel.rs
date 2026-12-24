@@ -2234,6 +2234,192 @@ mod tests {
     }
 
     #[test]
+    fn model_choice_review_recommendation_from_raw_and_reopen(){
+        const CHILD:&str="ASTERISM_SYNTHETIC_MODEL_REVIEW_CHILD";
+        if std::env::var_os(CHILD).is_none(){
+            let root=std::env::temp_dir().join(format!("asterism-model-review-{}",uuid::Uuid::new_v4()));
+            std::fs::create_dir(&root).unwrap();
+            let mut child=std::process::Command::new(std::env::current_exe().unwrap());
+            child.args(["--exact","review_panel::tests::model_choice_review_recommendation_from_raw_and_reopen","--nocapture"])
+                .env(CHILD,&root).env("LOCALAPPDATA",&root).env("APPDATA",&root).env("HOME",&root);
+            for (name,_) in std::env::vars_os(){
+                let key=name.to_string_lossy().to_ascii_uppercase();
+                if key.starts_with("BANDO_EGUI_")||key.starts_with("BANDO_HUB_"){child.env_remove(name);}
+            }
+            let result=child.output().unwrap();
+            let _=std::fs::remove_dir_all(&root);
+            assert!(result.status.success(),"{}\n{}",String::from_utf8_lossy(&result.stdout),String::from_utf8_lossy(&result.stderr));
+            assert!(String::from_utf8_lossy(&result.stdout).contains("MODEL_REVIEW_ROUNDTRIP_OK"));
+            return;
+        }
+        use crate::gateway::LocalGateway;
+        use std::time::{Duration,Instant};
+        let root=std::path::PathBuf::from(std::env::var_os(CHILD).unwrap());
+        let db=root.join("synthetic.sqlite");
+        crate::business_state::initialize_synthetic_review_db(&db).unwrap();
+        std::env::set_var("BANDO_EGUI_BUSINESS_DB",&db);
+        let gateway:Arc<dyn BandoGateway>=Arc::new(LocalGateway);
+        let raw="발주처: 가상알파상사\n수취인: 김가상\n주소: 서울특별시 마포구 월드컵로 20\n010-1234-5678\n가상분류스탠드 3개";
+        let a="client-qa-alpha";let b="client-qa-beta";
+        for (id,name,tier) in [(a,"가상알파상사","wholesale"),(b,"가상베타상사","retail")]{
+            gateway.mutate_client_master(Value::Null,"upsert_client",json!({
+                "id":id,"name":name,"shortNames":"","identifiers":"","address":"서울특별시 마포구 월드컵로 20",
+                "phone":"02-0000-0000","mobile":"","tier":tier,"payment":"PREPAID",
+                "preferredAccountId":null,"shippingFeeExcluded":false,"defaultApplyVat":false,
+                "active":true,"contact":"","overrides":{}
+            })).unwrap();
+        }
+        let before=gateway.load_business_state().unwrap();
+        let settings=&before["settings"];
+        let sender=json!({"id":"sender:qa","name":"합성 송하인","active":true,"address":"서울특별시 마포구 월드컵로 20","phone":"02-0000-0000"});
+        let account=json!({"id":"account:qa","bank":"가상은행","holder":"가상 계좌","number":"123-456"});
+        let business=json!({"id":"business:qa","name":"합성 사업자","active":true});
+        let mut channel=json!({"id":"channel:qa","name":"합성 판매경로","platform":"발주서 접수",
+            "businessId":"business:qa","active":false,"accountId":"account:qa",
+            "showInReception":true,"defaultDispatchLocationId":"FACTORY","senderId":"sender:qa",
+            "policy":{"version":2,"transactionType":"B2B","fulfillmentMethod":"PARCEL",
+                "pricing":"CLIENT_TIER","sender":"REGISTERED_SENDER","freight":"DELIVERY_GROUP",
+                "vat":{"enabled":false,"rateBps":1000}}});
+        gateway.patch_settings(json!({"accounts":[account],"senderProfiles":[sender],"businessProfiles":[business],
+            "salesChannels":[channel],"dispatchLocations":[
+                {"id":"STORE","name":"매장","active":true,"mode":"DIRECT","fulfillmentMethods":["PARCEL"]},
+                {"id":"FACTORY","name":"공장","active":true,"mode":"REQUEST","fulfillmentMethods":["PARCEL"]}]}),
+            json!({"accounts":settings["accounts"],"senderProfiles":settings["senderProfiles"],
+                "businessProfiles":settings["businessProfiles"],"salesChannels":settings["salesChannels"],
+                "dispatchLocations":settings["dispatchLocations"]})).unwrap();
+        channel["active"]=json!(true);
+        let before=gateway.load_business_state().unwrap();
+        gateway.patch_settings(json!({"salesChannels":[channel]}),
+            json!({"salesChannels":before["settings"]["salesChannels"]})).unwrap();
+        let state=gateway.load_business_state().unwrap();
+        gateway.mutate_product(state["revision"].as_u64().unwrap(),"change_category",json!({
+            "categoryId":"","name":"가상분류스탠드","parentId":"catalog-root:BANDOSTAND","transfer":false
+        })).unwrap();
+        let state=gateway.load_business_state().unwrap();
+        let cid=text(state["categories"].as_array().unwrap().iter().find(|c|c["name"]=="가상분류스탠드").unwrap(),"id").to_owned();
+        let at=chrono::Utc::now().to_rfc3339();
+        for (code,name,sale) in [("GT-98765","GT-98765 / 합성 가상분류스탠드","판매중"),("GT-98766","GT-98766 / 합성 가상분류스탠드","품절")]{
+            let state=gateway.load_business_state().unwrap();
+            gateway.mutate_product(state["revision"].as_u64().unwrap(),"upsert_product",json!({"expectedEntity":null,
+                "product":{"id":"","code":code,"name":name,"subtitle":"","category":"가상분류스탠드",
+                    "categories":[cid],"catalog":"BANDOSTAND","origin":"FACTORY","defaultColor":"","active":true,
+                    "saleStatus":sale,"saleUnit":true,"colorStatus":"NOT_REQUIRED","createdAt":at,"updatedAt":at,
+                    "variants":[{"id":"","color":"","option":"","wholesale":1000,"semi":1500,"retail":3000,"url":"","source":"MANUAL"}]}})).unwrap();
+        }
+        let state=gateway.load_business_state().unwrap();
+        let selling=state["products"].as_array().unwrap().iter().find(|p|p["code"]=="GT-98765").unwrap();
+        let pid=text(selling,"id").to_owned();let vid=text(&selling["variants"][0],"id").to_owned();
+        let product_label=format!("추천: {}",text(selling,"name"));
+        let rev=state["revision"].as_u64().unwrap();
+        let mut analysis=crate::reception_service::analyze_raw(gateway.as_ref(),raw,json!([]),None,None,"DEALER").unwrap();
+        assert_eq!(analysis.client_match["clientId"],a);
+        let evidence=analysis.source_recognition.clone().unwrap_or_else(||analysis.recognition.clone());
+        let id="model-review-qa";
+        analysis.scope_display(id,raw).unwrap();
+        let draft=WorkingReception{
+            id:id.into(),raw:raw.into(),order_type:"DEALER".into(),
+            source_input_method:Some("TEXT_PASTE".into()),last_input_method:Some("TEXT_PASTE".into()),
+            analysis_raw:Some(raw.into()),analysis_evidence:Some(evidence.clone()),
+            analysis_view:Some(analysis.cached_view()),client_match:Some(analysis.client_match.clone()),
+            chat_handle:None,chat_title:None,client_id:Some(a.into()),client_selection:Some("AUTO".into()),
+            business_id:Some("business:qa".into()),sales_channel_id:Some("channel:qa".into()),pricing_preview:None,
+            working_version:None,working_synced:false,manual_model:None,folder_image_key:None,edit_history:vec![],
+        };
+        let rid=text(&analysis.recognition["recipients"][0],"id").to_owned();
+        let original_item=analysis.recognition["recipients"][0]["items"][0].clone();
+        let iid=text(&original_item,"id").to_owned();
+        assert_eq!(original_item["match"]["kind"],"CATEGORY","raw item: {original_item}");
+        assert_eq!(original_item["quantity"],3);
+        assert!(text(&original_item,"productId").is_empty());
+        let normal_raw=raw.replace("가상분류스탠드 3개","GT-98765 3개");
+        let normal_analysis=crate::reception_service::analyze_raw(gateway.as_ref(),&normal_raw,json!([]),None,None,"DEALER").unwrap();
+        let mut normal=draft.clone();normal.id="model-normal-sibling".into();normal.raw=normal_raw.clone();
+        normal.analysis_raw=Some(normal_raw);normal.analysis_evidence=Some(normal_analysis.recognition);
+        normal.analysis_view=None;normal.manual_model=None;
+        let other_order=manual_workspace::native_order(gateway.as_ref(),&normal,manual_workspace::current_recognition(&normal).unwrap()).unwrap();
+        let normal_issues=gateway.execute(ReadOperation::OrderIssuesWithActions,json!({"order":other_order,"state":state})).unwrap();
+        assert!(!normal_issues["issues"].as_array().unwrap().iter().any(|i|matches!(text(i,"kind"),"MODEL_CHOICE"|"MODEL")));
+        let mut stored=gateway.load_working_source().unwrap();
+        stored.raw=raw.into();stored.order_type="DEALER".into();stored.active_id=Some(id.into());
+        stored.drafts=vec![draft,normal.clone()];
+        stored.revision=gateway.save_working_source(&stored).unwrap();
+        let ctx=crate::ui_test_support::test_context();
+        let mut app=crate::BandoEgui::default();
+        app.gateway=Arc::clone(&gateway);app.page=crate::Page::Reception;
+        app.active_id=Some(id.into());app.raw_source=raw.into();app.order_type=crate::OrderType::Dealer;
+        app.drafts=stored.drafts.clone();app.analysis=Some(analysis);
+        app.client_names.insert(a.into(),"가상알파상사".into());app.reception_metadata_revision=Some(rev);
+        app.source_autosave=Some(crate::source_autosave::SourceAutosave::new(Arc::clone(&gateway),stored,ctx.clone()));
+        let refresh=|app:&mut crate::BandoEgui|{
+            let deadline=Instant::now()+Duration::from_secs(8);
+            while Instant::now()<deadline{
+                app.review_panel.refresh(&ctx,Arc::clone(&app.gateway),Some(&app.drafts[0]),app.analysis.as_ref(),Some(rev));
+                if app.review_panel.ready_for(&app.drafts[0],app.analysis.as_ref().unwrap()){return;}
+                assert!(!app.review_panel.refresh_failed(),"native model review projection failed");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            panic!("model review projection timed out");
+        };
+        let models=|app:&crate::BandoEgui|app.review_panel.issues.iter()
+            .filter(|i|matches!(text(i,"kind"),"MODEL_CHOICE"|"MODEL")).cloned().collect::<Vec<_>>();
+        refresh(&mut app);
+        let issues=models(&app);assert_eq!(issues.len(),1);
+        let issue=&issues[0];assert_eq!(issue["kind"],"MODEL_CHOICE");assert_eq!(issue["severity"],"ACTION");
+        assert_eq!(issue["recipientId"],rid);assert_eq!(issue["itemId"],iid);
+        let candidates=issue["productRecommendations"].as_array().expect("real assigned catalog recommendations");
+        assert_eq!(candidates.len(),1,"{candidates:?}");
+        assert_eq!(candidates[0]["productId"],pid);assert_eq!(candidates[0]["variantId"],vid);
+        let click=|app:&crate::BandoEgui,enabled:bool|{
+            let issues=models(app);let issue=&issues[0];
+            let click_ctx=crate::ui_test_support::test_context();let mut selected=None;
+            let mut paint=|events|click_ctx.run(egui::RawInput{
+                screen_rect:Some(egui::Rect::from_min_size(egui::Pos2::ZERO,egui::vec2(1920.0,1080.0))),events,..Default::default()
+            },|ctx|{egui::CentralPanel::default().show(ctx,|ui|issue_card(ui,issue,app.analysis.as_ref().unwrap(),enabled,true,&mut selected));});
+            let output=paint(vec![]);
+            assert_eq!(crate::ui_test_support::painted_text_rects(&output,"상품 모델 선택 필요").len(),1);
+            let labels=crate::ui_test_support::painted_text_rects(&output,&product_label);
+            assert_eq!(labels.len(),1,"candidate button {product_label}");
+            let pos=labels[0].0.center();
+            let pointer=|pressed|egui::Event::PointerButton{pos,button:egui::PointerButton::Primary,pressed,modifiers:egui::Modifiers::NONE};
+            let _=paint(vec![egui::Event::PointerMoved(pos),pointer(true)]);
+            let _=paint(vec![pointer(false)]);drop(paint);selected
+        };
+        assert!(click(&app,false).is_none());
+        let stale=click(&app,true).unwrap();
+        app.active_id=Some(normal.id.clone());app.handle_review_action(stale,&ctx);
+        assert!(app.inline_change.is_none());
+        app.active_id=Some(id.into());app.source_save_error=None;
+        let chosen=click(&app,true).unwrap();
+        assert!(matches!(&chosen,Action::ChooseRecommendedProduct{recipient_id,item_id,product_id,variant_id,..}
+            if recipient_id==&rid&&item_id==&iid&&product_id==&pid&&variant_id==&vid));
+        app.handle_review_action(chosen,&ctx);
+        assert!(app.inline_change.is_some());
+        let deadline=Instant::now()+Duration::from_secs(8);
+        loop{
+            app.poll_inline_change(&ctx);app.poll_remote_recheck(&ctx);app.poll_source_saves(&ctx);
+            if app.inline_change.is_none()&&app.remote_recheck.is_none(){break;}
+            assert!(Instant::now()<deadline,"model action timed out");std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(app.source_save_error.is_none(),"{:?}",app.source_save_error);
+        refresh(&mut app);assert!(models(&app).is_empty(),"selected registered model must resolve warning");
+        let item=&app.analysis.as_ref().unwrap().recognition["recipients"][0]["items"][0];
+        assert_eq!(item["productId"],pid);assert_eq!(item["variantId"],vid);
+        assert_eq!(item["quantity"],3);assert_eq!(item["raw"],original_item["raw"]);
+        drop(app.source_autosave.take());
+        let reopened=gateway.load_working_source().unwrap();
+        assert_eq!(reopened.drafts[0].raw,raw);
+        assert_eq!(reopened.drafts[0].analysis_evidence.as_ref(),Some(&evidence));
+        assert_eq!(reopened.drafts[1].raw,normal.raw);
+        assert!(reopened.drafts[1].manual_model.is_none());
+        app.drafts=reopened.drafts;app.analysis=ReceptionAnalysis::from_working_source(&app.drafts[0]);
+        refresh(&mut app);assert!(models(&app).is_empty(),"reopened warning must stay resolved");
+        let item=&app.analysis.as_ref().unwrap().recognition["recipients"][0]["items"][0];
+        assert_eq!(item["productId"],pid);assert_eq!(item["variantId"],vid);assert_eq!(item["quantity"],3);
+        assert_eq!(gateway.load_business_state().unwrap(),state,"unconfirmed review must not mutate operating facts");
+        println!("MODEL_REVIEW_ROUNDTRIP_OK");
+    }
+
+    #[test]
     fn missing_price_review_routes_the_exact_unit_price_editor(){
         // Use the native issue generator rather than creating the UI card's
         // kind and target by hand. The shared product command integration
