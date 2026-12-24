@@ -348,10 +348,21 @@ fn simultaneous_registration_cannot_double_redeem_or_exceed_slot() {
 }
 
 fn post<T: serde::Serialize>(addr: SocketAddr, path: &str, body: &T) -> (u16, String) {
+    post_auth(addr, path, body, None)
+}
+fn post_auth<T: serde::Serialize>(
+    addr: SocketAddr,
+    path: &str,
+    body: &T,
+    credential: Option<&str>,
+) -> (u16, String) {
     let body = serde_json::to_string(body).unwrap();
+    let auth = credential
+        .map(|t| format!("Authorization: Bearer {t}\r\n"))
+        .unwrap_or_default();
     let mut c = TcpStream::connect_timeout(&addr, Duration::from_secs(5)).unwrap();
     c.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
-    write!(c,"POST {path} HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).unwrap();
+    write!(c,"POST {path} HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\n{auth}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).unwrap();
     let mut response = String::new();
     c.read_to_string(&mut response).unwrap();
     let (header, body) = response.split_once("\r\n\r\n").unwrap();
@@ -554,6 +565,23 @@ fn local_operator_cli_lists_and_replaces_only_the_selected_customer_device() {
     assert_eq!(devices[0]["device_id"], device.as_str());
     assert!(devices[0].get("public_key").is_none());
     let until = (at + 3600).to_string();
+    let issued = cli(&["issue-customer-admin", "qa-cli-a", &until]);
+    assert!(issued.status.success());
+    let admin = std::str::from_utf8(&issued.stdout).unwrap().trim();
+    let mut check = Store::open(&fixture.0).unwrap();
+    assert_eq!(
+        check.admin_devices(admin, now().unwrap()).unwrap()[0].device_id,
+        device
+    );
+    drop(check);
+    let revoked = cli(&["revoke-customer-admin", "qa-cli-a"]);
+    assert!(revoked.status.success());
+    let mut check = Store::open(&fixture.0).unwrap();
+    assert_eq!(
+        check.admin_devices(admin, now().unwrap()),
+        Err("invalid_admin_credential")
+    );
+    drop(check);
     let denied = cli(&["replace-device", "qa-cli-b", &device, &until]);
     assert!(!denied.status.success());
     assert!(denied.stdout.is_empty());
@@ -571,4 +599,259 @@ fn local_operator_cli_lists_and_replaces_only_the_selected_customer_device() {
         .unwrap();
     assert_eq!(grant(&reopened, &signed).customer_id, "qa-cli-a");
     assert_eq!(reopened.customers().unwrap()[0].active_devices, 1);
+}
+
+#[test]
+fn customer_admin_scoped_credential_atomic_replacement_retry_and_reserved_slot() {
+    let f = Fixture::new();
+    let mut s = Store::init(&f.0).unwrap();
+    let at = 1_800_000_000;
+    setup(&mut s, "qa-admin-a", 1, at);
+    setup(&mut s, "qa-admin-b", 1, at);
+    let a = Device::new();
+    let b = Device::new();
+    let t = s.issue_key("qa-admin-a", at + 3600, at).unwrap();
+    let old = a.prove(&mut s, Operation::Register, Some(&t), at).unwrap();
+    let g = grant(&s, &old);
+    let t = s.issue_key("qa-admin-b", at + 3600, at).unwrap();
+    let b_signed = b.prove(&mut s, Operation::Register, Some(&t), at).unwrap();
+    let other = grant(&s, &b_signed);
+    let generic = s.issue_key("qa-admin-a", at + 3600, at).unwrap();
+    let admin = s.issue_customer_admin("qa-admin-a", at + 3600, at).unwrap();
+    let admin_b = s.issue_customer_admin("qa-admin-b", at + 3600, at).unwrap();
+    let token = random_token().unwrap();
+    let digest = token_digest(&token).unwrap();
+    assert_eq!(
+        s.admin_devices(&admin, at).unwrap()[0].device_id,
+        g.device_id
+    );
+    assert_eq!(
+        s.admin_devices(&admin_b, at).unwrap()[0].device_id,
+        other.device_id
+    );
+    assert_eq!(
+        s.admin_devices(&generic, at),
+        Err("invalid_admin_credential")
+    );
+    assert_eq!(
+        s.admin_replace_device(&admin, &other.device_id, &digest, at),
+        Err("device_not_found_or_inactive")
+    );
+    assert!(s.admin_devices(&admin_b, at).unwrap()[0].active);
+    // Failed key insertion leaves the old PC active and no reservation.
+    let probe = rusqlite::Connection::open(f.0.join("license.sqlite")).unwrap();
+    probe.execute_batch("CREATE TRIGGER reject_admin_key BEFORE INSERT ON registration_keys BEGIN SELECT RAISE(ABORT,'test failure'); END;").unwrap();
+    assert_eq!(
+        s.admin_replace_device(&admin, &g.device_id, &digest, at),
+        Err("database_error")
+    );
+    assert!(s.admin_devices(&admin, at).unwrap()[0].active);
+    probe
+        .execute_batch("DROP TRIGGER reject_admin_key")
+        .unwrap();
+    let stored: String = probe
+        .query_row(
+            "SELECT digest FROM customer_admins WHERE customer='qa-admin-a'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(stored, token_digest(&admin).unwrap());
+    assert_ne!(stored, admin);
+    drop(probe);
+    // Simultaneous first calls, same retained token digest, same expiry and exactly one revoke.
+    drop(s);
+    let barrier = std::sync::Arc::new(std::sync::Barrier::new(2));
+    let run = || {
+        let path = f.0.clone();
+        let barrier = barrier.clone();
+        let admin = admin.clone();
+        let device = g.device_id.clone();
+        let digest = digest.clone();
+        std::thread::spawn(move || {
+            let mut s = Store::open(&path).unwrap();
+            barrier.wait();
+            s.admin_replace_device(&admin, &device, &digest, at + 1)
+                .unwrap()
+        })
+    };
+    let first = run();
+    let second = run();
+    let response = first.join().unwrap();
+    assert_eq!(response, second.join().unwrap());
+    let mut s = Store::open(&f.0).unwrap();
+    assert_eq!(
+        s.admin_replace_device(&admin, &g.device_id, &digest, at + 2)
+            .unwrap(),
+        response
+    );
+    let alternate = token_digest(&random_token().unwrap()).unwrap();
+    assert_eq!(
+        s.admin_replace_device(&admin, &g.device_id, &alternate, at + 2),
+        Err("replacement_already_requested")
+    );
+    assert!(!s.admin_devices(&admin, at + 2).unwrap()[0].active);
+    assert_eq!(grant(&s, &old).valid_until, g.valid_until);
+    let denied = a.prove(&mut s, Operation::Renew, None, at + 2).unwrap();
+    assert_eq!(grant(&s, &denied).denial.as_deref(), Some("device_revoked"));
+    let new = Device::new();
+    assert_eq!(
+        new.prove(&mut s, Operation::Register, Some(&generic), at + 2)
+            .unwrap_err(),
+        "pc_limit"
+    );
+    let signed = new
+        .prove(&mut s, Operation::Register, Some(&token), at + 3)
+        .unwrap();
+    assert_eq!(grant(&s, &signed).customer_id, "qa-admin-a");
+    let duplicate = Device::new();
+    assert_eq!(
+        duplicate
+            .prove(&mut s, Operation::Register, Some(&token), at + 4)
+            .unwrap_err(),
+        "registration_key_used"
+    );
+    assert!(s.admin_devices(&admin_b, at + 4).unwrap()[0].active);
+    let replacement_token = random_token().unwrap();
+    let replacement_digest = token_digest(&replacement_token).unwrap();
+    let device = grant(&s, &signed).device_id;
+    let response2 = s
+        .admin_replace_device(&admin, &device, &replacement_digest, at + 5)
+        .unwrap();
+    assert!(response2.expires_at > at + 5);
+    let rotated = s
+        .issue_customer_admin("qa-admin-a", at + 200, at + 6)
+        .unwrap();
+    assert_eq!(
+        s.admin_devices(&admin, at + 6),
+        Err("invalid_admin_credential")
+    );
+    assert!(s.admin_devices(&rotated, at + 6).is_ok());
+    assert_eq!(
+        s.admin_replace_device(&rotated, &device, &replacement_digest, at + 6),
+        Err("replacement_already_requested")
+    );
+    // Rotation has invalidated the unconsumed previous key; a new admin
+    // can recover the same vacated slot without taking another PC.
+    let recovered_token = random_token().unwrap();
+    let recovered_digest = token_digest(&recovered_token).unwrap();
+    let recovered = s
+        .admin_replace_device(&rotated, &device, &recovered_digest, at + 7)
+        .unwrap();
+    assert_eq!(recovered.expires_at, at + 200);
+    let d = Device::new();
+    assert_eq!(
+        d.prove(
+            &mut s,
+            Operation::Register,
+            Some(&replacement_token),
+            at + 7
+        )
+        .unwrap_err(),
+        "invalid_registration_key"
+    );
+    assert!(d
+        .prove(&mut s, Operation::Register, Some(&recovered_token), at + 8)
+        .is_ok());
+    assert_eq!(
+        s.admin_replace_device(&rotated, &device, &alternate, at + 9),
+        Err("replacement_already_requested")
+    );
+    assert_eq!(
+        s.admin_devices(&rotated, at + 200),
+        Err("invalid_admin_credential")
+    );
+    s.revoke_customer_admin("qa-admin-a", at + 201).unwrap();
+    assert_eq!(
+        s.admin_devices(&rotated, at + 201),
+        Err("invalid_admin_credential")
+    );
+    assert!(s.admin_devices(&admin_b, at + 201).is_ok());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn customer_admin_loopback_http_requires_scoped_credential_and_no_developer_route() {
+    let f = Fixture::new();
+    let mut s = Store::init(&f.0).unwrap();
+    let at = now().unwrap();
+    setup(&mut s, "qa-http-admin-a", 1, at);
+    setup(&mut s, "qa-http-admin-b", 1, at);
+    let a = Device::new();
+    let b = Device::new();
+    let t = s.issue_key("qa-http-admin-a", at + 3600, at).unwrap();
+    let signed = a.prove(&mut s, Operation::Register, Some(&t), at).unwrap();
+    let device = grant(&s, &signed).device_id;
+    let t = s.issue_key("qa-http-admin-b", at + 3600, at).unwrap();
+    let signed = b.prove(&mut s, Operation::Register, Some(&t), at).unwrap();
+    let other = grant(&s, &signed).device_id;
+    let admin = s
+        .issue_customer_admin("qa-http-admin-a", at + 3600, at)
+        .unwrap();
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+        .await
+        .unwrap();
+    let addr = listener.local_addr().unwrap();
+    let worker = tokio::spawn(async move { axum::serve(listener, router(s)).await.unwrap() });
+    tokio::task::spawn_blocking(move|| {
+        let empty=serde_json::json!({});
+        assert_eq!(post(addr,"/v1/customer-admin/devices",&empty).0,401);
+        let bogus=random_token().unwrap();
+        assert_eq!(post_auth(addr,"/v1/customer-admin/devices",&empty,Some(&bogus)).0,401);
+        let (status,body)=post_auth(addr,"/v1/customer-admin/devices",&empty,Some(&admin));
+        assert_eq!(status,200);
+        let items: serde_json::Value=serde_json::from_str(&body).unwrap();
+        assert_eq!(items.as_array().unwrap().len(),1);
+        assert_eq!(items[0]["device_id"],device.as_str());
+        assert!(!body.contains(&other));
+        assert!(!body.contains(&admin));
+        let token=random_token().unwrap();
+        let digest=token_digest(&token).unwrap();
+        let wrong=AdminReplaceRequest{device_id:other,registration_digest:digest.clone()};
+        assert_eq!(post_auth(addr,"/v1/customer-admin/replace",&wrong,Some(&admin)).0,401);
+        let forged=serde_json::json!({"device_id":device,"registration_digest":digest,"customer":"qa-http-admin-b"});
+        assert_eq!(post_auth(addr,"/v1/customer-admin/replace",&forged,Some(&admin)).0,422);
+        let req=AdminReplaceRequest{device_id:device,registration_digest:digest};
+        let (status,body)=post_auth(addr,"/v1/customer-admin/replace",&req,Some(&admin));
+        assert_eq!(status,200,"{body}");
+        let result: AdminReplacement=serde_json::from_str(&body).unwrap();
+        let (status,body)=post_auth(addr,"/v1/customer-admin/replace",&req,Some(&admin));
+        assert_eq!(status,200);
+        assert_eq!(serde_json::from_str::<AdminReplacement>(&body).unwrap(),result);
+        let d=Device::new();
+        let (status,body)=post(addr,"/v1/challenge",&d.challenge_request(Operation::Register));
+        assert_eq!(status,200);
+        let challenge=serde_json::from_str(&body).unwrap();
+        let request=d.request(Operation::Register,&challenge,Some(&token));
+        assert_eq!(post(addr,"/v1/prove",&request).0,200);
+        assert_eq!(post_auth(addr,"/v1/admin/set-customer",&empty,Some(&admin)).0,404);
+    }).await.unwrap();
+    worker.abort();
+    let _ = worker.await;
+}
+
+#[test]
+fn previous_authority_schema_migrates_without_changing_existing_license() {
+    let f = Fixture::new();
+    let mut s = Store::init(&f.0).unwrap();
+    let at = 1_800_000_000;
+    setup(&mut s, "qa-old", 1, at);
+    let d = Device::new();
+    let t = s.issue_key("qa-old", at + 1000, at).unwrap();
+    let signed = d.prove(&mut s, Operation::Register, Some(&t), at).unwrap();
+    let g = grant(&s, &signed);
+    let public = s.public_key();
+    drop(s);
+    let c = rusqlite::Connection::open(f.0.join("license.sqlite")).unwrap();
+    c.execute_batch("DROP TABLE admin_replacements; DROP TABLE customer_admins;")
+        .unwrap();
+    drop(c);
+    let mut s = Store::open(&f.0).unwrap();
+    assert_eq!(s.public_key(), public);
+    let renewed = d.prove(&mut s, Operation::Renew, None, at + 1).unwrap();
+    assert_eq!(grant(&s, &renewed).device_id, g.device_id);
+    let admin = s.issue_customer_admin("qa-old", at + 1000, at + 1).unwrap();
+    assert_eq!(
+        s.admin_devices(&admin, at + 1).unwrap()[0].device_id,
+        g.device_id
+    );
 }

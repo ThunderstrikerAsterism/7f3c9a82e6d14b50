@@ -1,4 +1,4 @@
-//! Local-only operator commands. No admin HTTP endpoint is provided.
+//! Local-only developer operator commands; remote customer administration is separately scoped.
 use asterism_license_server::{
     router,
     store::{self, Store},
@@ -64,6 +64,13 @@ async fn run() -> Result<(), &'static str> {
             // Explicit local operator action; not included in server logs.
             println!("{token}");
         }
+        ("issue-customer-admin", [customer, until]) => {
+            let credential = server.issue_customer_admin(customer, parse(until)?, store::now()?)?;
+            println!("{credential}");
+        }
+        ("revoke-customer-admin", [customer]) => {
+            server.revoke_customer_admin(customer, store::now()?)?
+        }
         ("list-customers", []) => {
             println!(
                 "{}",
@@ -95,7 +102,7 @@ async fn run() -> Result<(), &'static str> {
 async fn main() {
     if let Err(error) = run().await {
         if error == "usage" {
-            eprintln!("Usage: asterism-license-server <absolute private data directory> <init|serve PORT|create-customer ID LIMIT|set-customer ID ACTIVE LIMIT|set-entitlement CUSTOMER MODULE SOURCE UNIX_EXPIRY ACTIVE|issue-key CUSTOMER UNIX_EXPIRY|list-customers|list-devices CUSTOMER|replace-device CUSTOMER DEVICE UNIX_EXPIRY|revoke-device CUSTOMER DEVICE|backup ABSOLUTE_DIRECTORY|public-key>");
+            eprintln!("Usage: asterism-license-server <absolute private data directory> <init|serve PORT|create-customer ID LIMIT|set-customer ID ACTIVE LIMIT|set-entitlement CUSTOMER MODULE SOURCE UNIX_EXPIRY ACTIVE|issue-key CUSTOMER UNIX_EXPIRY|issue-customer-admin CUSTOMER UNIX_EXPIRY|revoke-customer-admin CUSTOMER|list-customers|list-devices CUSTOMER|replace-device CUSTOMER DEVICE UNIX_EXPIRY|revoke-device CUSTOMER DEVICE|backup ABSOLUTE_DIRECTORY|public-key>");
         } else {
             eprintln!("License operation failed: {error}");
         }

@@ -90,6 +90,16 @@ pub fn proof_message(
     )
     .into_bytes()
 }
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct AdminReplaceRequest {
+    pub device_id: String,
+    pub registration_digest: String,
+}
+#[derive(Debug, Deserialize, Serialize, PartialEq, Eq)]
+pub struct AdminReplacement {
+    pub expires_at: i64,
+}
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct Entitlement {

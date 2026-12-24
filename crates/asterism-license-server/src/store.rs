@@ -30,6 +30,17 @@ CREATE TABLE challenges(nonce TEXT PRIMARY KEY, public_key TEXT NOT NULL, operat
 CREATE INDEX challenge_key ON challenges(public_key);
 CREATE TABLE events(id INTEGER PRIMARY KEY, at INTEGER NOT NULL, customer TEXT NOT NULL REFERENCES customers(id), device TEXT, action TEXT NOT NULL);
 ";
+// Additive authority-only schema; the signed grant protocol stays at v1.
+const ADMIN_SCHEMA: &str = "
+CREATE TABLE IF NOT EXISTS customer_admins(customer TEXT PRIMARY KEY REFERENCES customers(id),digest TEXT UNIQUE NOT NULL,expires_at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS admin_replacements(device TEXT PRIMARY KEY REFERENCES devices(id),customer TEXT NOT NULL REFERENCES customers(id),digest TEXT UNIQUE NOT NULL REFERENCES registration_keys(digest));
+";
+const REPLACEMENT_SECONDS: i64 = 900;
+fn init_admin_schema(conn: &mut Connection) -> Result<()> {
+    let tx = sql(conn.transaction_with_behavior(TransactionBehavior::Immediate))?;
+    sql(tx.execute_batch(ADMIN_SCHEMA))?;
+    sql(tx.commit())
+}
 fn sql<T>(r: rusqlite::Result<T>) -> Result<T> {
     r.map_err(|_| "database_error")
 }
@@ -123,12 +134,13 @@ impl Store {
             Ed25519KeyPair::generate_pkcs8(&SystemRandom::new()).map_err(|_| "key_generation")?;
         let key = Ed25519KeyPair::from_pkcs8(pkcs8.as_ref()).map_err(|_| "invalid_signing_key")?;
         write_new(&root.join(KEY), pkcs8.as_ref())?;
-        let conn = db_open(&root.join(DB), true)?;
+        let mut conn = db_open(&root.join(DB), true)?;
         sql(conn.execute_batch(SCHEMA))?;
         sql(conn.execute(
             "INSERT INTO meta VALUES(1,?1,?2,0)",
             params![VERSION, key_id(&key)],
         ))?;
+        init_admin_schema(&mut conn)?;
         storage(private_storage::protect_sqlite_files(&root.join(DB)))?;
         Ok(Self { conn, key, root })
     }
@@ -141,7 +153,7 @@ impl Store {
         storage(private_storage::protect_sqlite_files(&root.join(DB)))?;
         let bytes = Zeroizing::new(io(fs::read(root.join(KEY)))?);
         let key = Ed25519KeyPair::from_pkcs8(&bytes).map_err(|_| "invalid_signing_key")?;
-        let conn = db_open(&root.join(DB), false)?;
+        let mut conn = db_open(&root.join(DB), false)?;
         let (version, id): (u32, String) = sql(conn.query_row(
             "SELECT version,key_id FROM meta WHERE id=1",
             [],
@@ -150,6 +162,7 @@ impl Store {
         if version != VERSION || id != key_id(&key) {
             return Err("database_key_mismatch");
         }
+        init_admin_schema(&mut conn)?;
         Ok(Self { conn, key, root })
     }
     pub fn public_key(&self) -> String {
@@ -332,6 +345,167 @@ impl Store {
         sql(tx.commit())?;
         Ok(token)
     }
+    /// Local developer authority: issue/rotate one scoped credential,
+    /// independent of any registered PC. Only a digest reaches SQLite.
+    pub fn issue_customer_admin(
+        &mut self,
+        customer: &str,
+        expires_at: i64,
+        at: i64,
+    ) -> Result<String> {
+        if expires_at <= at {
+            return Err("invalid_expiry");
+        }
+        let token = random_token()?;
+        let tx = sql(self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate))?;
+        check_clock(&tx, at)?;
+        require_active_customer(&tx, customer, at)?;
+        invalidate_admin_pending(&tx, customer)?;
+        sql(tx.execute("INSERT INTO customer_admins(customer,digest,expires_at) VALUES(?1,?2,?3)
+            ON CONFLICT(customer) DO UPDATE SET digest=excluded.digest,expires_at=excluded.expires_at",
+            params![customer, token_digest(&token)?, expires_at]))?;
+        sql(tx.execute(
+            "INSERT INTO events(at,customer,device,action) VALUES(?1,?2,NULL,'admin_issue')",
+            params![at, customer],
+        ))?;
+        sql(tx.commit())?;
+        Ok(token)
+    }
+    pub fn revoke_customer_admin(&mut self, customer: &str, at: i64) -> Result<()> {
+        let tx = sql(self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate))?;
+        check_clock(&tx, at)?;
+        if sql(tx.execute("DELETE FROM customer_admins WHERE customer=?1", [customer]))? != 1 {
+            return Err("admin_not_found");
+        }
+        invalidate_admin_pending(&tx, customer)?;
+        sql(tx.execute(
+            "INSERT INTO events(at,customer,device,action) VALUES(?1,?2,NULL,'admin_revoke')",
+            params![at, customer],
+        ))?;
+        sql(tx.commit())
+    }
+    /// Authenticate and select the company within the same transaction.
+    pub fn admin_devices(&mut self, credential: &str, at: i64) -> Result<Vec<DeviceSummary>> {
+        let tx = sql(self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate))?;
+        check_clock(&tx, at)?;
+        let customer = authenticated_customer(&tx, credential, at)?;
+        let devices = {
+            let mut stmt = sql(tx.prepare(
+                "SELECT id,active,created_at FROM devices WHERE customer=?1 ORDER BY created_at,id",
+            ))?;
+            let rows = sql(stmt.query_map([&customer], |r| {
+                Ok(DeviceSummary {
+                    device_id: r.get(0)?,
+                    active: r.get(1)?,
+                    created_at: r.get(2)?,
+                })
+            }))?;
+            sql(rows.collect::<rusqlite::Result<Vec<_>>>())?
+        };
+        sql(tx.commit())?;
+        Ok(devices)
+    }
+    /// Client generates and retains a random one-use registration token before
+    /// sending its digest. A lost reply may repeat the same digest and device,
+    /// without a new key, new revoke, or extension of the original expiry.
+    pub fn admin_replace_device(
+        &mut self,
+        credential: &str,
+        device: &str,
+        digest: &str,
+        at: i64,
+    ) -> Result<AdminReplacement> {
+        decode_exact(digest, 32)?;
+        let tx = sql(self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate))?;
+        check_clock(&tx, at)?;
+        let customer = authenticated_customer(&tx, credential, at)?;
+        if digest == token_digest(credential)? {
+            return Err("invalid_registration_digest");
+        }
+        let prior: Option<(String,i64,Option<String>)> = sql(tx.query_row(
+            "SELECT a.digest,k.expires_at,k.consumed_device FROM admin_replacements a JOIN registration_keys k ON k.digest=a.digest
+             WHERE a.customer=?1 AND a.device=?2", params![customer,device], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?))).optional())?;
+        let reissuing = if let Some((old_digest, expires_at, used)) = prior {
+            if old_digest == digest && expires_at > at {
+                sql(tx.commit())?;
+                return Ok(AdminReplacement { expires_at });
+            }
+            // Only an expired or invalidated and never-consumed replacement
+            // may be recovered. Never create a second PC from a used receipt.
+            if old_digest == digest || expires_at > at || used.is_some() {
+                return Err("replacement_already_requested");
+            }
+            true
+        } else {
+            if sql(tx.execute(
+                "UPDATE devices SET active=0 WHERE customer=?1 AND id=?2 AND active=1",
+                params![customer, device],
+            ))? != 1
+            {
+                return Err("device_not_found_or_inactive");
+            }
+            false
+        };
+        let admin_until: i64 = sql(tx.query_row(
+            "SELECT expires_at FROM customer_admins WHERE customer=?1",
+            [&customer],
+            |r| r.get(0),
+        ))?;
+        let base_until = enabled_base(&tx, &customer, at)?.ok_or("base_inactive")?;
+        let expires_at = at
+            .checked_add(REPLACEMENT_SECONDS)
+            .ok_or("invalid_clock")?
+            .min(admin_until)
+            .min(base_until);
+        let (slots,limit):(u32,u32)=sql(tx.query_row(
+            "SELECT (SELECT count(*) FROM devices WHERE customer=?1 AND active=1),pc_limit FROM customers WHERE id=?1",
+            [&customer], |r|Ok((r.get(0)?,r.get(1)?))))?;
+        let reserved:u32=sql(tx.query_row(
+            "SELECT count(*) FROM admin_replacements a JOIN registration_keys k ON k.digest=a.digest
+             WHERE a.customer=?1 AND k.consumed_device IS NULL AND k.expires_at>?2",
+             params![customer,at],|r|r.get(0)))?;
+        if slots.saturating_add(reserved) >= limit {
+            return Err("pc_limit");
+        }
+        sql(tx.execute(
+            "INSERT INTO registration_keys VALUES(?1,?2,?3,NULL)",
+            params![digest, customer, expires_at],
+        ))?;
+        if reissuing {
+            sql(tx.execute(
+                "UPDATE admin_replacements SET digest=?3 WHERE device=?1 AND customer=?2",
+                params![device, customer, digest],
+            ))?;
+        } else {
+            sql(tx.execute(
+                "INSERT INTO admin_replacements VALUES(?1,?2,?3)",
+                params![device, customer, digest],
+            ))?;
+        }
+        sql(tx.execute(
+            "INSERT INTO events(at,customer,device,action) VALUES(?1,?2,?3,?4)",
+            params![
+                at,
+                customer,
+                device,
+                if reissuing {
+                    "admin_reissue"
+                } else {
+                    "admin_replace"
+                }
+            ],
+        ))?;
+        sql(tx.commit())?;
+        Ok(AdminReplacement { expires_at })
+    }
     /// Snapshot authority DB and same signing key into a new protected
     /// directory. A restore is opening that complete, key-matched snapshot.
     /// Transfer/retirement of the old live host remains LIC-06.
@@ -466,6 +640,50 @@ impl Store {
         Ok(signed)
     }
 }
+fn require_active_customer(tx: &Transaction<'_>, customer: &str, at: i64) -> Result<()> {
+    let active: bool = sql(tx
+        .query_row(
+            "SELECT active FROM customers WHERE id=?1",
+            [customer],
+            |r| r.get(0),
+        )
+        .optional())?
+    .ok_or("customer_not_found")?;
+    if !active {
+        return Err("customer_inactive");
+    }
+    if enabled_base(tx, customer, at)?.is_none() {
+        return Err("base_inactive");
+    }
+    Ok(())
+}
+fn authenticated_customer(tx: &Transaction<'_>, credential: &str, at: i64) -> Result<String> {
+    let digest = token_digest(credential).map_err(|_| "invalid_admin_credential")?;
+    let customer: String = sql(tx
+        .query_row(
+            "SELECT customer FROM customer_admins WHERE digest=?1 AND expires_at>?2",
+            params![digest, at],
+            |r| r.get(0),
+        )
+        .optional())?
+    .ok_or("invalid_admin_credential")?;
+    require_active_customer(tx, &customer, at).map_err(|e| {
+        if e == "database_error" {
+            e
+        } else {
+            "invalid_admin_credential"
+        }
+    })?;
+    Ok(customer)
+}
+fn invalidate_admin_pending(tx: &Transaction<'_>, customer: &str) -> Result<()> {
+    sql(tx.execute(
+        "UPDATE registration_keys SET expires_at=0 WHERE consumed_device IS NULL AND digest IN
+         (SELECT digest FROM admin_replacements WHERE customer=?1)",
+        [customer],
+    ))?;
+    Ok(())
+}
 fn check_clock(tx: &Transaction<'_>, at: i64) -> Result<()> {
     if at <= 0 {
         return Err("invalid_clock");
@@ -528,7 +746,13 @@ fn register(tx: &Transaction<'_>, digest: &str, public_key: &str, at: i64) -> Re
         [&customer],
         |r| r.get(0),
     ))?;
-    if slots >= limit {
+    let reserved: u32 = sql(tx.query_row(
+        "SELECT count(*) FROM admin_replacements a JOIN registration_keys k ON k.digest=a.digest
+         WHERE a.customer=?1 AND a.digest<>?2 AND k.consumed_device IS NULL AND k.expires_at>?3",
+        params![customer, digest, at],
+        |r| r.get(0),
+    ))?;
+    if slots.saturating_add(reserved) >= limit {
         return Err("pc_limit");
     }
     let device = random_token()?;
