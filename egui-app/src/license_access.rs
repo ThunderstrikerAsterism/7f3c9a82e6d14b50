@@ -2,8 +2,8 @@
 //! Unconfigured builds retain the pre-license behavior until release approval.
 use std::{sync::{Arc, Mutex, OnceLock, atomic::{AtomicBool,Ordering}}, time::Instant};
 
-pub(crate) const DENIED: &str = "라이선스 인증이 필요합니다. 기존 정보 조회·백업·내보내기는 가능합니다.";
-pub(crate) const RESTART_REQUIRED: &str = "기존 데이터 이전을 완료하려면 별무리를 다시 실행해 주세요. 기존 정보 조회·백업·내보내기는 가능합니다.";
+pub(crate) const DENIED: &str = "라이선스 인증이 필요합니다. 기존 정보 조회, 백업, 내보내기는 가능합니다.";
+pub(crate) const RESTART_REQUIRED: &str = "기존 데이터 이전을 완료하려면 별무리를 다시 실행해 주세요. 기존 정보 조회, 백업, 내보내기는 가능합니다.";
 static STARTUP_MAINTENANCE_PENDING:AtomicBool=AtomicBool::new(false);
 // Set only during startup, before any business worker or editor exists.
 // A valid license does not authorize writes into a partially migrated DB.

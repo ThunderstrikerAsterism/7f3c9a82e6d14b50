@@ -392,7 +392,8 @@ impl Client {
         }
         effective
     }
-    pub(crate) fn status(&mut self) -> Status {
+    #[cfg(all(test, windows))]
+    fn status(&mut self) -> Status {
         self.status_at(wall_now())
     }
     fn status_at(&mut self, wall: i64) -> Status {
