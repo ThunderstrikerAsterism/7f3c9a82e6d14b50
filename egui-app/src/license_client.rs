@@ -49,6 +49,8 @@ impl Drop for Record {
 pub(crate) struct Trust {
     endpoint: url::Url,
     public_key: [u8; 32],
+    #[cfg(test)]
+    test_root: Option<reqwest::Certificate>,
 }
 impl Trust {
     pub(crate) fn new(endpoint: &str, public_key: [u8; 32]) -> Result<Self, &'static str> {
@@ -69,7 +71,28 @@ impl Trust {
         Ok(Self {
             endpoint: url,
             public_key,
+            #[cfg(test)]
+            test_root: None,
         })
+    }
+    fn http_client(&self) -> Result<reqwest::blocking::Client, &'static str> {
+        let builder = reqwest::blocking::Client::builder()
+            .connect_timeout(Duration::from_secs(4))
+            .timeout(Duration::from_secs(10))
+            .redirect(reqwest::redirect::Policy::none());
+        #[cfg(test)]
+        let builder = {
+            let builder = if matches!(self.endpoint.host_str(), Some("127.0.0.1" | "localhost")) {
+                builder.no_proxy()
+            } else {
+                builder
+            };
+            match &self.test_root {
+                Some(root) => builder.add_root_certificate(root.clone()),
+                None => builder,
+            }
+        };
+        builder.build().map_err(|_| "network_unavailable")
     }
 }
 
@@ -455,12 +478,7 @@ impl Client {
             .transpose()?
             .unwrap_or_default();
         let public_key = wire::encode(self.key.public_key().as_ref());
-        let http = reqwest::blocking::Client::builder()
-            .connect_timeout(Duration::from_secs(4))
-            .timeout(Duration::from_secs(10))
-            .redirect(reqwest::redirect::Policy::none())
-            .build()
-            .map_err(|_| "network_unavailable")?;
+        let http = self.trust.http_client()?;
         let challenge: wire::ChallengeResponse = post(
             &http,
             &self.trust,
@@ -597,11 +615,7 @@ enum AdminResult {
     Receipt(Vec<AdminDeviceSummary>, Option<i64>),
 }
 fn admin_exchange(trust: &Trust, credential: &str, command: AdminCommand) -> Result<AdminResult, &'static str> {
-    let http = reqwest::blocking::Client::builder()
-        .connect_timeout(Duration::from_secs(4))
-        .timeout(Duration::from_secs(10))
-        .redirect(reqwest::redirect::Policy::none())
-        .build().map_err(|_| "network_unavailable")?;
+    let http = trust.http_client()?;
     let list = || admin_post::<Vec<AdminDeviceSummary>>(&http, trust, credential, "v1/customer-admin/devices", None);
     match command {
         AdminCommand::List => Ok(AdminResult::Devices(list()?)),
@@ -796,7 +810,7 @@ impl AdminPanel {
                                 }
                                 ctx.request_repaint_after(Duration::from_secs(1));
                             } else {
-                                ui.label(crate::typography::body("등록키가 만료되었습니다. PC 목록을 다시 확인하세요."));
+                                crate::popup::modal_labeled_row(ui,"등록키",|row| { row.label(crate::typography::body("만료 (PC 목록 재확인)")); });
                             }
                         }
                     }
@@ -1253,6 +1267,80 @@ mod tests {
             self.stop();
         }
     }
+    #[test]
+    #[ignore = "requires synthetic loopback server and Python/OpenSSL TLS fixture; explicitly executed by Native CI"]
+    fn license_client_https_validates_root_host_and_rejects_redirect() {
+        use std::{io::{BufRead, BufReader}, process::{Command, Stdio}};
+        use std::os::windows::process::CommandExt;
+        struct Proxy(std::process::Child);
+        impl Drop for Proxy {
+            fn drop(&mut self) {
+                let _ = self.0.kill();
+                let _ = self.0.wait();
+            }
+        }
+        let f = Fixture::new();
+        let server = Server::start(&f.0.join("server"));
+        let tls_dir = f.0.join("tls");
+        fs::create_dir(&tls_dir).unwrap();
+        let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/license_https_fixture.py");
+        let openssl = std::env::var_os("ASTERISM_LICENSE_TEST_OPENSSL")
+            .expect("explicit test OpenSSL executable required");
+        let mut proxy = Proxy(Command::new("python")
+            .arg(script).arg(openssl).arg(&tls_dir)
+            .arg(server.endpoint.as_str())
+            .creation_flags(0x08000000).stdout(Stdio::piped()).stderr(Stdio::null())
+            .spawn().unwrap());
+        let stdout = proxy.0.stdout.take().unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let reader = std::thread::spawn(move || {
+            let mut line = String::new();
+            let _ = BufReader::new(stdout).read_line(&mut line);
+            let _ = tx.send(line);
+        });
+        let line = rx.recv_timeout(Duration::from_secs(30)).expect("TLS fixture startup timed out");
+        reader.join().unwrap();
+        let ports: Vec<u16> = line.split_whitespace().map(|v| v.parse().unwrap()).collect();
+        assert_eq!(ports.len(), 2);
+        let root = reqwest::Certificate::from_pem(&fs::read(tls_dir.join("ca.pem")).unwrap()).unwrap();
+        let trust = |host: &str, port: u16, add_root: bool| {
+            let mut t = Trust::new(&format!("https://{host}:{port}/"), server.key).unwrap();
+            if add_root { t.test_root = Some(root.clone()); }
+            t
+        };
+        let dir = f.0.join("client");
+        let admin = Zeroizing::new(Server::call(&server.executable, &server.root,
+            &["issue-customer-admin", "qa-client", &(wall_now() + 3600).to_string()]));
+        for (t, expected) in [
+            (trust("127.0.0.1", ports[0], false), "network_unavailable"),
+            (trust("localhost", ports[0], true), "network_unavailable"),
+            (trust("127.0.0.1", ports[1], true), "server_rejected"),
+        ] {
+            let mut client = Client::open(&dir, t.clone()).unwrap();
+            assert_eq!(client.register(&server.token), Err(expected));
+            assert_eq!(client.status(), Status::NotRegistered);
+            assert!(matches!(admin_exchange(&t, &admin, AdminCommand::List), Err(e) if e == expected));
+        }
+        let t = trust("127.0.0.1", ports[0], true);
+        let mut client = Client::open(&dir, t.clone()).unwrap();
+        client.register(&server.token).unwrap();
+        let device = client.grant.as_ref().unwrap().device_id.clone();
+        assert_eq!(client.status(), Status::Valid);
+        assert!(matches!(admin_exchange(&t, &admin, AdminCommand::List),
+            Ok(AdminResult::Devices(rows)) if rows.len() == 1 && rows[0].device_id == device));
+        drop(client);
+        let mut client = Client::open(&dir, t).unwrap();
+        assert_eq!(client.status(), Status::Valid);
+        client.renew().unwrap();
+        assert_eq!(client.grant.as_ref().unwrap().device_id, device);
+        server.revoke(&device);
+        client.renew().unwrap();
+        assert_eq!(client.status(), Status::Denied);
+        drop(client);
+        let mut client = Client::open(&dir, trust("127.0.0.1", ports[0], true)).unwrap();
+        assert_eq!(client.status(), Status::Denied);
+    }
+
     #[test]
     #[ignore = "requires separately built synthetic loopback server; explicitly executed by Native CI"]
     fn license_client_real_http_dpapi_reopen_expiry_and_denial() {

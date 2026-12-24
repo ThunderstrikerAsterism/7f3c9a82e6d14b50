@@ -186,7 +186,11 @@ jobs:
         run: |
           $serverRoot = "${{ env.LCI_LICENSE_TARGET || format('{0}/crates/asterism-license-server/target', github.workspace) }}"
           $env:ASTERISM_LICENSE_TEST_SERVER = (Resolve-Path (Join-Path $serverRoot 'debug/asterism-license-server.exe')).Path
-          $output = cargo test --locked --manifest-path egui-app/Cargo.toml --bin bando-hub-egui license_client::tests -- --nocapture 2>&1 | Out-String
+          $gitRoot = Split-Path (Split-Path (Get-Command git.exe).Source -Parent) -Parent
+          $env:ASTERISM_LICENSE_TEST_OPENSSL = (Resolve-Path (Join-Path $gitRoot 'usr/bin/openssl.exe')).Path
+          python --version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $output = cargo test --locked --manifest-path egui-app/Cargo.toml --bin bando-hub-egui license_client::tests -- --include-ignored --test-threads=1 --nocapture 2>&1 | Out-String
           $code = $LASTEXITCODE
           Write-Host $output
           if ($code -ne 0) { exit $code }
@@ -194,12 +198,9 @@ jobs:
               $output -notmatch 'test license_client::tests::license_client_unconfigured_panel_stays_disabled \.\.\. ok') {
             throw 'License client local policy evidence missing.'
           }
-          $output = cargo test --locked --manifest-path egui-app/Cargo.toml --bin bando-hub-egui license_client_real_http_dpapi_reopen_expiry_and_denial -- --ignored --nocapture 2>&1 | Out-String
-          $code = $LASTEXITCODE
-          Write-Host $output
-          if ($code -ne 0) { exit $code }
-          if ($output -notmatch 'test license_client::tests::license_client_real_http_dpapi_reopen_expiry_and_denial \.\.\. ok') {
-            throw 'Actual license client loopback evidence missing.'
+          if ($output -notmatch 'test license_client::tests::license_client_real_http_dpapi_reopen_expiry_and_denial \.\.\. ok' -or
+              $output -notmatch 'test license_client::tests::license_client_https_validates_root_host_and_rejects_redirect \.\.\. ok') {
+            throw 'Actual license client HTTP/HTTPS loopback evidence missing.'
           }
       - name: Verify license business write admission (synthetic only)
         env:

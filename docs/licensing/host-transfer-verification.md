@@ -15,3 +15,27 @@
 - `host_cutover_preserves_pending_replacement_and_existing_devices`: 실제 별도 SQLite 권한 DB와 서로 다른 loopback HTTP 주소에서 두 고객 등록, A 교체를 예약한 뒤 기존 서버 중지 및 접속 거부, 기존 CLI backup에 사용되는 동일 Store::backup으로 snapshot, 동일 공개키로 새 서버 단독 시작. A 예약·만료시간 및 동일 digest 재응답 유지, A 구 장치 갱신 거부, B 기존 장치 동일 ID 갱신, 새 A 등록 후 재사용 거부, A 목록에 B 미노출 및 소비 상태 확인. 기존 서명 이용권 검증도 동일 공개키로 수행. 신규 1/1 및 전체 Windows lifecycle 12/12 + 보호 저장소 4/4 성공.
 - 이 검사는 실제 HTTP/SQLite 경로의 **로컬 호스트 전환**이며 외부 TLS/ngrok/서버 운영 이전이 아니다. 기존 운영 자료, 프로세스, 실제 키, 패키지 미변경.
 - 다음: 실제 인증서 검증을 유지하는 합성 HTTPS 시험(신뢰하지 않는 인증서/잘못된 호스트/redirect 거부 포함) 및 Windows 실제 설정 진입·제한 검증. 새 운영 provider/공개 터널/인증 정책 변경 없이 진행한다.
+
+## LIC-06/r02 - 2026-12-25 05:54 KST, synthetic HTTPS
+
+- Existing native register/renew and customer-admin requests use one unchanged
+  production transport policy: TLS verification, 4-second connect and
+  10-second request timeout, no redirects. Only the test build can add a
+  generated test CA and avoid proxies for loopback. No trust-store or
+  production build configuration was changed.
+- The Python standard-library fixture binds two ephemeral 127.0.0.1 HTTPS
+  listeners; OpenSSL creates a short-lived CA and IP-SAN leaf in the synthetic
+  temp fixture. One listener forwards only the four approved HTTP API paths to
+  the actual synthetic standalone authority; the other issues 307 to its
+  local HTTP address. No logs of keys or bodies, no real endpoints.
+- Windows native regression: untrusted CA rejected, trusted CA with wrong
+  hostname rejected, HTTPS redirect rejected for both registration and
+  customer-admin inventory. Correct trusted localhost IP: registration,
+  one scoped device listed, restart/reopen, same device renewal, authority
+  revoke, signed denial and reopened denial. Existing token remained usable
+  after all three rejected attempts; no duplicate enrollment.
+- Local license_client tests 4/4 incl. new HTTPS and existing actual HTTP/DPAPI
+  UI scenario. Native CI now explicitly demands the new HTTPS evidence in the
+  same test invocation. No new Rust dependencies, source or system trust
+  changes. Public ngrok, physical Windows UI, real external TLS and live
+  host migration remain unverified; LIC-07 and operational activation pending.
