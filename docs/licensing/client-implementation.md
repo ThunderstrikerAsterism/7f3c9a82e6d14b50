@@ -1,4 +1,4 @@
-# LIC-03 장치 등록 및 인증 클라이언트 (검증 중)
+# LIC-03 장치 등록 및 인증 클라이언트 (검증 완료 (합성 환경 및 정확한 CI))
 
 - 승인된 정책: 업무추적표 LP-01~08, LT-01~05. 이 단계는 라이선스 상태를 계산할 뿐 ERP 쓰기 제한/배포를 활성화하지 않는다.
 - 별무리 앱의 독립 Windows DPAPI 사용자 계정 보호 저장소에 Ed25519 장치 키와 서버의 서명된 이용권을 저장한다. 키 파일이 복사돼도 다른 Windows 계정·일반적인 다른 PC에서는 DPAPI 복호화 불가. 동일 사용자 권한, 관리자, 전체 시스템 이미지 복구 및 프로필 복제에 대한 완전한 변조 저항성을 보장하지 않는다. TPM/서버 권한 정책은 별도 검토.
@@ -18,3 +18,8 @@
 ## 01:45 KST 1차 CI 및 UI 공통규격 보완
 - 588e9b2fb487cd4427f041af5b0596bceaeb94d8: 인증 세 검사 실제 성공, Native SQLite 843/843(6 제외), server/client RustSec 및 gitleaks 통과. Native CI 전체는 UI 신규 장문/직접 배치 8건으로 실패. 기존 OCR Python 보안 문제 별도.
 - CI 검사/예외는 수정하지 않고 공통 팝업 행과 상태값만 사용하도록 UI를 변경. 등록/인증 요청 중/실패 각 상태에서 1080p 렌더 등록 버튼 사각형 위치 불변 확인. 로컬 인증 3/3, shared UI 0 failures(기존 advisory 2), state layout 신규 후보 0, middle dot 0. 정확한 후속 커밋 CI 재검증 필요.
+
+## 02:07 KST exact CI 검증 완료
+- c128956e6dc927d5394397c2908a7462fffef6af: Native CI [51385715959](https://github.com/ThunderstrikerAsterism/7f3c9a82e6d14b50/actions/runs/51385715959) 실행 대상 12개 job 통과, 배포 job 미실행. compile job 158766858238에서 인증 관련 3/3 실제 실행 성공, SQLite 843 통과(6 제외), layout gate 158766850649 통과.
+- RustSec [51385715563](https://github.com/ThunderstrikerAsterism/7f3c9a82e6d14b50/actions/runs/51385715563) Rust 대상 4개 통과, gitleaks [51385715535](https://github.com/ThunderstrikerAsterism/7f3c9a82e6d14b50/actions/runs/51385715535) 통과. 별도 기존 OCR Python Pillow CVE-2026-137940는 배포 전 해결 필요; 면제하지 않음.
+- 실제 운영 인증서·ERP DB·반도 배포 제한·실제 PC 부품 교체와 물리 화면 검증 미실시. LIC-03 synthetic 계약 및 정확 소스 CI 완료; LIC-04는 별도 실제 업무 경계 검증.
