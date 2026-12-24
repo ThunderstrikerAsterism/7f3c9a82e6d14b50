@@ -11,6 +11,10 @@ use std::path::PathBuf;
 
 #[path="test_workspace_init.rs"]
 mod test_workspace_init;
+#[cfg(test)]
+pub(crate) fn initialize_synthetic_review_db(path:&std::path::Path)->Result<(),String>{
+    test_workspace_init::initialize_new(path)
+}
 #[cfg(windows)]
 #[path="first_install.rs"]
 mod first_install;

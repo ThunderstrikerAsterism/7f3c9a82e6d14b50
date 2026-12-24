@@ -1486,6 +1486,204 @@ mod tests {
         assert!(fixture.execute(ReadOperation::ManualClassification,payload).is_err());
     }
     #[test]
+    fn client_match_review_conflict_click_reprices_and_reopens(){
+        // The native gateway uses process-wide isolated DB binding. No live
+        // database or KakaoTalk session is required for two explicit raw senders.
+        const CHILD:&str="ASTERISM_SYNTHETIC_CLIENT_CONFLICT_CHILD";
+        if std::env::var_os(CHILD).is_none(){
+            let root=std::env::temp_dir().join(format!("asterism-client-conflict-{}",uuid::Uuid::new_v4()));
+            std::fs::create_dir(&root).unwrap();
+            let mut child=std::process::Command::new(std::env::current_exe().unwrap());
+            child.args(["--exact","review_panel::tests::client_match_review_conflict_click_reprices_and_reopens","--nocapture"])
+                .env(CHILD,&root).env("LOCALAPPDATA",&root).env("APPDATA",&root).env("HOME",&root);
+            for (name,_) in std::env::vars_os(){
+                let key=name.to_string_lossy().to_ascii_uppercase();
+                if key.starts_with("BANDO_EGUI_")||key.starts_with("BANDO_HUB_"){child.env_remove(name);}
+            }
+            let result=child.output().unwrap();
+            let _=std::fs::remove_dir_all(&root);
+            assert!(result.status.success(),"{}\n{}",String::from_utf8_lossy(&result.stdout),String::from_utf8_lossy(&result.stderr));
+            assert!(String::from_utf8_lossy(&result.stdout).contains("CLIENT_CONFLICT_REVIEW_ROUNDTRIP_OK"));
+            return;
+        }
+        use crate::gateway::LocalGateway;
+        use std::time::{Duration,Instant};
+        let root=std::path::PathBuf::from(std::env::var_os(CHILD).unwrap());
+        let db=root.join("synthetic.sqlite");
+        crate::business_state::initialize_synthetic_review_db(&db).unwrap();
+        std::env::set_var("BANDO_EGUI_BUSINESS_DB",&db);
+        let gateway:Arc<dyn BandoGateway>=Arc::new(LocalGateway);
+        let raw="발주처: 가상알파상사\n주문처: 가상베타상사\n수취인: 김가상\n주소: 서울특별시 마포구 월드컵로 20\n010-1234-5678\nGT-98765 2개";
+        let a="client-qa-alpha";let b="client-qa-beta";
+        for (id,name,tier) in [(a,"가상알파상사","wholesale"),(b,"가상베타상사","retail")]{
+            gateway.mutate_client_master(Value::Null,"upsert_client",json!({
+                "id":id,"name":name,"shortNames":"","identifiers":"","address":"서울특별시 마포구 월드컵로 20",
+                "phone":"02-0000-0000","mobile":"","tier":tier,"payment":"PREPAID",
+                "preferredAccountId":null,"shippingFeeExcluded":false,"defaultApplyVat":false,
+                "active":true,"contact":"","overrides":{}
+            })).unwrap();
+        }
+        let before=gateway.load_business_state().unwrap();
+        let settings=&before["settings"];
+        let sender=json!({"id":"sender:qa","name":"합성 송하인","active":true,"address":"서울특별시 마포구 월드컵로 20","phone":"02-0000-0000"});
+        let account=json!({"id":"account:qa","bank":"가상은행","holder":"가상 계좌","number":"123-456"});
+        let business=json!({"id":"business:qa","name":"합성 사업자","active":true});
+        let mut channel=json!({"id":"channel:qa","name":"합성 판매경로","platform":"발주서 접수",
+            "businessId":"business:qa","active":false,"accountId":"account:qa",
+            "showInReception":true,"defaultDispatchLocationId":"FACTORY","senderId":"sender:qa",
+            "policy":{"version":2,"transactionType":"B2B","fulfillmentMethod":"PARCEL",
+                "pricing":"CLIENT_TIER","sender":"REGISTERED_SENDER","freight":"DELIVERY_GROUP",
+                "vat":{"enabled":false,"rateBps":1000}}});
+        gateway.patch_settings(json!({"accounts":[account],"senderProfiles":[sender],"businessProfiles":[business],
+            "salesChannels":[channel],"dispatchLocations":[
+                {"id":"STORE","name":"매장","active":true,"mode":"DIRECT","fulfillmentMethods":["PARCEL"]},
+                {"id":"FACTORY","name":"공장","active":true,"mode":"REQUEST","fulfillmentMethods":["PARCEL"]}]}),
+            json!({"accounts":settings["accounts"],"senderProfiles":settings["senderProfiles"],
+                "businessProfiles":settings["businessProfiles"],"salesChannels":settings["salesChannels"],
+                "dispatchLocations":settings["dispatchLocations"]})).unwrap();
+        channel["active"]=json!(true);
+        let before=gateway.load_business_state().unwrap();
+        gateway.patch_settings(json!({"salesChannels":[channel]}),
+            json!({"salesChannels":before["settings"]["salesChannels"]})).unwrap();
+        let state=gateway.load_business_state().unwrap();
+        let at=chrono::Utc::now().to_rfc3339();
+        gateway.mutate_product(state["revision"].as_u64().unwrap(),"upsert_product",json!({"expectedEntity":null,
+            "product":{"id":"","code":"GT-98765","name":"GT-98765 / 합성 기타 스탠드","subtitle":"","category":"",
+                "categories":[],"catalog":"BANDOSTAND","origin":"FACTORY","defaultColor":"","active":true,
+                "saleStatus":"판매중","saleUnit":true,"colorStatus":"NOT_REQUIRED","createdAt":at,"updatedAt":at,
+                "variants":[{"id":"","color":"","option":"","wholesale":1000,"semi":1500,"retail":3000,"url":"","source":"MANUAL"}]}})).unwrap();
+        let state=gateway.load_business_state().unwrap();
+        let rev=state["revision"].as_u64().unwrap();
+        let mut analysis=crate::reception_service::analyze_raw(gateway.as_ref(),raw,json!([]),None,None,"DEALER").unwrap();
+        assert_eq!(analysis.client_match["source"],"CONFLICT");
+        assert!(analysis.client_match["clientId"].is_null());
+        assert_eq!(analysis.client_candidates.len(),2);
+        let single=raw.replace("주문처: 가상베타상사\n","");
+        let unambiguous=crate::reception_service::analyze_raw(gateway.as_ref(),&single,json!([]),None,None,"DEALER").unwrap();
+        assert_eq!(unambiguous.client_match["source"],"RAW_EXPLICIT");
+        assert_eq!(unambiguous.client_match["clientId"],a);
+        let evidence=analysis.source_recognition.clone().unwrap_or_else(||analysis.recognition.clone());
+        let id="client-conflict-qa-draft";
+        analysis.scope_display(id,raw).unwrap();
+        let draft=WorkingReception{
+            id:id.into(),raw:raw.into(),order_type:"DEALER".into(),
+            source_input_method:Some("TEXT_PASTE".into()),last_input_method:Some("TEXT_PASTE".into()),
+            analysis_raw:Some(raw.into()),analysis_evidence:Some(evidence.clone()),
+            analysis_view:Some(analysis.cached_view()),client_match:Some(analysis.client_match.clone()),
+            chat_handle:None,chat_title:None,client_id:None,client_selection:None,
+            business_id:Some("business:qa".into()),sales_channel_id:Some("channel:qa".into()),pricing_preview:None,
+            working_version:None,working_synced:false,manual_model:None,folder_image_key:None,edit_history:vec![],
+        };
+        let mut other=draft.clone();other.id="other-qa-order".into();other.raw="다른 주문".into();
+        other.analysis_raw=None;other.analysis_evidence=None;other.analysis_view=None;other.client_match=None;
+        let mut stored=gateway.load_working_source().unwrap();
+        stored.raw=raw.into();stored.order_type="DEALER".into();stored.active_id=Some(id.into());
+        stored.drafts=vec![draft.clone(),other.clone()];
+        stored.revision=gateway.save_working_source(&stored).unwrap();
+        let ctx=crate::ui_test_support::test_context();
+        let mut app=crate::BandoEgui::default();
+        app.gateway=Arc::clone(&gateway);
+        app.page=crate::Page::Reception;
+        app.active_id=Some(id.into());app.raw_source=raw.into();app.order_type=crate::OrderType::Dealer;
+        app.drafts=stored.drafts.clone();app.analysis=Some(analysis);
+        app.client_names.insert(a.into(),"가상알파상사".into());
+        app.client_names.insert(b.into(),"가상베타상사".into());
+        app.reception_metadata_revision=Some(rev);
+        app.source_autosave=Some(crate::source_autosave::SourceAutosave::new(Arc::clone(&gateway),stored,ctx.clone()));
+        let refresh=|app:&mut crate::BandoEgui|{
+            let deadline=Instant::now()+Duration::from_secs(8);
+            while Instant::now()<deadline{
+                app.review_panel.refresh(&ctx,Arc::clone(&app.gateway),Some(&app.drafts[0]),app.analysis.as_ref(),Some(rev));
+                if app.review_panel.ready_for(&app.drafts[0],app.analysis.as_ref().unwrap()){return;}
+                assert!(!app.review_panel.refresh_failed(),"native review projection failed");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            panic!("review projection did not complete");
+        };
+        refresh(&mut app);
+        let paint=|app:&crate::BandoEgui,events,selected:&mut Option<Action>|ctx.run(egui::RawInput{
+            screen_rect:Some(egui::Rect::from_min_size(egui::Pos2::ZERO,egui::vec2(1920.0,1080.0))),
+            events,..Default::default()
+        },|ctx|{egui::CentralPanel::default().show(ctx,|ui|{
+            *selected=app.review_panel.show_with_client_actions(ui,app.analysis.as_ref().unwrap(),0,true,true,None,false);
+        });});
+        let click=|app:&crate::BandoEgui,label:&str|{
+            let mut selected=None;
+            let output=paint(app,vec![],&mut selected);
+            assert_eq!(crate::ui_test_support::painted_text_rects(&output,"거래처 정보 불일치").len(),1);
+            assert!(crate::ui_test_support::painted_text_rects(&output,"거래처 미확정").is_empty());
+            assert!(crate::ui_test_support::painted_text_rects(&output,"현재 거래처 승인").is_empty());
+            let buttons=crate::ui_test_support::painted_text_rects(&output,label);
+            assert_eq!(buttons.len(),1,"visible button {label}");
+            let pos=buttons[0].0.center();
+            let pointer=|pressed|egui::Event::PointerButton{pos,button:egui::PointerButton::Primary,
+                pressed,modifiers:egui::Modifiers::NONE};
+            let _=paint(app,vec![egui::Event::PointerMoved(pos),pointer(true)],&mut selected);
+            let _=paint(app,vec![pointer(false)],&mut selected);
+            selected.expect("button action")
+        };
+        // Both real raw candidates lead to their precise IDs; arbitrary
+        // unlisted IDs and stale review actions cannot start native pricing.
+        let stale=click(&app,"가상베타상사");
+        assert!(matches!(&stale,Action::ChooseClient(value) if value==b));
+        app.active_id=Some(other.id.clone());
+        app.handle_review_action(stale,&ctx);
+        assert!(app.client_change.is_none());
+        assert!(app.drafts[1].client_id.is_none());
+        app.active_id=Some(id.into());
+        app.handle_review_action(Action::ChooseClient("missing-client".into()),&ctx);
+        assert!(app.client_change.is_none());
+        assert!(app.drafts[0].client_id.is_none());
+        let choose=click(&app,"거래처 선택");
+        assert!(matches!(&choose,Action::Navigate{kind,recipient_id,..} if kind=="CLIENT_MATCH_CONFLICT"&&recipient_id.is_empty()));
+        app.handle_review_action(choose,&ctx);
+        assert!(app.client_chooser.is_some());
+        app.client_chooser=None; // leave chooser without selecting a client
+        assert!(app.drafts[0].client_id.is_none());
+        let alternate=crate::native_order_change::prepare(gateway.as_ref(),&draft,b).unwrap();
+        let alt=alternate.pricing_preview.unwrap();
+        assert_eq!(alt["linePrices"][0]["unitPrice"],3000);
+        let choose=click(&app,"가상알파상사");
+        assert!(matches!(&choose,Action::ChooseClient(value) if value==a));
+        app.handle_review_action(choose,&ctx);
+        assert!(app.client_change.is_some());
+        let deadline=Instant::now()+Duration::from_secs(8);
+        while app.client_change.is_some()&&Instant::now()<deadline{
+            app.poll_client_change(&ctx);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(app.client_change.is_none());
+        assert_eq!(app.drafts[0].client_id.as_deref(),Some(a),"{:?}",app.source_save_error);
+        assert_eq!(app.drafts[0].client_selection.as_deref(),Some("MANUAL"));
+        let quote=app.drafts[0].pricing_preview.as_ref().unwrap();
+        assert_eq!(quote["linePrices"][0]["unitPrice"],1000);
+        assert_eq!(quote["linePrices"][0]["quantity"],2);
+        refresh(&mut app);
+        let output=paint(&app,vec![],&mut None);
+        assert!(crate::ui_test_support::painted_text_rects(&output,"거래처 정보 불일치").is_empty());
+        assert!(crate::ui_test_support::painted_text_rects(&output,"거래처 미확정").is_empty());
+        let deadline=Instant::now()+Duration::from_secs(8);
+        while app.remote_recheck.is_some()&&Instant::now()<deadline{
+            app.poll_remote_recheck(&ctx);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        drop(app.source_autosave.take());
+        let saved=gateway.load_working_source().unwrap();
+        assert_eq!(saved.drafts[0].client_id.as_deref(),Some(a));
+        assert_eq!(saved.drafts[0].client_selection.as_deref(),Some("MANUAL"));
+        assert_eq!(saved.drafts[0].pricing_preview.as_ref().unwrap()["linePrices"][0]["unitPrice"],1000);
+        assert_eq!(saved.drafts[0].analysis_evidence.as_ref(),Some(&evidence));
+        assert_eq!(saved.drafts[1].raw,other.raw);
+        assert!(saved.drafts[1].client_id.is_none());
+        assert_eq!(gateway.load_business_state().unwrap(),state,"review edits are not confirmed orders");
+        app.drafts=saved.drafts;app.analysis=ReceptionAnalysis::from_working_source(&app.drafts[0]);
+        refresh(&mut app);
+        let output=paint(&app,vec![],&mut None);
+        assert!(crate::ui_test_support::painted_text_rects(&output,"거래처 정보 불일치").is_empty());
+        println!("CLIENT_CONFLICT_REVIEW_ROUNDTRIP_OK");
+    }
+
+    #[test]
     fn review_quantity_and_model_actions_share_one_row_below_guidance(){
         let analysis=ReceptionAnalysis{
             recognition:json!({"recipients":[{"id":"r","name":"검증 수취인",
@@ -1527,6 +1725,173 @@ mod tests {
             }
             assert!(crate::ui_test_support::painted_text_rects(&output,MODEL_RESOLUTION_GUIDANCE).is_empty());
         }
+    }
+
+    #[test]
+    fn missing_quantity_review_raw_click_approve_cancel_and_correct(){
+        const CHILD:&str="ASTERISM_SYNTHETIC_QUANTITY_REVIEW_CHILD";
+        if std::env::var_os(CHILD).is_none(){
+            let root=std::env::temp_dir().join(format!("asterism-quantity-review-{}",uuid::Uuid::new_v4()));
+            std::fs::create_dir(&root).unwrap();
+            let result=std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact","review_panel::tests::missing_quantity_review_raw_click_approve_cancel_and_correct","--nocapture"])
+                .env(CHILD,"1").env("LOCALAPPDATA",&root).env("APPDATA",&root).env("HOME",&root)
+                .env_remove("BANDO_EGUI_BUSINESS_DB").env_remove("BANDO_EGUI_CLIENT_INDEX")
+                .env_remove("BANDO_EGUI_DEVELOPER_TEST").env("BANDO_HUB_GATEWAY","local")
+                .output().unwrap();
+            let _=std::fs::remove_dir_all(&root);
+            assert!(result.status.success(),"{}\n{}",String::from_utf8_lossy(&result.stdout),String::from_utf8_lossy(&result.stderr));
+            assert!(String::from_utf8_lossy(&result.stdout).contains("QUANTITY_REVIEW_ROUNDTRIP_OK"));
+            return;
+        }
+        struct Catalog(Value);
+        impl BandoGateway for Catalog{
+            fn load_catalog(&self)->Result<Value,String>{Ok(self.0.clone())}
+            fn load_business_state(&self)->Result<Value,String>{Ok(self.0.clone())}
+            fn load_working_source(&self)->Result<crate::preview_store::WorkingSource,String>{
+                crate::gateway::LocalGateway.load_working_source()
+            }
+            fn save_working_source(&self,source:&crate::preview_store::WorkingSource)->Result<u64,String>{
+                crate::gateway::LocalGateway.save_working_source(source)
+            }
+            fn execute(&self,op:ReadOperation,payload:Value)->Result<Value,String>{
+                crate::gateway::LocalGateway.execute(op,payload)
+            }
+        }
+        let gateway=Catalog(json!({"products":[
+            {"id":"pgt","code":"GT-1","name":"GT-1 / 기타 스탠드","category":"기타",
+             "origin":"FACTORY","active":true,"variants":[{"id":"vgt","color":"Black"}]}
+        ],"aliases":[],"clients":[]}));
+        let raw="수취인: 김가상\n주소: 서울특별시 마포구 월드컵로 20\n010-1234-5678\nGT-1 블랙";
+        let analyze=|text:&str|crate::reception_service::analyze_raw(&gateway,text,json!([]),None,None,"AGENCY").unwrap();
+        let mut analysis=analyze(raw);
+        let mut source=WorkingReception{
+            id:"quantity-review-draft".into(),raw:raw.into(),order_type:"AGENCY".into(),
+            source_input_method:None,last_input_method:None,analysis_raw:Some(raw.into()),
+            analysis_evidence:Some(analysis.recognition.clone()),analysis_view:None,
+            client_match:Some(analysis.client_match.clone()),chat_handle:None,chat_title:None,client_id:None,client_selection:None,
+            business_id:None,sales_channel_id:None,pricing_preview:None,working_version:None,
+            working_synced:false,manual_model:None,folder_image_key:None,edit_history:Vec::new()
+        };
+        let native=|source:&WorkingReception|manual_workspace::native_order(&gateway,source,
+            manual_workspace::current_recognition(source).unwrap()).unwrap();
+        let project=|order:&Value|gateway.execute(ReadOperation::OrderIssuesWithActions,
+            json!({"order":order,"state":gateway.0})).unwrap()["issues"].as_array().unwrap().clone();
+        let missing=|order:&Value|project(order).into_iter().find(|i|i["kind"]=="QUANTITY_MISSING");
+        let request_text=|order:&Value|gateway.execute(ReadOperation::RenderAutomaticRequest,
+            json!({"settings":{},"order":order,"step":0,"issues":project(order)}))
+            .unwrap()["requestText"].as_str().unwrap().to_owned();
+        let mut order=native(&source);
+        let rid=text(&order["recipients"][0],"id").to_owned();
+        let iid=text(&order["recipients"][0]["items"][0],"id").to_owned();
+        assert_eq!(order["recipients"][0]["items"][0]["productId"],"pgt");
+        assert!(order["recipients"][0]["items"][0]["quantity"].is_null());
+        let issue=missing(&order).expect("raw missing quantity creates actual review");
+        assert_eq!(issue["severity"],"ACTION");
+        assert_eq!(issue["canApproveOne"],true,"synthetic item: {}",order["recipients"][0]["items"][0]);
+        assert_eq!(issue["recipientId"],rid);
+        assert_eq!(issue["itemId"],iid);
+        assert!(request_text(&order).contains("수량을 확인 부탁드립니다."));
+        let complete=analyze(&format!("{raw} 3개"));
+        let mut normal=source.clone();
+        normal.raw=format!("{raw} 3개");
+        normal.analysis_raw=Some(normal.raw.clone());
+        normal.analysis_evidence=Some(complete.recognition);
+        normal.client_match=Some(complete.client_match);
+        assert!(missing(&native(&normal)).is_none(),"explicit quantity must not warn");
+        analysis.recognition=order.clone();
+
+        let click=|issue:&Value,analysis:&ReceptionAnalysis,label:&str|{
+            let ctx=crate::ui_test_support::test_context();
+            let mut action=None;
+            let mut paint=|events|ctx.run(egui::RawInput{
+                screen_rect:Some(egui::Rect::from_min_size(egui::Pos2::ZERO,egui::vec2(1920.0,1080.0))),
+                events,..Default::default()
+            },|ctx|{egui::CentralPanel::default().show(ctx,|ui|{
+                issue_card(ui,issue,analysis,true,true,&mut action);
+            });});
+            let shown=paint(vec![]);
+            if issue["kind"]=="QUANTITY_MISSING"{
+                let heading=if issue["resolution"]=="PROVISIONALLY_APPROVED"{"상품 수량 잠정 적용"}else{"상품 수량 누락"};
+                assert_eq!(crate::ui_test_support::painted_text_rects(&shown,heading).len(),1);
+            }
+            let rects=crate::ui_test_support::painted_text_rects(&shown,label);
+            assert_eq!(rects.len(),1,"{label}");
+            let pos=rects[0].0.center();
+            let pointer=|pressed|egui::Event::PointerButton{pos,button:egui::PointerButton::Primary,
+                pressed,modifiers:egui::Modifiers::NONE};
+            let _=paint(vec![egui::Event::PointerMoved(pos),pointer(true)]);
+            let _=paint(vec![pointer(false)]);
+            drop(paint);
+            action.expect("visible enabled review button")
+        };
+        let apply=|source:&mut WorkingReception,field:&str,value:Value|{
+            let event=manual_workspace::apply_inline(&gateway,source,&manual_workspace::InlineRequest{
+                recipient_id:rid.clone(),item_id:(!field.ends_with("CustomerInquiry")).then(||iid.clone()),field:field.into(),value}).unwrap();
+            let manual_workspace::Event::Applied{model,assignment_order,order,..}=event else{panic!("inline action")};
+            source.manual_model=Some(json!({"sourceRaw":source.raw,"orderType":source.order_type,
+                "clientId":source.client_id,"model":model,"assignmentOrder":assignment_order}));
+            order
+        };
+        assert!(matches!(click(&issue,&analysis,"수량 입력"),Action::Navigate{kind,recipient_id,item_id,..}
+            if kind=="QUANTITY_MISSING"&&recipient_id==rid&&item_id.as_deref()==Some(iid.as_str())));
+        let Action::CustomerInquiry{recipient_id,request,cancel:false}=click(&issue,&analysis,"거래처에 문의") else{panic!("inquiry action")};
+        assert_eq!(recipient_id,rid);
+        order=apply(&mut source,"requestCustomerInquiry",request);
+        let requested=missing(&order).unwrap();
+        assert_eq!(requested["canCancelInquiry"],true);
+        assert_eq!(requested["severity"],"ACTION");
+        assert!(request_text(&order).contains("수량을 확인 부탁드립니다."));
+        analysis.recognition=order.clone();
+        let Action::CustomerInquiry{recipient_id,request,cancel:true}=click(&requested,&analysis,"문의 취소") else{panic!("cancel inquiry action")};
+        assert_eq!(recipient_id,rid);
+        order=apply(&mut source,"cancelCustomerInquiry",request);
+        let issue=missing(&order).unwrap();
+        assert_eq!(issue["canRequestInquiry"],true);
+        assert_eq!(issue["canCancelInquiry"],false);
+        analysis.recognition=order.clone();
+        assert!(matches!(click(&issue,&analysis,"1개로 잠정 처리"),Action::ApproveOne{recipient_id,item_id}
+            if recipient_id==rid&&item_id==iid));
+        order=apply(&mut source,"approveOne",Value::Null);
+        assert_eq!(order["recipients"][0]["items"][0]["quantity"],1);
+        assert_eq!(order["recipients"][0]["items"][0]["quantityConfirmed"],false);
+        assert_eq!(order["recipients"][0]["items"][0]["quantityApproval"]["quantity"],1);
+        let mut stored=gateway.load_working_source().unwrap();
+        stored.active_id=Some(source.id.clone());
+        stored.raw=raw.into();stored.order_type="AGENCY".into();
+        normal.id="other-quantity-draft".into();
+        stored.drafts=vec![source.clone(),normal.clone()];
+        stored.revision=gateway.save_working_source(&stored).unwrap();
+        let mut reopened=gateway.load_working_source().unwrap();
+        assert_eq!(reopened.drafts[1].manual_model,normal.manual_model);
+        assert_eq!(reopened.drafts[1].raw,normal.raw);
+        source=reopened.drafts.remove(0);
+        order=native(&source);
+        let approved=missing(&order).expect("provisional review remains an informational fact");
+        assert_eq!(approved["severity"],"INFO");
+        assert_eq!(approved["resolution"],"PROVISIONALLY_APPROVED");
+        assert!(!request_text(&order).contains("수량을 확인 부탁드립니다."));
+        analysis.recognition=order.clone();
+        assert!(matches!(click(&approved,&analysis,"수량 수정"),Action::Navigate{recipient_id,item_id,..}
+            if recipient_id==rid&&item_id.as_deref()==Some(iid.as_str())));
+        assert!(matches!(click(&approved,&analysis,"잠정 처리 취소"),Action::CancelApproval{recipient_id,item_id}
+            if recipient_id==rid&&item_id==iid));
+        order=apply(&mut source,"cancelApproval",Value::Null);
+        assert!(order["recipients"][0]["items"][0]["quantityApproval"].is_null());
+        let unresolved=project(&order).into_iter().find(|i|i["kind"]=="QUANTITY_LINK"||i["kind"]=="QUANTITY_MISSING").expect("cancelled approval must block again");
+        assert_eq!(unresolved["severity"],"ACTION");
+        let caption=if unresolved["kind"]=="QUANTITY_LINK"{"수량 분류"}else{"수량 입력"};
+        analysis.recognition=order.clone();
+        assert!(matches!(click(&unresolved,&analysis,caption),Action::Navigate{recipient_id,item_id,..}
+            if recipient_id==rid&&item_id.as_deref()==Some(iid.as_str())));
+        order=apply(&mut source,"quantity",json!("3"));
+        assert_eq!(order["recipients"][0]["items"][0]["quantity"],3);
+        assert_eq!(order["recipients"][0]["items"][0]["quantityConfirmed"],true);
+        assert!(missing(&order).is_none());
+        assert!(!request_text(&order).contains("수량을 확인 부탁드립니다."));
+        assert!(gateway.execute(ReadOperation::ApplyIssueAction,json!({"action":"approve_missing_quantity",
+            "order":order,"recipientId":rid,"itemId":iid,"now":"2026-12-24T00:00:00Z","actor":"QA"})).is_err());
+        println!("QUANTITY_REVIEW_ROUNDTRIP_OK");
     }
 
     #[test]
@@ -1683,6 +2048,57 @@ mod tests {
             assert!(pricing_registration_hint(kind).is_none());
         }
     }
+    #[test]
+    fn missing_price_review_routes_the_exact_unit_price_editor(){
+        // Use the native issue generator rather than creating the UI card's
+        // kind and target by hand. The shared product command integration
+        // independently exercises real tariff registration and repricing.
+        let gateway=crate::gateway::LocalGateway;
+        let order=json!({"id":"o","orderType":"AGENCY","clientId":"test-client",
+            "recipients":[{"id":"r","name":"합성 수취인","items":[{"id":"i","name":"p1",
+                "productId":"p1","variantId":"p1-v","quantity":2,"quantityConfirmed":true,"unitPrice":null}]},
+                {"id":"other","name":"다른 수취인","items":[{"id":"other-item","name":"p2",
+                    "productId":"p2","variantId":"p2-v","quantity":1,"quantityConfirmed":true,"unitPrice":1000}]}]});
+        let issues=|order:&Value|gateway.execute(ReadOperation::OrderIssuesWithActions,json!({"order":order})).unwrap();
+        let result=issues(&order);
+        let entries=result["issues"].as_array().unwrap().iter().filter(|i|i["kind"]=="PRICE").collect::<Vec<_>>();
+        assert_eq!(entries.len(),1);
+        let issue=entries[0];
+        assert_eq!(issue["recipientId"],"r");assert_eq!(issue["itemId"],"i");
+        assert_eq!(notice::confirmed_input_field(issue),Some("unitPrice"));
+        let analysis=ReceptionAnalysis{recognition:order.clone(),source_recognition:None,
+            reference:Vec::new(),client_match:json!({}),client_candidates:Vec::new(),
+            matched_client_name:None,chosen_client_name:None,directory_count:0,linked_spans:Vec::new()};
+        for enabled in [false,true]{
+            let ctx=crate::ui_test_support::test_context();
+            let mut selected=None;
+            let mut paint=|events:Vec<egui::Event>|ctx.run(egui::RawInput{
+                screen_rect:Some(egui::Rect::from_min_size(egui::Pos2::ZERO,egui::vec2(1920.0,1080.0))),
+                events,..Default::default()
+            },|ctx|{egui::CentralPanel::default().show(ctx,|ui|{
+                issue_card(ui,issue,&analysis,enabled,true,&mut selected);
+            });});
+            let output=paint(vec![]);
+            assert_eq!(crate::ui_test_support::painted_text_rects(&output,"상품 단가 미등록").len(),1);
+            let labels=crate::ui_test_support::painted_text_rects(&output,"단가 입력");
+            assert_eq!(labels.len(),1);
+            let pos=labels[0].0.center();
+            let pointer=|pressed|egui::Event::PointerButton{pos,button:egui::PointerButton::Primary,
+                pressed,modifiers:egui::Modifiers::NONE};
+            let _=paint(vec![egui::Event::PointerMoved(pos),pointer(true)]);
+            let _=paint(vec![pointer(false)]);
+            drop(paint);
+            if !enabled{assert!(selected.is_none());continue;}
+            let Some(Action::Navigate{kind,recipient_id,item_id,link_key})=selected else{panic!("price input action missing")};
+            assert_eq!(kind,"PRICE");assert_eq!(recipient_id,"r");assert_eq!(item_id.as_deref(),Some("i"));
+            assert_eq!(link_key.as_deref(),issue["linkKey"].as_str());
+        }
+        let mut resolved=order.clone();
+        resolved["recipients"][0]["items"][0]["unitPrice"]=json!(2400);
+        assert!(!issues(&resolved)["issues"].as_array().unwrap().iter().any(|i|i["kind"]=="PRICE"));
+        assert_eq!(order["recipients"][1],resolved["recipients"][1]);
+    }
+
     #[test]
     fn required_fields_preserve_all_actionable_cells_and_exact_recipient_identity(){
         let issue=|r:&str,i:&str,k:&str,f:&str,severity:&str|json!({

@@ -829,7 +829,7 @@ mod drag_write_replay_tests{
             CREATE TABLE app_state(id INTEGER PRIMARY KEY,payload TEXT);
             CREATE TABLE core_products(id TEXT PRIMARY KEY,position INTEGER,code TEXT,name TEXT,payload TEXT);
             CREATE TABLE core_product_prices(product_id TEXT PRIMARY KEY,price_record_id TEXT,color TEXT,wholesale INTEGER,semi INTEGER,retail INTEGER,payload TEXT);
-            CREATE TABLE core_clients(id TEXT PRIMARY KEY,position INTEGER,payload TEXT);
+            CREATE TABLE core_clients(id TEXT PRIMARY KEY,position INTEGER,name TEXT NOT NULL,tier TEXT NOT NULL,address TEXT NOT NULL,payload TEXT);
             CREATE TABLE core_orders(id TEXT PRIMARY KEY,position INTEGER,payload TEXT);
             CREATE TABLE core_recipients(id TEXT PRIMARY KEY,order_id TEXT,position INTEGER,payload TEXT);
             CREATE TABLE core_items(id TEXT PRIMARY KEY,recipient_id TEXT,position INTEGER,payload TEXT);
@@ -1019,21 +1019,74 @@ mod drag_write_replay_tests{
         tiers[3]["name"]=json!("특별 판매가");
         let active=crate::patch_settings_v2(&mut conn,true,&json!({"priceTiers":tiers}),
             &json!({"priceTiers":before["settings"]["priceTiers"]})).unwrap();
-        let order=json!({"id":"o","orderType":"AGENCY","salesChannelId":"agency","salesChannelSelection":"MANUAL",
-            "recipients":[{"id":"r","dispatchOrigin":"FACTORY","quickDelivery":true,
+        // A real registered customer and the same native selected-product
+        // reception quote feed the exact issue query used by the review panel.
+        // The data-access test does not claim to drive the egui price editor.
+        let client=json!({"id":"test-client","name":"합성 거래처","address":"서울특별시 중구 세종대로 1",
+            "phone":"02-1234-5678","tier":"price4","active":true,"payment":"PREPAID","overrides":{}});
+        let active=crate::client_commands::mutate_client_checked_v2(&mut conn,&Value::Null,"upsert_client",&client).unwrap();
+        let order=json!({"id":"o","orderType":"AGENCY","clientId":"test-client","salesChannelId":"agency","salesChannelSelection":"MANUAL",
+            "recipients":[{"id":"r","name":"합성 수취인","dispatchOrigin":"FACTORY","quickDelivery":true,
                 "fulfillmentMethod":"QUICK","freightCode":"010","shippingCharges":{"FACTORY":3500},
-                "items":[{"id":"i","productId":"p1","variantId":"p1-v","quantity":2}]}]});
-        let quote=|s:&Value,tier:&str|crate::rules::execute("calculate_reception_quote",json!({
-            "state":s,"order":&order,"client":{"id":"test-client","tier":tier}})).unwrap();
+                "items":[{"id":"i","name":"p1","productId":"p1","variantId":"p1-v","quantity":2,"quantityConfirmed":true}]}]});
+        let quote=|s:&Value,tier:&str|{
+            let mut current=s["clients"].as_array().unwrap().iter().find(|c|c["id"]=="test-client").unwrap().clone();
+            // wholesale is a counterfactual tier control; price4 is the
+            // actual persisted client configuration.
+            current["tier"]=json!(tier);
+            crate::rules::execute("calculate_reception_quote",json!({
+                "state":s,"order":&order,"client":current})).unwrap()
+        };
         let unit=|s:&Value,tier:&str|quote(s,tier)["order"]["recipients"][0]["items"][0]["unitPrice"].clone();
+        let price_issues=|s:&Value,tier:&str|{
+            let quoted=quote(s,tier);
+            let issues=crate::rules::execute("order_issues_with_actions",json!({"order":quoted["order"],"state":s})).unwrap();
+            issues["issues"].as_array().unwrap().iter().filter(|issue|issue["kind"]=="PRICE").cloned().collect::<Vec<_>>()
+        };
+        let missing=|s:&Value|{
+            let issues=price_issues(s,"price4");
+            assert_eq!(issues.len(),1,"missing applied tier must produce exactly one message");
+            assert_eq!(issues[0]["recipientId"],"r");assert_eq!(issues[0]["itemId"],"i");
+            assert_eq!(issues[0]["severity"],"ACTION");assert_eq!(issues[0]["blockingStage"],1);
+            assert_eq!(issues[0]["title"],"판매가를 등록하세요");
+            assert!(price_issues(s,"wholesale").is_empty());
+        };
         assert!(unit(&active,"price4").is_null());
         assert_eq!(unit(&active,"wholesale"),1000);
+        missing(&active);
+        // The review card's "단가 입력" destination reaches this exact
+        // native edit command. Price override is order-local and clearing it
+        // must restore the missing-price issue, without changing the tariff.
+        let original=quote(&active,"price4")["order"].clone();
+        let model=json!({"rows":original["recipients"],"blocks":[],"assignments":{}});
+        let edit=|model:&Value,value:Value,item:&str|crate::rules::execute("apply_manual_classification",
+            json!({"action":"set_manual_unit_price","order":original,"model":model,
+                "cell":{"recipientId":"r","itemId":item,"field":"unitPrice"},"value":value}));
+        assert!(edit(&model,json!(-1),"i").is_err());
+        assert!(edit(&model,json!(2200),"wrong").is_err());
+        let edited=edit(&model,json!(2200),"i").unwrap()["model"].clone();
+        let quote_edited=|model:&Value|{
+            let mut next=original.clone();next["recipients"]=model["rows"].clone();
+            let client=active["clients"].as_array().unwrap().iter().find(|c|c["id"]=="test-client").unwrap();
+            crate::rules::execute("calculate_reception_quote",json!({"state":active,"order":next,"client":client})).unwrap()
+        };
+        let manual=quote_edited(&edited);
+        assert_eq!(manual["order"]["recipients"][0]["items"][0]["unitPrice"],2200);
+        assert_eq!(manual["totals"]["total"],7900);
+        let review=|q:&Value|crate::rules::execute("order_issues_with_actions",json!({"order":q["order"],"state":active})).unwrap();
+        assert!(!review(&manual)["issues"].as_array().unwrap().iter().any(|i|i["kind"]=="PRICE"));
+        let reset=edit(&edited,Value::Null,"i").unwrap()["model"].clone();
+        let restored=quote_edited(&reset);
+        assert!(restored["order"]["recipients"][0]["items"][0]["unitPrice"].is_null());
+        assert!(review(&restored)["issues"].as_array().unwrap().iter().any(|i|i["kind"]=="PRICE"&&i["itemId"]=="i"));
+        assert_eq!(crate::read_v2_snapshot(&conn).unwrap(),active);
         let saved=patch_product_v2(&mut conn,&cell(&active,json!(2400),Value::Null)).unwrap();
         drop(conn);
         let mut conn=Connection::open(&db.0).unwrap();
         let persisted=crate::read_v2_snapshot(&conn).unwrap();
         assert_eq!(persisted,saved);
         assert_eq!(unit(&persisted,"price4"),2400);
+        assert!(price_issues(&persisted,"price4").is_empty());
         assert_eq!(quote(&persisted,"price4")["totals"]["subtotal"],4800);
         assert_eq!(quote(&persisted,"price4")["totals"]["total"],8300);
         assert_eq!(unit(&persisted,"wholesale"),1000);
@@ -1043,12 +1096,14 @@ mod drag_write_replay_tests{
         assert_eq!(crate::read_v2_snapshot(&conn).unwrap(),persisted);
         let changed=patch_product_v2(&mut conn,&cell(&persisted,json!(2600),json!(2400))).unwrap();
         assert_eq!(quote(&changed,"price4")["totals"]["total"],8700);
+        assert!(price_issues(&changed,"price4").is_empty());
         let cleared=patch_product_v2(&mut conn,&cell(&changed,Value::Null,json!(2600))).unwrap();
         drop(conn);
         let conn=Connection::open(&db.0).unwrap();
         let reopened=crate::read_v2_snapshot(&conn).unwrap();
         assert_eq!(reopened,cleared);
         assert!(unit(&reopened,"price4").is_null());
+        missing(&reopened);
         assert_eq!(unit(&reopened,"wholesale"),1000);
         assert_eq!(reopened["products"][0]["priceHistory"].as_array().unwrap().len(),3);
         assert_eq!(reopened["products"][1],before["products"][1]);
