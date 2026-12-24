@@ -11,7 +11,7 @@ use axum::{
 };
 use serde_json::{json, Value};
 use std::sync::{Arc, Mutex};
-use store::{DeviceSummary, Store};
+use store::Store;
 use zeroize::Zeroizing;
 
 type Shared = Arc<Mutex<Store>>;
@@ -67,7 +67,7 @@ fn admin_credential(headers: &HeaderMap) -> Result<Zeroizing<String>, HttpError>
 async fn admin_devices(
     State(state): State<Shared>,
     headers: HeaderMap,
-) -> Result<Json<Vec<DeviceSummary>>, HttpError> {
+) -> Result<Json<Vec<protocol::AdminDeviceSummary>>, HttpError> {
     let credential = admin_credential(&headers)?;
     work(state, move |store| {
         store.admin_devices(&credential, store::now()?)

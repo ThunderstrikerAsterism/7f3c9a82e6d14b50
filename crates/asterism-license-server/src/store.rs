@@ -389,7 +389,7 @@ impl Store {
         sql(tx.commit())
     }
     /// Authenticate and select the company within the same transaction.
-    pub fn admin_devices(&mut self, credential: &str, at: i64) -> Result<Vec<DeviceSummary>> {
+    pub fn admin_devices(&mut self, credential: &str, at: i64) -> Result<Vec<AdminDeviceSummary>> {
         let tx = sql(self
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate))?;
@@ -397,13 +397,32 @@ impl Store {
         let customer = authenticated_customer(&tx, credential, at)?;
         let devices = {
             let mut stmt = sql(tx.prepare(
-                "SELECT id,active,created_at FROM devices WHERE customer=?1 ORDER BY created_at,id",
+                "SELECT d.id,d.active,d.created_at,k.expires_at,k.consumed_device
+                 FROM devices d LEFT JOIN admin_replacements a ON a.customer=d.customer AND a.device=d.id
+                 LEFT JOIN registration_keys k ON k.customer=d.customer AND k.digest=a.digest
+                 WHERE d.customer=?1 ORDER BY d.created_at,d.id",
             ))?;
             let rows = sql(stmt.query_map([&customer], |r| {
-                Ok(DeviceSummary {
+                let active: bool = r.get(1)?;
+                let expiry: Option<i64> = r.get(3)?;
+                let consumed: Option<String> = r.get(4)?;
+                let state = if active {
+                    AdminDeviceState::Active
+                } else if consumed.is_some() {
+                    AdminDeviceState::ReplacementConsumed
+                } else if expiry.is_some_and(|t| t > at) {
+                    AdminDeviceState::ReplacementPending
+                } else if expiry.is_some() {
+                    AdminDeviceState::ReplacementRecoverable
+                } else {
+                    AdminDeviceState::Revoked
+                };
+                Ok(AdminDeviceSummary {
                     device_id: r.get(0)?,
-                    active: r.get(1)?,
+                    active,
                     created_at: r.get(2)?,
+                    state,
+                    pending_until: if state == AdminDeviceState::ReplacementPending { expiry } else { None },
                 })
             }))?;
             sql(rows.collect::<rusqlite::Result<Vec<_>>>())?

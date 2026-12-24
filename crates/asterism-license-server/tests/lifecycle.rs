@@ -690,7 +690,10 @@ fn customer_admin_scoped_credential_atomic_replacement_retry_and_reserved_slot()
         s.admin_replace_device(&admin, &g.device_id, &alternate, at + 2),
         Err("replacement_already_requested")
     );
-    assert!(!s.admin_devices(&admin, at + 2).unwrap()[0].active);
+    let inventory = s.admin_devices(&admin, at + 2).unwrap();
+    assert!(!inventory[0].active);
+    assert_eq!(inventory[0].state, AdminDeviceState::ReplacementPending);
+    assert_eq!(inventory[0].pending_until, Some(response.expires_at));
     assert_eq!(grant(&s, &old).valid_until, g.valid_until);
     let denied = a.prove(&mut s, Operation::Renew, None, at + 2).unwrap();
     assert_eq!(grant(&s, &denied).denial.as_deref(), Some("device_revoked"));
@@ -704,6 +707,10 @@ fn customer_admin_scoped_credential_atomic_replacement_retry_and_reserved_slot()
         .prove(&mut s, Operation::Register, Some(&token), at + 3)
         .unwrap();
     assert_eq!(grant(&s, &signed).customer_id, "qa-admin-a");
+    let inventory = s.admin_devices(&admin, at + 3).unwrap();
+    let retired = inventory.iter().find(|d| d.device_id == g.device_id).unwrap();
+    assert_eq!(retired.state, AdminDeviceState::ReplacementConsumed);
+    assert_eq!(retired.pending_until, None);
     let duplicate = Device::new();
     assert_eq!(
         duplicate
@@ -726,7 +733,10 @@ fn customer_admin_scoped_credential_atomic_replacement_retry_and_reserved_slot()
         s.admin_devices(&admin, at + 6),
         Err("invalid_admin_credential")
     );
-    assert!(s.admin_devices(&rotated, at + 6).is_ok());
+    let inventory = s.admin_devices(&rotated, at + 6).unwrap();
+    let recoverable = inventory.iter().find(|d| d.device_id == device).unwrap();
+    assert_eq!(recoverable.state, AdminDeviceState::ReplacementRecoverable);
+    assert_eq!(recoverable.pending_until, None);
     assert_eq!(
         s.admin_replace_device(&rotated, &device, &replacement_digest, at + 6),
         Err("replacement_already_requested")
@@ -767,6 +777,21 @@ fn customer_admin_scoped_credential_atomic_replacement_retry_and_reserved_slot()
         Err("invalid_admin_credential")
     );
     assert!(s.admin_devices(&admin_b, at + 201).is_ok());
+    // Lost client token: natural expiry (not admin rotation) reopens only the
+    // original unused reservation. Inventory exposes no key or digest.
+    let lost = random_token().unwrap();
+    let lost_digest = token_digest(&lost).unwrap();
+    let pending = s.admin_replace_device(&admin_b, &other.device_id, &lost_digest, at + 202).unwrap();
+    assert_eq!(s.admin_devices(&admin_b, pending.expires_at - 1).unwrap()[0].state,
+        AdminDeviceState::ReplacementPending);
+    let row = &s.admin_devices(&admin_b, pending.expires_at).unwrap()[0];
+    assert_eq!(row.state, AdminDeviceState::ReplacementRecoverable);
+    assert_eq!(row.pending_until, None);
+    let fresh = random_token().unwrap();
+    s.admin_replace_device(&admin_b, &other.device_id, &token_digest(&fresh).unwrap(), pending.expires_at).unwrap();
+    let target = Device::new();
+    assert_eq!(target.prove(&mut s, Operation::Register, Some(&lost), pending.expires_at).unwrap_err(), "invalid_registration_key");
+    assert!(target.prove(&mut s, Operation::Register, Some(&fresh), pending.expires_at).is_ok());
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -802,6 +827,8 @@ async fn customer_admin_loopback_http_requires_scoped_credential_and_no_develope
         let items: serde_json::Value=serde_json::from_str(&body).unwrap();
         assert_eq!(items.as_array().unwrap().len(),1);
         assert_eq!(items[0]["device_id"],device.as_str());
+        assert_eq!(items[0]["state"],"active");
+        assert!(items[0]["pending_until"].is_null());
         assert!(!body.contains(&other));
         assert!(!body.contains(&admin));
         let token=random_token().unwrap();
@@ -814,6 +841,13 @@ async fn customer_admin_loopback_http_requires_scoped_credential_and_no_develope
         let (status,body)=post_auth(addr,"/v1/customer-admin/replace",&req,Some(&admin));
         assert_eq!(status,200,"{body}");
         let result: AdminReplacement=serde_json::from_str(&body).unwrap();
+        let (status,body)=post_auth(addr,"/v1/customer-admin/devices",&empty,Some(&admin));
+        assert_eq!(status,200);
+        let rows: Vec<AdminDeviceSummary>=serde_json::from_str(&body).unwrap();
+        assert_eq!(rows[0].state,AdminDeviceState::ReplacementPending);
+        assert_eq!(rows[0].pending_until,Some(result.expires_at));
+        assert!(!body.contains(&token));
+        assert!(!body.contains(&req.registration_digest));
         let (status,body)=post_auth(addr,"/v1/customer-admin/replace",&req,Some(&admin));
         assert_eq!(status,200);
         assert_eq!(serde_json::from_str::<AdminReplacement>(&body).unwrap(),result);

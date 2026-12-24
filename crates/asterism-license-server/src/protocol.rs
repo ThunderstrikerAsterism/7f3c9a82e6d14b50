@@ -90,6 +90,25 @@ pub fn proof_message(
     )
     .into_bytes()
 }
+/// Scoped, non-secret recovery state for a previously registered PC.
+#[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum AdminDeviceState {
+    Active,
+    Revoked,
+    ReplacementPending,
+    ReplacementRecoverable,
+    ReplacementConsumed,
+}
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct AdminDeviceSummary {
+    pub device_id: String,
+    pub active: bool,
+    pub created_at: i64,
+    pub state: AdminDeviceState,
+    pub pending_until: Option<i64>,
+}
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct AdminReplaceRequest {
