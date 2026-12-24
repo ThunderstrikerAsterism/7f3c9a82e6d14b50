@@ -7,5 +7,5 @@
     "egui-app/src/settings_view.rs"
   ],
   "visualStatus": "NOT_VERIFIED",
-  "reason": "Native UI implementation checkpoint; physical Windows interaction and both actual viewport sizes not yet verified."
+  "reason": "Native UI implementation and application-text correction checkpoint; physical Windows interaction and both actual viewport sizes not yet verified."
 }

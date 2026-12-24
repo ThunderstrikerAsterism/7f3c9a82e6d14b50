@@ -729,7 +729,7 @@ impl AdminPanel {
             AdminDeviceState::ReplacementRecoverable => "등록키 재발급 가능",
             AdminDeviceState::ReplacementConsumed => "교체 완료",
         };
-        format!("{when} · {state}")
+        format!("{when} ({state})")
     }
     fn show_admin(&mut self, ctx: &eframe::egui::Context, area: eframe::egui::Rect, trust: &Trust, current_device: Option<&str>) {
         self.poll();
@@ -769,7 +769,7 @@ impl AdminPanel {
                             crate::dropdown::management_dropdown(row, &caption, width,
                                 !busy && !self.confirm && self.pending.is_none() && !devices.is_empty(), |menu| {
                                     for row in devices {
-                                        let label = format!("{} · {}", Self::label(row), row.device_id);
+                                        let label = format!("{} / {}", Self::label(row), row.device_id);
                                         crate::dropdown::management_dropdown_option(menu, &mut self.selected, row.device_id.clone(), &label);
                                     }
                                 });
@@ -796,7 +796,7 @@ impl AdminPanel {
                                 }
                                 ctx.request_repaint_after(Duration::from_secs(1));
                             } else {
-                                ui.label(crate::typography::body("등록키 만료 · PC 목록 재확인"));
+                                ui.label(crate::typography::body("등록키가 만료되었습니다. PC 목록을 다시 확인하세요."));
                             }
                         }
                     }

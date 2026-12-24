@@ -889,3 +889,109 @@ fn previous_authority_schema_migrates_without_changing_existing_license() {
         g.device_id
     );
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn host_cutover_preserves_pending_replacement_and_existing_devices() {
+    let old = Fixture::new();
+    let new = Fixture::new();
+    let mut store = Store::init(&old.0).unwrap();
+    let at = now().unwrap();
+    setup(&mut store, "qa-cutover-a", 1, at);
+    setup(&mut store, "qa-cutover-b", 1, at);
+    let a_key = store.issue_key("qa-cutover-a", at + 3600, at).unwrap();
+    let b_key = store.issue_key("qa-cutover-b", at + 3600, at).unwrap();
+    let admin = store.issue_customer_admin("qa-cutover-a", at + 3600, at).unwrap();
+    let public = decode_exact(&store.public_key(), 32).unwrap();
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+    let old_addr = listener.local_addr().unwrap();
+    // Reserve a different endpoint while both sockets exist; only the old
+    // authority serves requests before cutover.
+    let new_listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+    let new_addr = new_listener.local_addr().unwrap();
+    assert_ne!(old_addr, new_addr);
+    let worker = tokio::spawn(async move { axum::serve(listener, router(store)).await.unwrap() });
+    fn exchange(addr: SocketAddr, d: &Device, op: Operation, token: Option<&str>) -> (u16, String) {
+        let (status, body) = post(addr, "/v1/challenge", &d.challenge_request(op));
+        assert_eq!(status, 200);
+        let challenge: ChallengeResponse = serde_json::from_str(&body).unwrap();
+        post(addr, "/v1/prove", &d.request(op, &challenge, token))
+    }
+    let before_public = public.clone();
+    let (a, b, a_id, b_id, before, token, receipt, request, admin) =
+        tokio::task::spawn_blocking(move || {
+            let a = Device::new();
+            let b = Device::new();
+            let (status, body) = exchange(old_addr, &a, Operation::Register, Some(&a_key));
+            assert_eq!(status, 200);
+            let before: SignedGrant = serde_json::from_str(&body).unwrap();
+            let g = verify_signed_grant(&before_public, &before).unwrap();
+            let (status, body) = exchange(old_addr, &b, Operation::Register, Some(&b_key));
+            assert_eq!(status, 200);
+            let b_grant: SignedGrant = serde_json::from_str(&body).unwrap();
+            let b_id = verify_signed_grant(&before_public, &b_grant).unwrap().device_id;
+            let token = random_token().unwrap();
+            let request = AdminReplaceRequest {
+                device_id: g.device_id.clone(),
+                registration_digest: token_digest(&token).unwrap(),
+            };
+            let (status, body) = post_auth(old_addr, "/v1/customer-admin/replace", &request, Some(&admin));
+            assert_eq!(status, 200);
+            let receipt: AdminReplacement = serde_json::from_str(&body).unwrap();
+            (a, b, g.device_id, b_id, before, token, receipt, request, admin)
+        }).await.unwrap();
+    // Shut down the source before the final snapshot. Never serve the
+    // source and restored copy concurrently.
+    worker.abort();
+    let _ = worker.await;
+    assert!(TcpStream::connect_timeout(&old_addr, Duration::from_secs(2)).is_err());
+    let source = Store::open(&old.0).unwrap();
+    source.backup(&new.0).unwrap();
+    drop(source);
+    let restored = Store::open(&new.0).unwrap();
+    assert_eq!(decode_exact(&restored.public_key(), 32).unwrap(), public);
+    assert_eq!(verify_signed_grant(&public, &before).unwrap().device_id, a_id);
+    let migrated = tokio::spawn(async move { axum::serve(new_listener, router(restored)).await.unwrap() });
+    tokio::task::spawn_blocking(move || {
+        let empty = serde_json::json!({});
+        let (status, body) = post_auth(new_addr, "/v1/customer-admin/devices", &empty, Some(&admin));
+        assert_eq!(status, 200);
+        let rows: Vec<AdminDeviceSummary> = serde_json::from_str(&body).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].device_id, a_id);
+        assert_eq!(rows[0].state, AdminDeviceState::ReplacementPending);
+        assert_eq!(rows[0].pending_until, Some(receipt.expires_at));
+        assert!(!body.contains(&b_id));
+        let (status, body) = post_auth(new_addr, "/v1/customer-admin/replace", &request, Some(&admin));
+        assert_eq!(status, 200);
+        assert_eq!(serde_json::from_str::<AdminReplacement>(&body).unwrap(), receipt);
+        let (status, body) = exchange(new_addr, &a, Operation::Renew, None);
+        assert_eq!(status, 200);
+        let denied: SignedGrant = serde_json::from_str(&body).unwrap();
+        let denied = verify_signed_grant(&public, &denied).unwrap();
+        assert_eq!(denied.device_id, a_id);
+        assert!(denied.denial.is_some());
+        let (status, body) = exchange(new_addr, &b, Operation::Renew, None);
+        assert_eq!(status, 200);
+        let renewed: SignedGrant = serde_json::from_str(&body).unwrap();
+        let renewed = verify_signed_grant(&public, &renewed).unwrap();
+        assert_eq!(renewed.device_id, b_id);
+        assert!(renewed.denial.is_none());
+        let replacement = Device::new();
+        let (status, body) = exchange(new_addr, &replacement, Operation::Register, Some(&token));
+        assert_eq!(status, 200);
+        let registered: SignedGrant = serde_json::from_str(&body).unwrap();
+        let g = verify_signed_grant(&public, &registered).unwrap();
+        assert_eq!(g.customer_id, "qa-cutover-a");
+        assert_ne!(g.device_id, a_id);
+        assert!(g.denial.is_none());
+        assert_eq!(exchange(new_addr, &Device::new(), Operation::Register, Some(&token)).0, 401);
+        let (status, body) = post_auth(new_addr, "/v1/customer-admin/devices", &empty, Some(&admin));
+        assert_eq!(status, 200);
+        let rows: Vec<AdminDeviceSummary> = serde_json::from_str(&body).unwrap();
+        assert_eq!(rows.len(), 2);
+        assert!(rows.iter().any(|r| r.device_id == a_id && r.state == AdminDeviceState::ReplacementConsumed));
+        assert!(rows.iter().any(|r| r.device_id == g.device_id && r.state == AdminDeviceState::Active));
+    }).await.unwrap();
+    migrated.abort();
+    let _ = migrated.await;
+}

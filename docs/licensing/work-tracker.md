@@ -46,7 +46,7 @@
 | LIC-03 | 신규 앱 등록, Windows 장치키, 인증 상태 관리, 하루 1회 갱신·오프라인 7일 | LIC-02 | 정상/오류/시각 변조/인증서 복제/부품 교체/재시작 검증, UI 스레드 비차단, signed grant 검증 | VERIFIED (c128956e6; Native 51385715959, client 3/3, RustSec Rust 4/4, gitleaks PASS) |
 | LIC-04 | 라이선스 상태를 실제 업무의 허용/제한 경계에 연결 | LIC-03 | 최초 UI 발생→공용 Rust 저장 경계→DB A/B까지 확인. 유효 인증 시 기존 업무 동일, 정지/만료 시 새 업무·수정 불가, 기존 조회·백업·내보내기 정상. 백그라운드 쓰기와 우회 경로 검사 | VERIFIED (exact Native CI; physical and deployment limits documented) |
 | LIC-05 | 관리자 기능 및 고객사 PC 직접 교체, 개발자 제어 | LIC-02~04 | 서버 관리자 권한 분리, 고객사 자기 PC 교체·허용 수 제한·폐기, 시간 경계 및 장치 상태 갱신, 승인한 최소 UI 실제 사용 검증 | IN_PROGRESS |
-| LIC-06 | ngrok 운영 및 장애·이전·복구 종합 시험 | LIC-02~05 | 고정 주소에서 테스트 요청, 서버 종료/재시작/주소 전환, 백업 복원 후 기존 인증 지속, 키 비밀/관리자 접근격리/실패 처리 검증. 실제 공개 서버 노출은 별도 승인 및 점검 | PENDING |
+| LIC-06 | ngrok 운영 및 장애·이전·복구 종합 시험 | LIC-02~05 | 고정 주소에서 테스트 요청, 서버 종료/재시작/주소 전환, 백업 복원 후 기존 인증 지속, 키 비밀/관리자 접근격리/실패 처리 검증. 실제 공개 서버 노출은 별도 승인 및 점검 | IN_PROGRESS (합성 호스트 전환, 외부 HTTPS/운영 미검증) |
 | LIC-07 | 반도 선등록 및 신규판 배포 준비 | LIC-01~06 | 운영 데이터와 분리한 테스트 DB의 전체 경로·실화면·CI, 패키지 비밀검사, 기존 데이터 복원 및 0.8.3 호환 기록, 배포 후보 SHA; 사용자 배포 승인 후 제한 동시 활성화 | PENDING |
 | FUT-01 | Cafe24 구매/구독·해지/기간·환불 연동 | 제휴 조건 별도 확인 및 승인 | 인증 모델과 계약 일치. 초기 배포와 독립 | DEFERRED |
 | FUT-02 | 다른 플랫폼·직접 결제 확장 | 별도 승인 | 결제 원천·잔여기간 유지, 기본권·모듈 중복 과금 금지 | DEFERRED |
@@ -112,3 +112,5 @@
 
 | 2026-12-24 23:50 KST | LIC-05 recovery inventory | Previous 3bf814186 exact Native 51588490844 green, Rust 4/4 + secrets green, existing Pillow CVE remains. Customer scoped admin list adds recovery state and pending expiry only. Windows lifecycle 11/11 then strengthened admin 2/2. | Actual SQLite/HTTP, exact natural expiry, unused reissue and old token refusal. No UI/release; next native customer admin entry and transient token workflow, no extra policy. |
 | 2026-12-25 01:55 KST | LIC-05 customer PC administration UI | Native registration / limited + settings entry, authenticated scoped inventory, actual dropdown and confirm/cancel; retained digest retry, consumed receipt cleared, replacement registration and old denial. Windows license client 3/3. | Exact source CI pending; headless 1920×1080 and active request at 1280×720, physical UI / actual settings-card click / external TLS not verified. No release or actual keys. |
+
+| 2026-12-25 03:44 KST | LIC-05 correction / LIC-06 local cutover | Native 51629508336 exact state-layout failed 3 middle dots; corrected, local same gate 283 files/0 violations, license_client 3/3. [Host transfer](host-transfer-verification.md) new actual local HTTP/SQLite cutover 1/1, lifecycle 12/12 + storage 4/4. | Exact new CI pending; Rust4/secret pass at preceding SHA, existing Python Pillow CVE remains. Physical settings click and external HTTPS/ngrok remain unverified; no production/keys/deploy. |
