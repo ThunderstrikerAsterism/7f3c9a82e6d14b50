@@ -14879,6 +14879,18 @@ mod reception_workflow_admission_integration_tests {
         let contains=|out:&egui::FullOutput,text:&str|!painted_text_rects(out,text).is_empty();
         assert!(!contains(&draw(&mut app,vec![]),empty),"metadata is still loading");
         app.reception_metadata_ready=true;
+        app.business_directory=serde_json::json!({"settings":{"salesChannels":[]}});
+        let initial_id=app.active_id.clone();
+        let initial_raw=app.raw_source.clone();
+        let initial_count=app.drafts.len();
+        let initial=draw(&mut app,vec![]);
+        assert!(contains(&initial,empty),"initially empty registry must explain why intake is unavailable");
+        assert!(!contains(&initial,settings),"no unapproved settings shortcut");
+        assert!(intake_routes(&app.business_directory).is_empty());
+        assert_eq!(app.active_id,initial_id);
+        assert_eq!(app.raw_source,initial_raw);
+        assert_eq!(app.drafts.len(),initial_count);
+        assert!(!app.clipboard_busy&&!app.direct_source_entry);
         app.business_directory=serde_json::json!({"settings":{"salesChannels":[
             {"id":"c","name":"검증용 경로","active":true,"showInReception":true,
              "intakeSources":["kakao"],"registrationMethods":["direct"],
@@ -14890,6 +14902,7 @@ mod reception_workflow_admission_integration_tests {
         assert_eq!(app.intake_method,IntakeMethod::Direct);
         assert!(contains(&out,"검증용 경로"));
         assert!(!contains(&out,empty));
+        let stale_route=intake_routes_for(&app.business_directory,IntakeMethod::Direct)[0].clone();
         let clipboard=painted_text_rects(&out,IntakeMethod::LABELS[0])[0].0.center();
         let click=|app:&mut BandoEgui,pos:egui::Pos2|{
             let button=|pressed|egui::Event::PointerButton{
@@ -14912,6 +14925,18 @@ mod reception_workflow_admission_integration_tests {
         assert!(!contains(&out,settings),"no direct settings shortcut");
         assert!(!contains(&out,old));
         assert!(app.page==Page::Reception);
+        // A delayed action from the formerly visible route must not start
+        // intake once the saved registry no longer admits it.
+        let before_id=app.active_id.clone();
+        let before_raw=app.raw_source.clone();
+        let before_count=app.drafts.len();
+        let before_direct=app.direct_source_entry;
+        app.start_intake_route(stale_route,&ctx);
+        assert_eq!(app.active_id,before_id);
+        assert_eq!(app.raw_source,before_raw);
+        assert_eq!(app.drafts.len(),before_count);
+        assert_eq!(app.direct_source_entry,before_direct);
+        assert!(!app.clipboard_busy);
     }
 
     #[test]
