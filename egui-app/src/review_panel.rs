@@ -2049,6 +2049,191 @@ mod tests {
         }
     }
     #[test]
+    fn missing_contact_review_click_inquire_cancel_enter_and_reopen(){
+        const CHILD:&str="ASTERISM_SYNTHETIC_CONTACT_REVIEW_CHILD";
+        if std::env::var_os(CHILD).is_none(){
+            let root=std::env::temp_dir().join(format!("asterism-contact-review-{}",uuid::Uuid::new_v4()));
+            std::fs::create_dir(&root).unwrap();
+            let mut child=std::process::Command::new(std::env::current_exe().unwrap());
+            child.args(["--exact","review_panel::tests::missing_contact_review_click_inquire_cancel_enter_and_reopen","--nocapture"])
+                .env(CHILD,&root).env("LOCALAPPDATA",&root).env("APPDATA",&root).env("HOME",&root);
+            for (name,_) in std::env::vars_os(){
+                let key=name.to_string_lossy().to_ascii_uppercase();
+                if key.starts_with("BANDO_EGUI_")||key.starts_with("BANDO_HUB_"){child.env_remove(name);}
+            }
+            let result=child.output().unwrap();
+            let _=std::fs::remove_dir_all(&root);
+            assert!(result.status.success(),"{}\n{}",String::from_utf8_lossy(&result.stdout),String::from_utf8_lossy(&result.stderr));
+            assert!(String::from_utf8_lossy(&result.stdout).contains("CONTACT_REVIEW_ROUNDTRIP_OK"));
+            return;
+        }
+        use crate::gateway::LocalGateway;
+        use std::time::{Duration,Instant};
+        let root=std::path::PathBuf::from(std::env::var_os(CHILD).unwrap());
+        let db=root.join("synthetic.sqlite");
+        crate::business_state::initialize_synthetic_review_db(&db).unwrap();
+        std::env::set_var("BANDO_EGUI_BUSINESS_DB",&db);
+        let gateway:Arc<dyn BandoGateway>=Arc::new(LocalGateway);
+        let raw="발주처: 가상알파상사\n수취인: 김가상\n주소: 서울특별시 마포구 월드컵로 20\nGT-98765 2개";
+        let a="client-qa-alpha";let b="client-qa-beta";
+        for (id,name,tier) in [(a,"가상알파상사","wholesale"),(b,"가상베타상사","retail")]{
+            gateway.mutate_client_master(Value::Null,"upsert_client",json!({
+                "id":id,"name":name,"shortNames":"","identifiers":"","address":"서울특별시 마포구 월드컵로 20",
+                "phone":"02-0000-0000","mobile":"","tier":tier,"payment":"PREPAID",
+                "preferredAccountId":null,"shippingFeeExcluded":false,"defaultApplyVat":false,
+                "active":true,"contact":"","overrides":{}
+            })).unwrap();
+        }
+        let before=gateway.load_business_state().unwrap();
+        let settings=&before["settings"];
+        let sender=json!({"id":"sender:qa","name":"합성 송하인","active":true,"address":"서울특별시 마포구 월드컵로 20","phone":"02-0000-0000"});
+        let account=json!({"id":"account:qa","bank":"가상은행","holder":"가상 계좌","number":"123-456"});
+        let business=json!({"id":"business:qa","name":"합성 사업자","active":true});
+        let mut channel=json!({"id":"channel:qa","name":"합성 판매경로","platform":"발주서 접수",
+            "businessId":"business:qa","active":false,"accountId":"account:qa",
+            "showInReception":true,"defaultDispatchLocationId":"FACTORY","senderId":"sender:qa",
+            "policy":{"version":2,"transactionType":"B2B","fulfillmentMethod":"PARCEL",
+                "pricing":"CLIENT_TIER","sender":"REGISTERED_SENDER","freight":"DELIVERY_GROUP",
+                "vat":{"enabled":false,"rateBps":1000}}});
+        gateway.patch_settings(json!({"accounts":[account],"senderProfiles":[sender],"businessProfiles":[business],
+            "salesChannels":[channel],"dispatchLocations":[
+                {"id":"STORE","name":"매장","active":true,"mode":"DIRECT","fulfillmentMethods":["PARCEL"]},
+                {"id":"FACTORY","name":"공장","active":true,"mode":"REQUEST","fulfillmentMethods":["PARCEL"]}]}),
+            json!({"accounts":settings["accounts"],"senderProfiles":settings["senderProfiles"],
+                "businessProfiles":settings["businessProfiles"],"salesChannels":settings["salesChannels"],
+                "dispatchLocations":settings["dispatchLocations"]})).unwrap();
+        channel["active"]=json!(true);
+        let before=gateway.load_business_state().unwrap();
+        gateway.patch_settings(json!({"salesChannels":[channel]}),
+            json!({"salesChannels":before["settings"]["salesChannels"]})).unwrap();
+        let state=gateway.load_business_state().unwrap();
+        let at=chrono::Utc::now().to_rfc3339();
+        gateway.mutate_product(state["revision"].as_u64().unwrap(),"upsert_product",json!({"expectedEntity":null,
+            "product":{"id":"","code":"GT-98765","name":"GT-98765 / 합성 기타 스탠드","subtitle":"","category":"",
+                "categories":[],"catalog":"BANDOSTAND","origin":"FACTORY","defaultColor":"","active":true,
+                "saleStatus":"판매중","saleUnit":true,"colorStatus":"NOT_REQUIRED","createdAt":at,"updatedAt":at,
+                "variants":[{"id":"","color":"","option":"","wholesale":1000,"semi":1500,"retail":3000,"url":"","source":"MANUAL"}]}})).unwrap();
+        let state=gateway.load_business_state().unwrap();
+        let rev=state["revision"].as_u64().unwrap();
+        let mut analysis=crate::reception_service::analyze_raw(gateway.as_ref(),raw,json!([]),None,None,"DEALER").unwrap();
+        assert_eq!(analysis.client_match["clientId"],a);
+        let evidence=analysis.source_recognition.clone().unwrap_or_else(||analysis.recognition.clone());
+        let id="contact-review-qa";
+        analysis.scope_display(id,raw).unwrap();
+        let draft=WorkingReception{
+            id:id.into(),raw:raw.into(),order_type:"DEALER".into(),
+            source_input_method:Some("TEXT_PASTE".into()),last_input_method:Some("TEXT_PASTE".into()),
+            analysis_raw:Some(raw.into()),analysis_evidence:Some(evidence.clone()),
+            analysis_view:Some(analysis.cached_view()),client_match:Some(analysis.client_match.clone()),
+            chat_handle:None,chat_title:None,client_id:Some(a.into()),client_selection:Some("AUTO".into()),
+            business_id:Some("business:qa".into()),sales_channel_id:Some("channel:qa".into()),pricing_preview:None,
+            working_version:None,working_synced:false,manual_model:None,folder_image_key:None,edit_history:vec![],
+        };
+        assert!(analysis.recognition["recipients"][0]["phone"].as_str().unwrap_or("").is_empty());
+        assert!(analysis.recognition["recipients"][0]["mobile"].as_str().unwrap_or("").is_empty());
+        let rid=text(&analysis.recognition["recipients"][0],"id").to_owned();
+        assert!(!rid.is_empty());
+        let normal_raw=raw.replace("GT-98765 2개","010-1234-5678\nGT-98765 2개");
+        let normal_analysis=crate::reception_service::analyze_raw(gateway.as_ref(),&normal_raw,json!([]),None,None,"DEALER").unwrap();
+        let mut normal=draft.clone();normal.id="contact-normal-sibling".into();normal.raw=normal_raw.clone();
+        normal.analysis_raw=Some(normal_raw);normal.analysis_evidence=Some(normal_analysis.recognition);
+        normal.analysis_view=None;normal.manual_model=None;
+        let other_order=manual_workspace::native_order(gateway.as_ref(),&normal,manual_workspace::current_recognition(&normal).unwrap()).unwrap();
+        let normal_issues=gateway.execute(ReadOperation::OrderIssuesWithActions,json!({"order":other_order,"state":state})).unwrap();
+        assert!(!normal_issues["issues"].as_array().unwrap().iter().any(|i|i["kind"]=="CONTACT"));
+        let mut stored=gateway.load_working_source().unwrap();
+        stored.raw=raw.into();stored.order_type="DEALER".into();stored.active_id=Some(id.into());
+        stored.drafts=vec![draft,normal.clone()];
+        stored.revision=gateway.save_working_source(&stored).unwrap();
+        let ctx=crate::ui_test_support::test_context();
+        let mut app=crate::BandoEgui::default();
+        app.gateway=Arc::clone(&gateway);app.page=crate::Page::Reception;
+        app.active_id=Some(id.into());app.raw_source=raw.into();app.order_type=crate::OrderType::Dealer;
+        app.drafts=stored.drafts.clone();app.analysis=Some(analysis);
+        app.client_names.insert(a.into(),"가상알파상사".into());
+        app.reception_metadata_revision=Some(rev);
+        app.source_autosave=Some(crate::source_autosave::SourceAutosave::new(Arc::clone(&gateway),stored,ctx.clone()));
+        let refresh=|app:&mut crate::BandoEgui|{
+            let deadline=Instant::now()+Duration::from_secs(8);
+            while Instant::now()<deadline{
+                app.review_panel.refresh(&ctx,Arc::clone(&app.gateway),Some(&app.drafts[0]),app.analysis.as_ref(),Some(rev));
+                if app.review_panel.ready_for(&app.drafts[0],app.analysis.as_ref().unwrap()){return;}
+                assert!(!app.review_panel.refresh_failed(),"native contact review projection failed");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            panic!("contact review projection timed out");
+        };
+        let contacts=|app:&crate::BandoEgui|app.review_panel.issues.iter().filter(|i|i["kind"]=="CONTACT").cloned().collect::<Vec<_>>();
+        let click=|app:&crate::BandoEgui,label:&str,enabled:bool|{
+            let items=contacts(app);assert_eq!(items.len(),1);
+            let issue=&items[0];assert_eq!(issue["recipientId"],rid);
+            let click_ctx=crate::ui_test_support::test_context();
+            let mut selected=None;
+            let mut paint=|events|click_ctx.run(egui::RawInput{
+                screen_rect:Some(egui::Rect::from_min_size(egui::Pos2::ZERO,egui::vec2(1920.0,1080.0))),events,..Default::default()
+            },|ctx|{egui::CentralPanel::default().show(ctx,|ui|issue_card(ui,issue,app.analysis.as_ref().unwrap(),enabled,true,&mut selected));});
+            let shown=paint(vec![]);
+            assert_eq!(crate::ui_test_support::painted_text_rects(&shown,"연락처 누락").len(),1);
+            let buttons=crate::ui_test_support::painted_text_rects(&shown,label);
+            assert_eq!(buttons.len(),1,"contact action {label}");
+            let pos=buttons[0].0.center();
+            let pointer=|pressed|egui::Event::PointerButton{pos,button:egui::PointerButton::Primary,pressed,modifiers:egui::Modifiers::NONE};
+            let _=paint(vec![egui::Event::PointerMoved(pos),pointer(true)]);
+            let _=paint(vec![pointer(false)]);
+            drop(paint);
+            selected
+        };
+        let settle=|app:&mut crate::BandoEgui|{
+            let deadline=Instant::now()+Duration::from_secs(8);
+            loop{
+                app.poll_inline_change(&ctx);app.poll_remote_recheck(&ctx);app.poll_source_saves(&ctx);
+                if app.inline_change.is_none()&&app.remote_recheck.is_none(){break;}
+                assert!(Instant::now()<deadline,"contact action timed out");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            assert!(app.source_save_error.is_none(),"{:?}",app.source_save_error);
+            refresh(app);
+        };
+        refresh(&mut app);
+        assert_eq!(contacts(&app)[0]["severity"],"ACTION");
+        assert_ne!(contacts(&app)[0]["canApproveCurrent"],true);
+        assert!(click(&app,"연락처 입력",false).is_none());
+        let stale=click(&app,"연락처 입력",true).unwrap();
+        app.active_id=Some(normal.id.clone());app.handle_review_action(stale,&ctx);
+        assert!(app.inline_editor.is_none()&&app.inline_change.is_none());
+        app.active_id=Some(id.into());app.source_save_error=None;
+        let inquiry=click(&app,"거래처에 문의",true).unwrap();
+        assert!(matches!(&inquiry,Action::CustomerInquiry{recipient_id,cancel:false,..} if recipient_id==&rid));
+        app.handle_review_action(inquiry,&ctx);
+        assert!(app.inline_change.is_some());settle(&mut app);
+        assert_eq!(contacts(&app)[0]["canCancelInquiry"],true);
+        let cancel=click(&app,"문의 취소",true).unwrap();
+        assert!(matches!(&cancel,Action::CustomerInquiry{recipient_id,cancel:true,..} if recipient_id==&rid));
+        app.handle_review_action(cancel,&ctx);settle(&mut app);
+        assert_eq!(contacts(&app)[0]["canRequestInquiry"],true);
+        let enter=click(&app,"연락처 입력",true).unwrap();
+        assert!(matches!(&enter,Action::Navigate{kind,recipient_id,link_key,..} if kind=="CONTACT"&&recipient_id==&rid&&link_key.as_deref().is_some_and(|key|key.ends_with(":mobile"))));
+        app.handle_review_action(enter,&ctx);
+        let editor=app.inline_editor.as_mut().expect("review must open real mobile input");
+        assert_eq!(editor.target.recipient_id,rid);assert_eq!(editor.target.field,"mobile");
+        editor.text="010-1234-5678".into();
+        app.submit_inline_edit(&ctx);
+        assert!(app.inline_change.is_some());settle(&mut app);
+        assert!(contacts(&app).is_empty(),"valid contact must resolve original warning");
+        drop(app.source_autosave.take());
+        let reopened=gateway.load_working_source().unwrap();
+        assert_eq!(reopened.drafts[0].analysis_evidence.as_ref(),Some(&evidence));
+        assert_eq!(reopened.drafts[0].raw,raw);
+        assert_eq!(reopened.drafts[1].raw,normal.raw);
+        assert!(reopened.drafts[1].manual_model.is_none());
+        app.drafts=reopened.drafts;app.analysis=ReceptionAnalysis::from_working_source(&app.drafts[0]);
+        refresh(&mut app);assert!(contacts(&app).is_empty(),"reopened warning must stay resolved");
+        assert_eq!(text(&app.analysis.as_ref().unwrap().recognition["recipients"][0],"mobile"),"010-1234-5678");
+        assert_eq!(gateway.load_business_state().unwrap(),state,"unconfirmed review edits must not mutate operating facts");
+        println!("CONTACT_REVIEW_ROUNDTRIP_OK");
+    }
+
+    #[test]
     fn missing_price_review_routes_the_exact_unit_price_editor(){
         // Use the native issue generator rather than creating the UI card's
         // kind and target by hand. The shared product command integration
