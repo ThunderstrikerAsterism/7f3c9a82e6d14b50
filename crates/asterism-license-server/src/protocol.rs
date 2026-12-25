@@ -45,13 +45,17 @@ pub fn token_digest(token: &str) -> Result<String, &'static str> {
 #[serde(rename_all = "snake_case")]
 pub enum Operation {
     Register,
+    RegisterCustomer,
     Renew,
+    Release,
 }
 impl Operation {
     pub fn label(self) -> &'static str {
         match self {
             Self::Register => "register",
+            Self::RegisterCustomer => "register_customer",
             Self::Renew => "renew",
+            Self::Release => "release",
         }
     }
 }
@@ -74,6 +78,8 @@ pub struct ProofRequest {
     pub nonce: String,
     pub signature: String,
     pub registration_key: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub device_name: Option<String>,
 }
 pub fn proof_message(
     operation: Operation,
@@ -89,6 +95,21 @@ pub fn proof_message(
         registration_digest
     )
     .into_bytes()
+}
+// The name is bound to the device's proof, not accepted as unsigned metadata.
+pub fn valid_device_name(name: &str) -> bool {
+    !name.is_empty() && name == name.trim() && name.chars().count() <= 64
+        && !name.chars().any(char::is_control)
+}
+pub fn proof_message_named(
+    operation: Operation, public_key: &str, nonce: &str, digest: &str, name: Option<&str>,
+) -> Vec<u8> {
+    let mut message = proof_message(operation, public_key, nonce, digest);
+    if let Some(name) = name {
+        message.extend_from_slice(b"\n");
+        message.extend_from_slice(name.as_bytes());
+    }
+    message
 }
 /// Scoped, non-secret recovery state for a previously registered PC.
 #[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]

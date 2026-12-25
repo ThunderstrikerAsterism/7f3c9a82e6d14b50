@@ -1,11 +1,11 @@
 {
   "schemaVersion": 1,
   "id": "license-customer-admin",
-  "screen": "License registration and customer PC administration, settings entry",
+  "screen": "License registration and current-device self-release, settings entry",
   "files": [
     "egui-app/src/license_client.rs",
     "egui-app/src/settings_view.rs"
   ],
   "visualStatus": "NOT_VERIFIED",
-  "reason": "Native UI implementation and application-text correction checkpoint; physical Windows interaction and both actual viewport sizes not yet verified."
+  "reason": "Customer-admin UI retired; current-device registration and self-release implemented. Physical Windows interaction and viewport sizes not yet verified."
 }

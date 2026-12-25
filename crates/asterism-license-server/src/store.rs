@@ -34,6 +34,8 @@ CREATE TABLE events(id INTEGER PRIMARY KEY, at INTEGER NOT NULL, customer TEXT N
 const ADMIN_SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS customer_admins(customer TEXT PRIMARY KEY REFERENCES customers(id),digest TEXT UNIQUE NOT NULL,expires_at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS admin_replacements(device TEXT PRIMARY KEY REFERENCES devices(id),customer TEXT NOT NULL REFERENCES customers(id),digest TEXT UNIQUE NOT NULL REFERENCES registration_keys(digest));
+CREATE TABLE IF NOT EXISTS customer_keys(customer TEXT PRIMARY KEY REFERENCES customers(id), digest TEXT UNIQUE NOT NULL);
+CREATE TABLE IF NOT EXISTS device_names(device TEXT PRIMARY KEY REFERENCES devices(id), name TEXT NOT NULL);
 ";
 const REPLACEMENT_SECONDS: i64 = 900;
 fn init_admin_schema(conn: &mut Connection) -> Result<()> {
@@ -111,6 +113,7 @@ pub struct CustomerSummary {
 #[derive(Debug, serde::Serialize, PartialEq, Eq)]
 pub struct DeviceSummary {
     pub device_id: String,
+    pub name: Option<String>,
     pub active: bool,
     pub created_at: i64,
 }
@@ -236,6 +239,21 @@ impl Store {
         ))?;
         Ok(token)
     }
+    /// One persistent credential per customer; entitlement changes do not issue keys.
+    pub fn issue_customer_key(&mut self, customer: &str, at: i64) -> Result<String> {
+        let tx = sql(self.conn.transaction_with_behavior(TransactionBehavior::Immediate))?;
+        check_clock(&tx, at)?;
+        let active: bool = sql(tx.query_row("SELECT active FROM customers WHERE id=?1", [customer], |r| r.get(0)).optional())?
+            .ok_or("customer_not_found")?;
+        if !active { return Err("customer_inactive"); }
+        if sql(tx.query_row("SELECT EXISTS(SELECT 1 FROM customer_keys WHERE customer=?1)", [customer], |r| r.get::<_,bool>(0)))? {
+            return Err("customer_key_already_issued");
+        }
+        let key = random_token()?;
+        sql(tx.execute("INSERT INTO customer_keys(customer,digest) VALUES(?1,?2)", params![customer,token_digest(&key)?]))?;
+        sql(tx.commit())?;
+        Ok(key)
+    }
     pub fn revoke_device(&mut self, customer: &str, device: &str, at: i64) -> Result<()> {
         let tx = sql(self
             .conn
@@ -283,13 +301,14 @@ impl Store {
             return Err("customer_not_found");
         }
         let mut stmt = sql(self.conn.prepare(
-            "SELECT id,active,created_at FROM devices WHERE customer=?1 ORDER BY created_at,id",
+            "SELECT d.id,d.active,d.created_at,n.name FROM devices d LEFT JOIN device_names n ON n.device=d.id WHERE d.customer=?1 ORDER BY d.created_at,d.id",
         ))?;
         let rows = sql(stmt.query_map([customer], |r| {
             Ok(DeviceSummary {
                 device_id: r.get(0)?,
                 active: r.get(1)?,
                 created_at: r.get(2)?,
+                name: r.get(3)?,
             })
         }))?;
         sql(rows.collect())
@@ -583,18 +602,20 @@ impl Store {
         let pubkey = decode_exact(&request.public_key, 32)?;
         decode_exact(&request.nonce, 32)?;
         let signature = decode_exact(&request.signature, 64)?;
-        let digest = match (request.operation, request.registration_key.as_deref()) {
-            (Operation::Register, Some(v)) => token_digest(v)?,
-            (Operation::Renew, None) => String::new(),
+        let digest = match (request.operation, request.registration_key.as_deref(), request.device_name.as_deref()) {
+            (Operation::Register, Some(v), None) => token_digest(v)?,
+            (Operation::RegisterCustomer, Some(v), Some(name)) if valid_device_name(name) => token_digest(v)?,
+            (Operation::Renew | Operation::Release, None, None) => String::new(),
             _ => return Err("invalid_proof_request"),
         };
         UnparsedPublicKey::new(&ED25519, &pubkey)
             .verify(
-                &proof_message(
+                &proof_message_named(
                     request.operation,
                     &request.public_key,
                     &request.nonce,
                     &digest,
+                    request.device_name.as_deref(),
                 ),
                 &signature,
             )
@@ -611,6 +632,8 @@ impl Store {
         let result = match request.operation {
             Operation::Renew => find_device(&tx, &request.public_key)?.ok_or("unregistered_device"),
             Operation::Register => register(&tx, &digest, &request.public_key, at),
+            Operation::RegisterCustomer => register_customer(&tx, &digest, &request.public_key, request.device_name.as_deref().ok_or("invalid_proof_request")?, at),
+            Operation::Release => release_own_device(&tx, &request.public_key, at),
         };
         let (device, customer, active) = match result {
             Ok(v) => v,
@@ -648,7 +671,9 @@ impl Store {
                 at,
                 customer,
                 device,
-                if grant.denial.is_some() {
+                if request.operation == Operation::Release {
+                    "release"
+                } else if grant.denial.is_some() {
                     "deny"
                 } else {
                     request.operation.label()
@@ -781,6 +806,40 @@ fn register(tx: &Transaction<'_>, digest: &str, public_key: &str, at: i64) -> Re
     ))?;
     if sql(tx.execute("UPDATE registration_keys SET consumed_device=?2 WHERE digest=?1 AND consumed_device IS NULL",params![digest,device]))?!=1{return Err("database_error");}
     Ok((device, customer, true))
+}
+// Both admission and slot release use the same immediate transaction as proof validation.
+fn register_customer(tx: &Transaction<'_>, digest: &str, public_key: &str, name: &str, at: i64) -> Result<Device> {
+    let customer: String = sql(tx.query_row("SELECT customer FROM customer_keys WHERE digest=?1", [digest], |r| r.get(0)).optional())?
+        .ok_or("invalid_registration_key")?;
+    if let Some(existing) = find_device(tx, public_key)? {
+        // A lost response may be retried with the same device proof. A revoked
+        // device cannot reactivate itself under its old identity.
+        if existing.1 == customer && existing.2 {
+            sql(tx.execute("INSERT INTO device_names(device,name) VALUES(?1,?2) ON CONFLICT(device) DO UPDATE SET name=excluded.name",params![existing.0,name]))?;
+            return Ok(existing);
+        }
+        return Err("device_already_registered");
+    }
+    require_active_customer(tx, &customer, at)?;
+    let limit: u32 = sql(tx.query_row("SELECT pc_limit FROM customers WHERE id=?1", [&customer], |r| r.get(0)))?;
+    let slots: u32 = sql(tx.query_row("SELECT count(*) FROM devices WHERE customer=?1 AND active=1", [&customer], |r| r.get(0)))?;
+    // Old replacement reservations cannot be redeemed through the retired
+    // public protocol and must not strand usable capacity.
+    if slots >= limit { return Err("pc_limit"); }
+    let device = random_token()?;
+    sql(tx.execute("INSERT INTO devices VALUES(?1,?2,?3,1,?4)", params![device,customer,public_key,at]))?;
+    sql(tx.execute("INSERT INTO device_names(device,name) VALUES(?1,?2)", params![device,name]))?;
+    Ok((device,customer,true))
+}
+fn release_own_device(tx: &Transaction<'_>, public_key: &str, _at: i64) -> Result<Device> {
+    let (device,customer,active) = find_device(tx,public_key)?.ok_or("unregistered_device")?;
+    if active {
+        if sql(tx.execute("UPDATE devices SET active=0 WHERE id=?1 AND public_key=?2 AND active=1",params![device,public_key]))? != 1 {
+            return Err("database_error");
+        }
+    }
+    // Idempotent: signed denial for the same device, even when the response was lost.
+    Ok((device,customer,false))
 }
 fn build_grant(
     tx: &Transaction<'_>,

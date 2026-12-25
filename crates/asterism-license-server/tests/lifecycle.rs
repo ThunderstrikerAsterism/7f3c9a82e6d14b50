@@ -49,11 +49,13 @@ impl Device {
     ) -> ProofRequest {
         let digest = token.map(|t| token_digest(t).unwrap()).unwrap_or_default();
         let public_key = self.public();
-        let sig = self.0.sign(&proof_message(
+        let name=(operation==Operation::RegisterCustomer).then_some("test PC");
+        let sig = self.0.sign(&proof_message_named(
             operation,
             &public_key,
             &challenge.nonce,
             &digest,
+            name,
         ));
         ProofRequest {
             operation,
@@ -61,6 +63,7 @@ impl Device {
             nonce: challenge.nonce.clone(),
             signature: encode(sig.as_ref()),
             registration_key: token.map(str::to_owned),
+            device_name: name.map(str::to_owned),
         }
     }
     fn proof(
@@ -297,12 +300,11 @@ fn simultaneous_registration_cannot_double_redeem_or_exceed_slot() {
     let mut s = Store::init(&f.0).unwrap();
     let at = 1_800_000_000;
     setup(&mut s, "qa-company", 1, at);
-    let first = s.issue_key("qa-company", at + 1000, at).unwrap();
-    let second = s.issue_key("qa-company", at + 1000, at).unwrap();
+    let key = s.issue_customer_key("qa-company", at).unwrap();
     let a = Device::new();
     let b = Device::new();
-    let p = a.proof(&mut s, Operation::Register, Some(&first), at);
-    let q = b.proof(&mut s, Operation::Register, Some(&second), at);
+    let p = a.proof(&mut s, Operation::RegisterCustomer, Some(&key), at);
+    let q = b.proof(&mut s, Operation::RegisterCustomer, Some(&key), at);
     drop(s);
     let barrier = std::sync::Arc::new(std::sync::Barrier::new(2));
     let run = |proof| {
@@ -326,25 +328,17 @@ fn simultaneous_registration_cannot_double_redeem_or_exceed_slot() {
         1
     );
     let mut s = Store::open(&f.0).unwrap();
-    // Same token race also cannot add a second PC even after limit expands.
+    // The same customer key can fill two additional slots concurrently.
     s.set_customer("qa-company", true, 3).unwrap();
-    let t = s.issue_key("qa-company", at + 1000, at).unwrap();
-    let c = Device::new();
-    let d = Device::new();
-    let p = c.proof(&mut s, Operation::Register, Some(&t), at);
-    let q = d.proof(&mut s, Operation::Register, Some(&t), at);
+    let c=Device::new(); let d=Device::new();
+    let p=c.proof(&mut s,Operation::RegisterCustomer,Some(&key),at);
+    let q=d.proof(&mut s,Operation::RegisterCustomer,Some(&key),at);
     drop(s);
-    let x = run(p);
-    let y = run(q);
-    let results = [x.join().unwrap(), y.join().unwrap()];
-    assert_eq!(results.iter().filter(|r| r.is_ok()).count(), 1);
-    assert_eq!(
-        results
-            .iter()
-            .filter(|r| r.as_ref().err() == Some(&"registration_key_used"))
-            .count(),
-        1
-    );
+    let x=run(p);let y=run(q);
+    let results=[x.join().unwrap(),y.join().unwrap()];
+    assert!(results.iter().all(|r|r.is_ok()));
+    let s=Store::open(&f.0).unwrap();
+    assert_eq!(s.customers().unwrap()[0].active_devices,3);
 }
 
 fn post<T: serde::Serialize>(addr: SocketAddr, path: &str, body: &T) -> (u16, String) {
@@ -375,7 +369,7 @@ async fn loopback_http_real_registration_and_renewal_no_admin_route() {
     let mut s = Store::init(&f.0).unwrap();
     let at = now().unwrap();
     setup(&mut s, "qa-http", 1, at);
-    let t = s.issue_key("qa-http", at + 600, at).unwrap();
+    let t = s.issue_customer_key("qa-http", at).unwrap();
     let pubkey = decode_exact(&s.public_key(), 32).unwrap();
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
         .await
@@ -385,14 +379,14 @@ async fn loopback_http_real_registration_and_renewal_no_admin_route() {
     tokio::task::spawn_blocking(move || {
         let d = Device::new();
         let mut registered = None;
-        for operation in [Operation::Register, Operation::Renew] {
+        for operation in [Operation::RegisterCustomer, Operation::Renew] {
             let (status, body) = post(addr, "/v1/challenge", &d.challenge_request(operation));
             assert_eq!(status, 200);
             let challenge: ChallengeResponse = serde_json::from_str(&body).unwrap();
             let request = d.request(
                 operation,
                 &challenge,
-                (operation == Operation::Register).then_some(t.as_str()),
+                (operation == Operation::RegisterCustomer).then_some(t.as_str()),
             );
             let (status, body) = post(addr, "/v1/prove", &request);
             assert_eq!(status, 200, "{body}");
@@ -535,70 +529,42 @@ fn operator_inventory_and_atomic_replacement_preserve_scope_and_grant_boundary()
 
 #[test]
 fn local_operator_cli_lists_and_replaces_only_the_selected_customer_device() {
-    let fixture = Fixture::new();
-    let mut store = Store::init(&fixture.0).unwrap();
-    let at = now().unwrap();
-    setup(&mut store, "qa-cli-a", 1, at);
-    setup(&mut store, "qa-cli-b", 1, at);
-    let old = Device::new();
-    let token = store.issue_key("qa-cli-a", at + 3600, at).unwrap();
-    let signed = old
-        .prove(&mut store, Operation::Register, Some(&token), at)
-        .unwrap();
-    let device = grant(&store, &signed).device_id;
+    let fixture=Fixture::new();
+    let mut store=Store::init(&fixture.0).unwrap();
+    let at=now().unwrap();
+    setup(&mut store,"qa-cli-a",1,at);setup(&mut store,"qa-cli-b",1,at);
     drop(store);
-    let cli = |args: &[&str]| {
-        std::process::Command::new(env!("CARGO_BIN_EXE_asterism-license-server"))
-            .arg(&fixture.0)
-            .args(args)
-            .output()
-            .unwrap()
-    };
-    let list = cli(&["list-customers"]);
-    assert!(list.status.success());
-    let customers: serde_json::Value = serde_json::from_slice(&list.stdout).unwrap();
-    assert_eq!(customers[0]["customer_id"], "qa-cli-a");
-    assert_eq!(customers[0]["active_devices"], 1);
-    let listed = cli(&["list-devices", "qa-cli-a"]);
-    assert!(listed.status.success());
-    let devices: serde_json::Value = serde_json::from_slice(&listed.stdout).unwrap();
-    assert_eq!(devices[0]["device_id"], device.as_str());
-    assert!(devices[0].get("public_key").is_none());
-    let until = (at + 3600).to_string();
-    let issued = cli(&["issue-customer-admin", "qa-cli-a", &until]);
+    let cli=|args:&[&str]|std::process::Command::new(env!("CARGO_BIN_EXE_asterism-license-server")).arg(&fixture.0).args(args).output().unwrap();
+    let issued=cli(&["issue-customer-key","qa-cli-a"]);
     assert!(issued.status.success());
-    let admin = std::str::from_utf8(&issued.stdout).unwrap().trim();
-    let mut check = Store::open(&fixture.0).unwrap();
-    assert_eq!(
-        check.admin_devices(admin, now().unwrap()).unwrap()[0].device_id,
-        device
-    );
-    drop(check);
-    let revoked = cli(&["revoke-customer-admin", "qa-cli-a"]);
-    assert!(revoked.status.success());
-    let mut check = Store::open(&fixture.0).unwrap();
-    assert_eq!(
-        check.admin_devices(admin, now().unwrap()),
-        Err("invalid_admin_credential")
-    );
-    drop(check);
-    let denied = cli(&["replace-device", "qa-cli-b", &device, &until]);
-    assert!(!denied.status.success());
-    assert!(denied.stdout.is_empty());
-    let replaced = cli(&["replace-device", "qa-cli-a", &device, &until]);
-    assert!(replaced.status.success());
-    let key = std::str::from_utf8(&replaced.stdout).unwrap().trim();
+    let key=std::str::from_utf8(&issued.stdout).unwrap().trim();
     assert!(token_digest(key).is_ok());
-    let mut reopened = Store::open(&fixture.0).unwrap();
+    assert!(!cli(&["issue-customer-key","qa-cli-a"]).status.success());
+    let old=Device::new();
+    let mut store=Store::open(&fixture.0).unwrap();
+    let signed=old.prove(&mut store,Operation::RegisterCustomer,Some(key),now().unwrap()).unwrap();
+    let device=grant(&store,&signed).device_id;
+    drop(store);
+    let list=cli(&["list-customers"]);assert!(list.status.success());
+    let customers:serde_json::Value=serde_json::from_slice(&list.stdout).unwrap();
+    assert_eq!(customers[0]["customer_id"],"qa-cli-a");assert_eq!(customers[0]["active_devices"],1);
+    let listed=cli(&["list-devices","qa-cli-a"]);assert!(listed.status.success());
+    let devices:serde_json::Value=serde_json::from_slice(&listed.stdout).unwrap();
+    assert_eq!(devices[0]["device_id"],device.as_str());assert_eq!(devices[0]["name"],"test PC");
+    assert!(devices[0].get("public_key").is_none());
+    let until=(at+3600).to_string();
+    assert!(!cli(&["issue-key","qa-cli-a",&until]).status.success());
+    assert!(!cli(&["issue-customer-admin","qa-cli-a",&until]).status.success());
+    assert!(!cli(&["replace-device","qa-cli-a",&device,&until]).status.success());
+    assert!(!cli(&["revoke-device","qa-cli-b",&device]).status.success());
+    assert!(cli(&["revoke-device","qa-cli-a",&device]).status.success());
+    let mut reopened=Store::open(&fixture.0).unwrap();
     assert!(!reopened.customer_devices("qa-cli-a").unwrap()[0].active);
     assert!(reopened.customer_devices("qa-cli-b").unwrap().is_empty());
-    let at = now().unwrap();
-    let new = Device::new();
-    let signed = new
-        .prove(&mut reopened, Operation::Register, Some(key), at)
-        .unwrap();
-    assert_eq!(grant(&reopened, &signed).customer_id, "qa-cli-a");
-    assert_eq!(reopened.customers().unwrap()[0].active_devices, 1);
+    let new=Device::new();
+    let signed=new.prove(&mut reopened,Operation::RegisterCustomer,Some(key),now().unwrap()).unwrap();
+    assert_eq!(grant(&reopened,&signed).customer_id,"qa-cli-a");
+    assert_eq!(reopened.customers().unwrap()[0].active_devices,1);
 }
 
 #[test]
@@ -796,71 +762,51 @@ fn customer_admin_scoped_credential_atomic_replacement_retry_and_reserved_slot()
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn customer_admin_loopback_http_requires_scoped_credential_and_no_developer_route() {
-    let f = Fixture::new();
-    let mut s = Store::init(&f.0).unwrap();
-    let at = now().unwrap();
-    setup(&mut s, "qa-http-admin-a", 1, at);
-    setup(&mut s, "qa-http-admin-b", 1, at);
-    let a = Device::new();
-    let b = Device::new();
-    let t = s.issue_key("qa-http-admin-a", at + 3600, at).unwrap();
-    let signed = a.prove(&mut s, Operation::Register, Some(&t), at).unwrap();
-    let device = grant(&s, &signed).device_id;
-    let t = s.issue_key("qa-http-admin-b", at + 3600, at).unwrap();
-    let signed = b.prove(&mut s, Operation::Register, Some(&t), at).unwrap();
-    let other = grant(&s, &signed).device_id;
-    let admin = s
-        .issue_customer_admin("qa-http-admin-a", at + 3600, at)
-        .unwrap();
-    let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
-        .await
-        .unwrap();
-    let addr = listener.local_addr().unwrap();
-    let worker = tokio::spawn(async move { axum::serve(listener, router(s)).await.unwrap() });
-    tokio::task::spawn_blocking(move|| {
+    let f=Fixture::new();
+    let mut s=Store::init(&f.0).unwrap();
+    let at=now().unwrap();
+    setup(&mut s,"qa-http-admin-a",1,at);
+    setup(&mut s,"qa-http-admin-b",1,at);
+    let a=Device::new(); let b=Device::new();
+    let key_a=s.issue_customer_key("qa-http-admin-a",at).unwrap();
+    let key_b=s.issue_customer_key("qa-http-admin-b",at).unwrap();
+    let signed=a.prove(&mut s,Operation::RegisterCustomer,Some(&key_a),at).unwrap();
+    let g=grant(&s,&signed);
+    let signed=b.prove(&mut s,Operation::RegisterCustomer,Some(&key_b),at).unwrap();
+    let other=grant(&s,&signed);
+    let retired=s.issue_customer_admin("qa-http-admin-a",at+3600,at).unwrap();
+    let public=decode_exact(&s.public_key(),32).unwrap();
+    let listener=tokio::net::TcpListener::bind(("127.0.0.1",0)).await.unwrap();
+    let addr=listener.local_addr().unwrap();
+    let worker=tokio::spawn(async move{axum::serve(listener,router(s)).await.unwrap()});
+    tokio::task::spawn_blocking(move||{
         let empty=serde_json::json!({});
-        assert_eq!(post(addr,"/v1/customer-admin/devices",&empty).0,401);
-        let bogus=random_token().unwrap();
-        assert_eq!(post_auth(addr,"/v1/customer-admin/devices",&empty,Some(&bogus)).0,401);
-        let (status,body)=post_auth(addr,"/v1/customer-admin/devices",&empty,Some(&admin));
-        assert_eq!(status,200);
-        let items: serde_json::Value=serde_json::from_str(&body).unwrap();
-        assert_eq!(items.as_array().unwrap().len(),1);
-        assert_eq!(items[0]["device_id"],device.as_str());
-        assert_eq!(items[0]["state"],"active");
-        assert!(items[0]["pending_until"].is_null());
-        assert!(!body.contains(&other));
-        assert!(!body.contains(&admin));
-        let token=random_token().unwrap();
-        let digest=token_digest(&token).unwrap();
-        let wrong=AdminReplaceRequest{device_id:other,registration_digest:digest.clone()};
-        assert_eq!(post_auth(addr,"/v1/customer-admin/replace",&wrong,Some(&admin)).0,401);
-        let forged=serde_json::json!({"device_id":device,"registration_digest":digest,"customer":"qa-http-admin-b"});
-        assert_eq!(post_auth(addr,"/v1/customer-admin/replace",&forged,Some(&admin)).0,422);
-        let req=AdminReplaceRequest{device_id:device,registration_digest:digest};
-        let (status,body)=post_auth(addr,"/v1/customer-admin/replace",&req,Some(&admin));
-        assert_eq!(status,200,"{body}");
-        let result: AdminReplacement=serde_json::from_str(&body).unwrap();
-        let (status,body)=post_auth(addr,"/v1/customer-admin/devices",&empty,Some(&admin));
-        assert_eq!(status,200);
-        let rows: Vec<AdminDeviceSummary>=serde_json::from_str(&body).unwrap();
-        assert_eq!(rows[0].state,AdminDeviceState::ReplacementPending);
-        assert_eq!(rows[0].pending_until,Some(result.expires_at));
-        assert!(!body.contains(&token));
-        assert!(!body.contains(&req.registration_digest));
-        let (status,body)=post_auth(addr,"/v1/customer-admin/replace",&req,Some(&admin));
-        assert_eq!(status,200);
-        assert_eq!(serde_json::from_str::<AdminReplacement>(&body).unwrap(),result);
-        let d=Device::new();
-        let (status,body)=post(addr,"/v1/challenge",&d.challenge_request(Operation::Register));
+        // Even a formerly valid scoped credential can no longer use remote admin.
+        assert_eq!(post_auth(addr,"/v1/customer-admin/devices",&empty,Some(&retired)).0,404);
+        assert_eq!(post_auth(addr,"/v1/customer-admin/replace",&empty,Some(&retired)).0,404);
+        assert_eq!(post(addr,"/v1/admin/set-customer",&empty).0,404);
+        assert_eq!(post(addr,"/v1/challenge",&a.challenge_request(Operation::Register)).0,401);
+        let (status,body)=post(addr,"/v1/challenge",&a.challenge_request(Operation::Release));
         assert_eq!(status,200);
         let challenge=serde_json::from_str(&body).unwrap();
-        let request=d.request(Operation::Register,&challenge,Some(&token));
-        assert_eq!(post(addr,"/v1/prove",&request).0,200);
-        assert_eq!(post_auth(addr,"/v1/admin/set-customer",&empty,Some(&admin)).0,404);
+        let req=a.request(Operation::Release,&challenge,None);
+        let mut forged=serde_json::to_value(&req).unwrap();
+        forged["device_id"]=serde_json::json!(other.device_id);
+        assert_eq!(post(addr,"/v1/prove",&forged).0,422);
+        let (status,body)=post(addr,"/v1/prove",&req);
+        assert_eq!(status,200);
+        let signed:SignedGrant=serde_json::from_str(&body).unwrap();
+        let denied=verify_signed_grant(&public,&signed).unwrap();
+        assert_eq!(denied.device_id,g.device_id);
+        assert!(denied.denial.is_some());
+        let (status,body)=post(addr,"/v1/challenge",&b.challenge_request(Operation::Renew));assert_eq!(status,200);
+        let challenge=serde_json::from_str(&body).unwrap();
+        let (status,body)=post(addr,"/v1/prove",&b.request(Operation::Renew,&challenge,None));
+        assert_eq!(status,200);
+        let signed:SignedGrant=serde_json::from_str(&body).unwrap();
+        assert!(verify_signed_grant(&public,&signed).unwrap().denial.is_none());
     }).await.unwrap();
-    worker.abort();
-    let _ = worker.await;
+    worker.abort();let _=worker.await;
 }
 
 #[test]
@@ -876,7 +822,7 @@ fn previous_authority_schema_migrates_without_changing_existing_license() {
     let public = s.public_key();
     drop(s);
     let c = rusqlite::Connection::open(f.0.join("license.sqlite")).unwrap();
-    c.execute_batch("DROP TABLE admin_replacements; DROP TABLE customer_admins;")
+    c.execute_batch("DROP TABLE device_names; DROP TABLE customer_keys; DROP TABLE admin_replacements; DROP TABLE customer_admins;")
         .unwrap();
     drop(c);
     let mut s = Store::open(&f.0).unwrap();
@@ -892,106 +838,121 @@ fn previous_authority_schema_migrates_without_changing_existing_license() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn host_cutover_preserves_pending_replacement_and_existing_devices() {
-    let old = Fixture::new();
-    let new = Fixture::new();
-    let mut store = Store::init(&old.0).unwrap();
-    let at = now().unwrap();
-    setup(&mut store, "qa-cutover-a", 1, at);
-    setup(&mut store, "qa-cutover-b", 1, at);
-    let a_key = store.issue_key("qa-cutover-a", at + 3600, at).unwrap();
-    let b_key = store.issue_key("qa-cutover-b", at + 3600, at).unwrap();
-    let admin = store.issue_customer_admin("qa-cutover-a", at + 3600, at).unwrap();
-    let public = decode_exact(&store.public_key(), 32).unwrap();
-    let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
-    let old_addr = listener.local_addr().unwrap();
-    // Reserve a different endpoint while both sockets exist; only the old
-    // authority serves requests before cutover.
-    let new_listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
-    let new_addr = new_listener.local_addr().unwrap();
-    assert_ne!(old_addr, new_addr);
-    let worker = tokio::spawn(async move { axum::serve(listener, router(store)).await.unwrap() });
-    fn exchange(addr: SocketAddr, d: &Device, op: Operation, token: Option<&str>) -> (u16, String) {
-        let (status, body) = post(addr, "/v1/challenge", &d.challenge_request(op));
-        assert_eq!(status, 200);
-        let challenge: ChallengeResponse = serde_json::from_str(&body).unwrap();
-        post(addr, "/v1/prove", &d.request(op, &challenge, token))
+    let old=Fixture::new(); let new=Fixture::new();
+    let mut store=Store::init(&old.0).unwrap();
+    let at=now().unwrap();
+    setup(&mut store,"qa-cutover-a",1,at);setup(&mut store,"qa-cutover-b",1,at);
+    let a_key=store.issue_customer_key("qa-cutover-a",at).unwrap();
+    let b_key=store.issue_customer_key("qa-cutover-b",at).unwrap();
+    let public=decode_exact(&store.public_key(),32).unwrap();
+    let listener=tokio::net::TcpListener::bind(("127.0.0.1",0)).await.unwrap();
+    let old_addr=listener.local_addr().unwrap();
+    let new_listener=tokio::net::TcpListener::bind(("127.0.0.1",0)).await.unwrap();
+    let new_addr=new_listener.local_addr().unwrap();assert_ne!(old_addr,new_addr);
+    let worker=tokio::spawn(async move{axum::serve(listener,router(store)).await.unwrap()});
+    fn exchange(addr:SocketAddr,d:&Device,op:Operation,token:Option<&str>)->(u16,String){
+        let (status,body)=post(addr,"/v1/challenge",&d.challenge_request(op));assert_eq!(status,200);
+        let challenge=serde_json::from_str(&body).unwrap();post(addr,"/v1/prove",&d.request(op,&challenge,token))
     }
-    let before_public = public.clone();
-    let (a, b, a_id, b_id, before, token, receipt, request, admin) =
-        tokio::task::spawn_blocking(move || {
-            let a = Device::new();
-            let b = Device::new();
-            let (status, body) = exchange(old_addr, &a, Operation::Register, Some(&a_key));
-            assert_eq!(status, 200);
-            let before: SignedGrant = serde_json::from_str(&body).unwrap();
-            let g = verify_signed_grant(&before_public, &before).unwrap();
-            let (status, body) = exchange(old_addr, &b, Operation::Register, Some(&b_key));
-            assert_eq!(status, 200);
-            let b_grant: SignedGrant = serde_json::from_str(&body).unwrap();
-            let b_id = verify_signed_grant(&before_public, &b_grant).unwrap().device_id;
-            let token = random_token().unwrap();
-            let request = AdminReplaceRequest {
-                device_id: g.device_id.clone(),
-                registration_digest: token_digest(&token).unwrap(),
-            };
-            let (status, body) = post_auth(old_addr, "/v1/customer-admin/replace", &request, Some(&admin));
-            assert_eq!(status, 200);
-            let receipt: AdminReplacement = serde_json::from_str(&body).unwrap();
-            (a, b, g.device_id, b_id, before, token, receipt, request, admin)
-        }).await.unwrap();
-    // Shut down the source before the final snapshot. Never serve the
-    // source and restored copy concurrently.
-    worker.abort();
-    let _ = worker.await;
-    assert!(TcpStream::connect_timeout(&old_addr, Duration::from_secs(2)).is_err());
-    let source = Store::open(&old.0).unwrap();
-    source.backup(&new.0).unwrap();
-    drop(source);
-    let restored = Store::open(&new.0).unwrap();
-    assert_eq!(decode_exact(&restored.public_key(), 32).unwrap(), public);
-    assert_eq!(verify_signed_grant(&public, &before).unwrap().device_id, a_id);
-    let migrated = tokio::spawn(async move { axum::serve(new_listener, router(restored)).await.unwrap() });
-    tokio::task::spawn_blocking(move || {
-        let empty = serde_json::json!({});
-        let (status, body) = post_auth(new_addr, "/v1/customer-admin/devices", &empty, Some(&admin));
-        assert_eq!(status, 200);
-        let rows: Vec<AdminDeviceSummary> = serde_json::from_str(&body).unwrap();
-        assert_eq!(rows.len(), 1);
-        assert_eq!(rows[0].device_id, a_id);
-        assert_eq!(rows[0].state, AdminDeviceState::ReplacementPending);
-        assert_eq!(rows[0].pending_until, Some(receipt.expires_at));
-        assert!(!body.contains(&b_id));
-        let (status, body) = post_auth(new_addr, "/v1/customer-admin/replace", &request, Some(&admin));
-        assert_eq!(status, 200);
-        assert_eq!(serde_json::from_str::<AdminReplacement>(&body).unwrap(), receipt);
-        let (status, body) = exchange(new_addr, &a, Operation::Renew, None);
-        assert_eq!(status, 200);
-        let denied: SignedGrant = serde_json::from_str(&body).unwrap();
-        let denied = verify_signed_grant(&public, &denied).unwrap();
-        assert_eq!(denied.device_id, a_id);
-        assert!(denied.denial.is_some());
-        let (status, body) = exchange(new_addr, &b, Operation::Renew, None);
-        assert_eq!(status, 200);
-        let renewed: SignedGrant = serde_json::from_str(&body).unwrap();
-        let renewed = verify_signed_grant(&public, &renewed).unwrap();
-        assert_eq!(renewed.device_id, b_id);
-        assert!(renewed.denial.is_none());
-        let replacement = Device::new();
-        let (status, body) = exchange(new_addr, &replacement, Operation::Register, Some(&token));
-        assert_eq!(status, 200);
-        let registered: SignedGrant = serde_json::from_str(&body).unwrap();
-        let g = verify_signed_grant(&public, &registered).unwrap();
-        assert_eq!(g.customer_id, "qa-cutover-a");
-        assert_ne!(g.device_id, a_id);
-        assert!(g.denial.is_none());
-        assert_eq!(exchange(new_addr, &Device::new(), Operation::Register, Some(&token)).0, 401);
-        let (status, body) = post_auth(new_addr, "/v1/customer-admin/devices", &empty, Some(&admin));
-        assert_eq!(status, 200);
-        let rows: Vec<AdminDeviceSummary> = serde_json::from_str(&body).unwrap();
-        assert_eq!(rows.len(), 2);
-        assert!(rows.iter().any(|r| r.device_id == a_id && r.state == AdminDeviceState::ReplacementConsumed));
-        assert!(rows.iter().any(|r| r.device_id == g.device_id && r.state == AdminDeviceState::Active));
+    let before_public=public.clone();
+    let (a,b,a_id,b_id,before,a_key)=tokio::task::spawn_blocking(move||{
+        let a=Device::new();let b=Device::new();
+        let (status,body)=exchange(old_addr,&a,Operation::RegisterCustomer,Some(&a_key));assert_eq!(status,200);
+        let before:SignedGrant=serde_json::from_str(&body).unwrap();
+        let a_id=verify_signed_grant(&before_public,&before).unwrap().device_id;
+        let (status,body)=exchange(old_addr,&b,Operation::RegisterCustomer,Some(&b_key));assert_eq!(status,200);
+        let signed:SignedGrant=serde_json::from_str(&body).unwrap();
+        let b_id=verify_signed_grant(&before_public,&signed).unwrap().device_id;
+        // Source committed release; response can be lost before moving the host.
+        assert_eq!(exchange(old_addr,&a,Operation::Release,None).0,200);
+        (a,b,a_id,b_id,before,a_key)
     }).await.unwrap();
-    migrated.abort();
-    let _ = migrated.await;
+    worker.abort();let _=worker.await;
+    assert!(TcpStream::connect_timeout(&old_addr,Duration::from_secs(2)).is_err());
+    let source=Store::open(&old.0).unwrap();source.backup(&new.0).unwrap();drop(source);
+    let restored=Store::open(&new.0).unwrap();
+    assert_eq!(decode_exact(&restored.public_key(),32).unwrap(),public);
+    assert_eq!(verify_signed_grant(&public,&before).unwrap().device_id,a_id);
+    let migrated=tokio::spawn(async move{axum::serve(new_listener,router(restored)).await.unwrap()});
+    tokio::task::spawn_blocking(move||{
+        let (status,body)=exchange(new_addr,&a,Operation::Release,None);assert_eq!(status,200);
+        let signed:SignedGrant=serde_json::from_str(&body).unwrap();
+        let denied=verify_signed_grant(&public,&signed).unwrap();
+        assert_eq!(denied.device_id,a_id);assert!(denied.denial.is_some());
+        let (status,body)=exchange(new_addr,&b,Operation::Renew,None);assert_eq!(status,200);
+        let signed:SignedGrant=serde_json::from_str(&body).unwrap();
+        let active=verify_signed_grant(&public,&signed).unwrap();
+        assert_eq!(active.device_id,b_id);assert!(active.denial.is_none());
+        let replacement=Device::new();
+        let (status,body)=exchange(new_addr,&replacement,Operation::RegisterCustomer,Some(&a_key));assert_eq!(status,200);
+        let signed:SignedGrant=serde_json::from_str(&body).unwrap();
+        let g=verify_signed_grant(&public,&signed).unwrap();
+        assert_eq!(g.customer_id,"qa-cutover-a");assert_ne!(g.device_id,a_id);assert!(g.denial.is_none());
+        assert_eq!(exchange(new_addr,&Device::new(),Operation::RegisterCustomer,Some(&a_key)).0,401);
+    }).await.unwrap();
+    migrated.abort();let _=migrated.await;
+}
+
+#[test]
+fn one_customer_key_named_devices_and_self_release() {
+    let f = Fixture::new();
+    let mut s = Store::init(&f.0).unwrap();
+    let at = 1_800_000_000;
+    setup(&mut s, "customer", 2, at);
+    setup(&mut s, "other", 1, at);
+    let key = s.issue_customer_key("customer", at).unwrap();
+    assert_eq!(s.issue_customer_key("customer",at).unwrap_err(), "customer_key_already_issued");
+    let other = s.issue_customer_key("other",at).unwrap();
+    let a=Device::new(); let b=Device::new(); let c=Device::new();
+    let proof = |s: &mut Store, d: &Device, token: &str, name: &str, time: i64| {
+        let ch=s.challenge(d.challenge_request(Operation::RegisterCustomer),time).unwrap();
+        let mut req=d.request(Operation::RegisterCustomer,&ch,Some(token));
+        req.device_name=Some(name.to_owned());
+        req.signature=encode(d.0.sign(&proof_message_named(Operation::RegisterCustomer,&req.public_key,&req.nonce,&token_digest(token).unwrap(),Some(name))).as_ref());
+        req
+    };
+    let mut forged=proof(&mut s,&a,&key,"store",at);
+    forged.device_name=Some("changed".to_owned());
+    assert_eq!(s.prove(forged,at).unwrap_err(),"invalid_device_proof");
+    let p=proof(&mut s,&a,&key,"store",at);
+    let signed=s.prove(p,at).unwrap();
+    let ga=grant(&s,&signed);
+    let p=proof(&mut s,&a,&key,"store",at+1);
+    let signed=s.prove(p,at+1).unwrap();
+    assert_eq!(grant(&s,&signed).device_id,ga.device_id);
+    let p=proof(&mut s,&b,&key,"factory",at+2);
+    let signed=s.prove(p,at+2).unwrap();
+    let gb=grant(&s,&signed);
+    let p=proof(&mut s,&c,&key,"third",at+3);
+    assert_eq!(s.prove(p,at+3).unwrap_err(),"pc_limit");
+    let p=proof(&mut s,&a,&other,"wrong customer",at+4);
+    assert_eq!(s.prove(p,at+4).unwrap_err(),"device_already_registered");
+    let list=s.customer_devices("customer").unwrap();
+    assert_eq!(list.len(),2);
+    assert!(list.iter().any(|d|d.device_id==ga.device_id&&d.name.as_deref()==Some("store")));
+    assert!(list.iter().any(|d|d.device_id==gb.device_id&&d.name.as_deref()==Some("factory")));
+    let p=a.proof(&mut s,Operation::Release,None,at+5);
+    let denied=s.prove(p,at+5).unwrap();
+    assert_eq!(grant(&s,&denied).denial.as_deref(),Some("device_revoked"));
+    let p=a.proof(&mut s,Operation::Release,None,at+6);
+    let denied=s.prove(p,at+6).unwrap();
+    assert_eq!(grant(&s,&denied).device_id,ga.device_id);
+    assert!(s.customer_devices("customer").unwrap().iter().any(|d|d.device_id==gb.device_id&&d.active));
+    let p=proof(&mut s,&a,&key,"store",at+7);
+    assert_eq!(s.prove(p,at+7).unwrap_err(),"device_already_registered");
+    let p=proof(&mut s,&c,&key,"replacement",at+8);
+    assert!(s.prove(p,at+8).is_ok());
+    drop(s);
+    let mut s=Store::open(&f.0).unwrap();
+    s.set_entitlement("customer","cafe24","direct",at+10000,true).unwrap();
+    let p=b.proof(&mut s,Operation::Renew,None,at+9);
+    let signed=s.prove(p,at+9).unwrap();
+    assert!(grant(&s,&signed).entitlements.iter().any(|e|e.module=="cafe24"));
+    assert_eq!(s.revoke_device("other",&gb.device_id,at+10).unwrap_err(),"device_not_found_or_inactive");
+    s.revoke_device("customer",&gb.device_id,at+10).unwrap();
+    let p=b.proof(&mut s,Operation::Renew,None,at+11);
+    let signed=s.prove(p,at+11).unwrap();
+    assert_eq!(grant(&s,&signed).denial.as_deref(),Some("device_revoked"));
+    let p=proof(&mut s,&Device::new(),&key,"new pc",at+12);
+    assert!(s.prove(p,at+12).is_ok());
 }

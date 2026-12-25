@@ -34,8 +34,7 @@ class Proxy(http.server.BaseHTTPRequestHandler):
         pass  # No headers, credentials, requests, or bodies in logs.
 
     def do_POST(self):
-        if self.path not in ("/v1/challenge", "/v1/prove", "/v1/customer-admin/devices",
-                             "/v1/customer-admin/replace"):
+        if self.path not in ("/v1/challenge", "/v1/prove"):
             self.send_error(404)
             return
         if self.server.redirect_only:

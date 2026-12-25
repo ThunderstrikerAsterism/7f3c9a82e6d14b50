@@ -1,4 +1,4 @@
-//! Local-only developer operator commands; remote customer administration is separately scoped.
+//! Local-only developer operator commands; clients may only release their own device.
 use asterism_license_server::{
     router,
     store::{self, Store},
@@ -59,17 +59,9 @@ async fn run() -> Result<(), &'static str> {
         ("set-entitlement", [customer, module, source, until, active]) => {
             server.set_entitlement(customer, module, source, parse(until)?, parse(active)?)?
         }
-        ("issue-key", [customer, until]) => {
-            let token = server.issue_key(customer, parse(until)?, store::now()?)?;
-            // Explicit local operator action; not included in server logs.
+        ("issue-customer-key", [customer]) => {
+            let token = server.issue_customer_key(customer, store::now()?)?;
             println!("{token}");
-        }
-        ("issue-customer-admin", [customer, until]) => {
-            let credential = server.issue_customer_admin(customer, parse(until)?, store::now()?)?;
-            println!("{credential}");
-        }
-        ("revoke-customer-admin", [customer]) => {
-            server.revoke_customer_admin(customer, store::now()?)?
         }
         ("list-customers", []) => {
             println!(
@@ -84,11 +76,6 @@ async fn run() -> Result<(), &'static str> {
                     .map_err(|_| "encoding_failed")?
             );
         }
-        ("replace-device", [customer, device, until]) => {
-            let token = server.replace_device(customer, device, parse(until)?, store::now()?)?;
-            // Explicit local operator action; the server never logs this token.
-            println!("{token}");
-        }
         ("revoke-device", [customer, device]) => {
             server.revoke_device(customer, device, store::now()?)?
         }
@@ -102,7 +89,7 @@ async fn run() -> Result<(), &'static str> {
 async fn main() {
     if let Err(error) = run().await {
         if error == "usage" {
-            eprintln!("Usage: asterism-license-server <absolute private data directory> <init|serve PORT|create-customer ID LIMIT|set-customer ID ACTIVE LIMIT|set-entitlement CUSTOMER MODULE SOURCE UNIX_EXPIRY ACTIVE|issue-key CUSTOMER UNIX_EXPIRY|issue-customer-admin CUSTOMER UNIX_EXPIRY|revoke-customer-admin CUSTOMER|list-customers|list-devices CUSTOMER|replace-device CUSTOMER DEVICE UNIX_EXPIRY|revoke-device CUSTOMER DEVICE|backup ABSOLUTE_DIRECTORY|public-key>");
+            eprintln!("Usage: asterism-license-server <absolute private data directory> <init|serve PORT|create-customer ID LIMIT|set-customer ID ACTIVE LIMIT|set-entitlement CUSTOMER MODULE SOURCE UNIX_EXPIRY ACTIVE|issue-customer-key CUSTOMER|list-customers|list-devices CUSTOMER|revoke-device CUSTOMER DEVICE|backup ABSOLUTE_DIRECTORY|public-key>");
         } else {
             eprintln!("License operation failed: {error}");
         }

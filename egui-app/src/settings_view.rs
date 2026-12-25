@@ -3749,13 +3749,13 @@ impl SettingsView{
                 }
             });
             settings_layout::card_surface(stack.next(),|area|{
-                let action = crate::license_client::Panel::configured().then_some(("고객사 PC 관리",true));
-                if settings_layout::card_header(area,"프로그램 정보",None,action){
-                    crate::license_client::Panel::request_admin(area.ctx());
+                let (license_status,device_name,available)=crate::license_client::Panel::settings_summary(area.ctx());
+                if settings_layout::card_header(area,"프로그램 정보",None,Some(("라이선스",available))){
+                    crate::license_client::Panel::request_management(area.ctx());
                 }
                 let version=concat!("v",env!("CARGO_PKG_VERSION"));
                 let build=option_env!("BANDO_BUILD_ID").unwrap_or("미지정");
-                let items=[("현재 버전",version),("빌드 ID",build)];
+                let items=[("현재 버전",version),("빌드 ID",build),("인증 상태",license_status),("장치 이름",device_name.as_deref().unwrap_or("-"))];
                 let preferred=crate::popup::measured_form_label_width(area.ctx(),items.iter().map(|(label,_)|*label),false);
                 crate::popup::measured_form_grid(area,preferred,60.0,|area|{
                     for (label,value) in items{
@@ -3886,6 +3886,7 @@ mod management_async_layout_tests{
 
 #[cfg(test)]
 impl SettingsView {
+    pub(crate) fn geometry_show_system(&mut self,ui:&mut Ui){self.show_system(ui);}
     pub(crate) fn geometry_fixture(gateway:Arc<dyn BandoGateway>,ctx:egui::Context,tab:usize,loaded:bool)->Self{
         let mut page=Self::new(gateway,ctx);
         page.loading.reset();page.tab=SettingsTab::ALL[tab];page.loaded=loaded;if loaded{page.source=serde_json::json!({"settings":{},"readOnly":true,"dataAvailable":false});page.draft=serde_json::json!({});if tab==1{page.catalog_tab.geometry_fixture(0);}}

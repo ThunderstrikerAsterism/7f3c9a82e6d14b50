@@ -27,6 +27,7 @@ pub(crate) enum Status {
     Valid,
     Expired,
     Denied,
+    ReleasePending,
     ClockInvalid,
     Unavailable,
 }
@@ -40,6 +41,10 @@ struct Record {
     max_seen: i64,
     #[serde(default)]
     server_ahead: i64,
+    #[serde(default)]
+    device_name: Option<String>,
+    #[serde(default)]
+    release_pending: bool,
 }
 impl Drop for Record {
     fn drop(&mut self) {
@@ -316,6 +321,8 @@ impl Client {
                     signed: None,
                     max_seen: now,
                     server_ahead: 0,
+                    device_name: None,
+                    release_pending: false,
                 };
                 write_record(&path, &record)?;
                 record
@@ -413,6 +420,7 @@ impl Client {
         if self.storage_failed {
             return Status::Unavailable;
         }
+        if self.record.release_pending { return Status::ReleasePending; }
         if self.clock_invalid {
             return Status::ClockInvalid;
         }
@@ -441,26 +449,59 @@ impl Client {
         let now = self
             .observe(wall_now())
             .saturating_add(self.record.server_ahead);
-        self.grant
+        !self.record.release_pending && self.grant
             .as_ref()
             .is_some_and(|g| self.clock_invalid || now >= g.issued_at.saturating_add(DAY))
             && self
                 .last_attempt
                 .is_none_or(|t| t.elapsed() >= Duration::from_secs(900))
     }
-    pub(crate) fn register(&mut self, token: &str) -> Result<(), &'static str> {
-        if self.grant.is_some() {
+    #[cfg(all(test, windows))]
+    fn register(&mut self, token: &str) -> Result<(), &'static str> {
+        self.register_named(token, "test PC")
+    }
+    pub(crate) fn register_named(&mut self, token: &str, name: &str) -> Result<(), &'static str> {
+        if self.grant.is_some() || self.record.release_pending {
             return Err("already_registered");
         }
-        self.exchange(Operation::Register, Some(token))
+        if !wire::valid_device_name(name) { return Err("invalid_device_name"); }
+        self.record.device_name = Some(name.to_owned());
+        write_record(&self.path, &self.record)?;
+        self.exchange(Operation::RegisterCustomer, Some(token), Some(name))
+    }
+    /// Restrict locally before sending. A lost response or restart leaves a
+    /// durable pending state; only a signed denial lets us reset the device.
+    fn release(&mut self) -> Result<(), &'static str> {
+        if self.grant.is_none() { return Err("not_registered"); }
+        self.record.release_pending = true;
+        crate::license_access::report(None);
+        write_record(&self.path, &self.record)?;
+        self.exchange(Operation::Release, None, None)?;
+        if self.grant.as_ref().and_then(|g|g.denial.as_deref()) != Some("device_revoked") {
+            return Err("invalid_release_receipt");
+        }
+        let new_key = Ed25519KeyPair::generate_pkcs8(&SystemRandom::new()).map_err(|_|"random_unavailable")?;
+        let signer = Ed25519KeyPair::from_pkcs8(new_key.as_ref()).map_err(|_|"credential_key_invalid")?;
+        let record = Record {
+            version: 1, key: new_key.as_ref().to_vec(), signed: None,
+            max_seen: self.record.max_seen, server_ahead: self.record.server_ahead,
+            device_name: None, release_pending: false,
+        };
+        write_record(&self.path,&record)?;
+        self.record = record;
+        self.key = signer;
+        self.grant = None;
+        self.last_attempt = None;
+        Ok(())
     }
     pub(crate) fn renew(&mut self) -> Result<(), &'static str> {
         if self.grant.is_none() {
             return Err("not_registered");
         }
-        self.exchange(Operation::Renew, None)
+        if self.record.release_pending { return Err("release_pending"); }
+        self.exchange(Operation::Renew, None, None)
     }
-    fn exchange(&mut self, operation: Operation, token: Option<&str>) -> Result<(), &'static str> {
+    fn exchange(&mut self, operation: Operation, token: Option<&str>, name: Option<&str>) -> Result<(), &'static str> {
         self.last_attempt = Some(Instant::now());
         let digest = token
             .map(wire::token_digest)
@@ -478,19 +519,26 @@ impl Client {
             },
         )?;
         wire::decode_exact(&challenge.nonce, 32)?;
-        let proof = wire::proof_message(operation, &public_key, &challenge.nonce, &digest);
+        let proof = wire::proof_message_named(operation, &public_key, &challenge.nonce, &digest, name);
         let mut request = wire::ProofRequest {
             operation,
             public_key,
             nonce: challenge.nonce.clone(),
             signature: wire::encode(self.key.sign(&proof).as_ref()),
             registration_key: token.map(str::to_owned),
+            device_name: name.map(str::to_owned),
         };
         let response: Result<SignedGrant, _> = post(&http, &self.trust, "v1/prove", &request);
         if let Some(token) = request.registration_key.as_mut() {
             token.zeroize();
         }
-        self.accept(response?, &challenge.nonce, wall_now())
+        let response = response?;
+        if operation == Operation::Release {
+            let digest=wire::hash(self.key.public_key().as_ref());
+            let receipt=validate_grant(&self.trust,&response,&digest)?;
+            if receipt.denial.as_deref()!=Some("device_revoked") {return Err("invalid_release_receipt");}
+        }
+        self.accept(response, &challenge.nonce, wall_now())
     }
     fn accept(&mut self, signed: SignedGrant, nonce: &str, now: i64) -> Result<(), &'static str> {
         let digest = wire::hash(self.key.public_key().as_ref());
@@ -572,273 +620,12 @@ fn post<T: serde::Serialize, U: serde::de::DeserializeOwned>(
 }
 
 
-use wire::{AdminDeviceState, AdminDeviceSummary, AdminReplaceRequest, AdminReplacement};
-
-fn admin_post<U: serde::de::DeserializeOwned>(
-    http: &reqwest::blocking::Client, trust: &Trust, credential: &str,
-    path: &str, request: Option<&AdminReplaceRequest>,
-) -> Result<U, &'static str> {
-    let _decoded = Zeroizing::new(wire::decode_exact(credential, 32)?);
-    let url = trust.endpoint.join(path).map_err(|_| "invalid_endpoint")?;
-    let bearer = Zeroizing::new(format!("Bearer {credential}"));
-    let mut authorization = reqwest::header::HeaderValue::from_str(&bearer)
-        .map_err(|_| "invalid_credential")?;
-    authorization.set_sensitive(true);
-    let builder = http.post(url).header(reqwest::header::AUTHORIZATION, authorization);
-    let builder = if let Some(request) = request { builder.json(request) } else { builder };
-    let response = builder.send().map_err(|_| "network_unavailable")?;
-    if !response.status().is_success() { return Err("server_rejected"); }
-    let mut bytes = Vec::new();
-    response.take((MAX_BYTES + 1) as u64).read_to_end(&mut bytes)
-        .map_err(|_| "network_unavailable")?;
-    if bytes.len() > MAX_BYTES { return Err("response_too_large"); }
-    serde_json::from_slice(&bytes).map_err(|_| "invalid_response")
-}
-
-enum AdminCommand {
-    List,
-    Replace(AdminReplaceRequest),
-}
-enum AdminResult {
-    Devices(Vec<AdminDeviceSummary>),
-    Receipt(Vec<AdminDeviceSummary>, Option<i64>),
-}
-fn admin_exchange(trust: &Trust, credential: &str, command: AdminCommand) -> Result<AdminResult, &'static str> {
-    let http = trust.http_client()?;
-    let list = || admin_post::<Vec<AdminDeviceSummary>>(&http, trust, credential, "v1/customer-admin/devices", None);
-    match command {
-        AdminCommand::List => Ok(AdminResult::Devices(list()?)),
-        AdminCommand::Replace(request) => {
-            let receipt: AdminReplacement = admin_post(&http, trust, credential, "v1/customer-admin/replace", Some(&request))?;
-            // An idempotent reply can refer to a key already redeemed by another PC.
-            // Only expose the retained key after authoritative scoped inventory agrees.
-            let devices = list()?;
-            let device = devices.iter().find(|row| row.device_id == request.device_id)
-                .ok_or("invalid_response")?;
-            let expires = match device.state {
-                AdminDeviceState::ReplacementPending if device.pending_until == Some(receipt.expires_at) => Some(receipt.expires_at),
-                AdminDeviceState::ReplacementConsumed | AdminDeviceState::ReplacementRecoverable => None,
-                _ => return Err("invalid_response"),
-            };
-            Ok(AdminResult::Receipt(devices, expires))
-        }
-    }
-}
-
-struct PendingReplacement {
-    device: String,
-    token: Zeroizing<String>,
-    expires: Option<i64>,
-}
-impl PendingReplacement {
-    fn new(device: String) -> Result<Self, &'static str> {
-        Ok(Self { device, token: Zeroizing::new(wire::random_token()?), expires: None })
-    }
-    fn request(&self) -> Result<AdminReplaceRequest, &'static str> {
-        Ok(AdminReplaceRequest { device_id: self.device.clone(), registration_digest: wire::token_digest(&self.token)? })
-    }
-}
-
-#[derive(Default)]
-struct AdminPanel {
-    opened: bool,
-    credential: Zeroizing<String>,
-    devices: Option<Vec<AdminDeviceSummary>>,
-    selected: String,
-    confirm: bool,
-    pending: Option<PendingReplacement>,
-    job: Option<std::sync::mpsc::Receiver<Result<AdminResult, &'static str>>>,
-    message: &'static str,
-}
-impl AdminPanel {
-    fn start(&mut self, trust: &Trust, command: AdminCommand) {
-        if self.job.is_some() { return; }
-        let (tx, rx) = std::sync::mpsc::sync_channel(1);
-        let credential = Zeroizing::new(self.credential.trim().to_owned());
-        let trust = trust.clone();
-        self.job = Some(rx);
-        self.message = "서버 확인 중";
-        std::thread::spawn(move || {
-            let _ = tx.send(admin_exchange(&trust, &credential, command));
-        });
-    }
-    fn selected_device(&self) -> Option<&AdminDeviceSummary> {
-        self.devices.as_ref()?.iter().find(|row| row.device_id == self.selected)
-    }
-    fn selectable(&self) -> bool {
-        self.selected_device().is_some_and(|row| matches!(row.state, AdminDeviceState::Active | AdminDeviceState::ReplacementRecoverable))
-    }
-    fn request_replacement(&mut self, trust: &Trust) {
-        if self.job.is_some() { return; }
-        if self.pending.is_none() {
-            if !self.confirm || !self.selectable() { return; }
-            match PendingReplacement::new(self.selected.clone()) {
-                Ok(pending) => self.pending = Some(pending),
-                Err(_) => { self.message = "등록키를 생성하지 못했습니다."; return; }
-            }
-        }
-        self.confirm = false;
-        if let Some(pending) = self.pending.as_mut() {
-            if let Ok(request) = pending.request() {
-                pending.expires = None;
-                self.start(trust, AdminCommand::Replace(request));
-            }
-        }
-    }
-    fn poll(&mut self) {
-        use std::sync::mpsc::TryRecvError;
-        let Some(job) = self.job.as_ref() else { return; };
-        let result = match job.try_recv() {
-            Ok(result) => result,
-            Err(TryRecvError::Empty) => return,
-            Err(TryRecvError::Disconnected) => Err("network_unavailable"),
-        };
-        self.job = None;
-        match result {
-            Ok(AdminResult::Devices(devices)) => {
-                self.devices = Some(devices);
-                self.selected.clear();
-                self.message = "목록을 확인했습니다.";
-            }
-            Ok(AdminResult::Receipt(devices, expires)) => {
-                self.devices = Some(devices);
-                if let Some(expires) = expires {
-                    if let Some(pending) = self.pending.as_mut() { pending.expires = Some(expires); }
-                    self.message = "새 PC 등록키를 준비했습니다.";
-                } else {
-                    self.pending = None;
-                    self.message = "등록키가 사용되었거나 만료되었습니다. 목록을 확인하세요.";
-                }
-            }
-            Err(_) => {
-                self.message = if self.pending.is_some() {
-                    "교체 결과를 확인하지 못했습니다. 같은 요청으로 다시 확인하세요."
-                } else {
-                    self.devices = None;
-                    self.selected.clear();
-                    "관리자 키 또는 서버 연결을 확인하세요."
-                };
-            }
-        }
-    }
-    fn label(row: &AdminDeviceSummary) -> String {
-        let when = chrono::DateTime::<chrono::Utc>::from_timestamp(row.created_at, 0)
-            .map(|t| t.with_timezone(&chrono::Local).format("%Y-%m-%d %H:%M").to_string())
-            .unwrap_or_else(|| "등록일 미확인".into());
-        let state = match row.state {
-            AdminDeviceState::Active => "사용 중",
-            AdminDeviceState::Revoked => "사용 해제",
-            AdminDeviceState::ReplacementPending => "교체 대기",
-            AdminDeviceState::ReplacementRecoverable => "등록키 재발급 가능",
-            AdminDeviceState::ReplacementConsumed => "교체 완료",
-        };
-        format!("{when} ({state})")
-    }
-    fn show_admin(&mut self, ctx: &eframe::egui::Context, area: eframe::egui::Rect, trust: &Trust, current_device: Option<&str>) {
-        self.poll();
-        let busy = self.job.is_some();
-        if busy { ctx.request_repaint_after(Duration::from_millis(100)); }
-        let mut close = false;
-        let mut load = false;
-        let mut replace = false;
-        let mut back = false;
-        let title = "고객사 PC 관리";
-        crate::popup::modal_backdrop(ctx,"license-customer-admin-dim",false);
-        crate::popup::bounded_modal_window(ctx,title,"license-customer-admin",area,crate::theme::MODAL_DEFAULT_MAX_WIDTH)
-            .show(ctx,|ui|{
-            crate::popup::modal_flow_workspace(ui, |workspace| {
-                close = workspace.header(title, "닫기", !busy);
-                workspace.fixed_form_region("license-admin-body",crate::popup::modal_editor_body_max_height(area.height()).min(340.0),|ui| {
-                    crate::popup::modal_labeled_row(ui, "관리자 키", |row| {
-                        let width = row.available_width().max(1.0);
-                        let edit = crate::input::singleline_editor(&mut *self.credential,
-                            crate::typography::input_control_font(), width,
-                            eframe::egui::Align::LEFT, crate::typography::form_input_text_margin())
-                            .password(true).char_limit(43);
-                        crate::input::allocate_singleline_field(row,
-                            eframe::egui::vec2(width, crate::theme::INPUT_HEIGHT),
-                            edit, Some(!busy && self.devices.is_none() && self.pending.is_none()));
-                    });
-                    if let Some(id) = current_device {
-                        crate::popup::modal_labeled_row(ui, "이 PC ID", |row| {
-                            row.label(crate::typography::body(id));
-                        });
-                    }
-                    if let Some(devices) = &self.devices {
-                        let caption = devices.iter().find(|row| row.device_id == self.selected)
-                            .map(Self::label).unwrap_or_else(|| "PC 선택".into());
-                        crate::popup::modal_labeled_row(ui, "등록된 PC", |row| {
-                            let width = row.available_width();
-                            crate::dropdown::management_dropdown(row, &caption, width,
-                                !busy && !self.confirm && self.pending.is_none() && !devices.is_empty(), |menu| {
-                                    for row in devices {
-                                        let label = format!("{} / {}", Self::label(row), row.device_id);
-                                        crate::dropdown::management_dropdown_option(menu, &mut self.selected, row.device_id.clone(), &label);
-                                    }
-                                });
-                        });
-                        if let Some(row) = self.selected_device() {
-                            crate::popup::modal_labeled_row(ui, "선택 PC ID", |ui| { ui.label(crate::typography::body(&row.device_id)); });
-                            if let Some(until) = row.pending_until.and_then(|s| chrono::DateTime::<chrono::Utc>::from_timestamp(s, 0)) {
-                                ui.label(crate::typography::body(&format!("교체 대기 종료: {}", until.with_timezone(&chrono::Local).format("%Y-%m-%d %H:%M:%S"))));
-                            }
-                        }
-                    }
-                    if self.confirm {
-                        crate::popup::modal_labeled_row(ui,"온라인 인증",|row| { row.label(crate::typography::body("선택 PC 해제")); });
-                        crate::popup::modal_labeled_row(ui,"오프라인 이용권",|row| { row.label(crate::typography::body("기존 만료일까지 유지")); });
-                    }
-                    if let Some(pending) = &self.pending {
-                        crate::popup::modal_labeled_row(ui,"창 닫기",|row| { row.label(crate::typography::body("등록키 표시 종료")); });
-                        crate::popup::modal_labeled_row(ui,"미사용 키 재발급",|row| { row.label(crate::typography::body("만료 후 가능")); });
-                        if let Some(expires) = pending.expires {
-                            if expires > wall_now() {
-                                crate::popup::modal_labeled_row(ui,"새 PC 등록키",|row| { row.label(crate::typography::body(pending.token.as_str())); });
-                                if let Some(t) = chrono::DateTime::<chrono::Utc>::from_timestamp(expires, 0) {
-                                    ui.label(crate::typography::body(&format!("만료: {}", t.with_timezone(&chrono::Local).format("%Y-%m-%d %H:%M:%S"))));
-                                }
-                                ctx.request_repaint_after(Duration::from_secs(1));
-                            } else {
-                                crate::popup::modal_labeled_row(ui,"등록키",|row| { row.label(crate::typography::body("만료 (PC 목록 재확인)")); });
-                            }
-                        }
-                    }
-                    ui.label(crate::typography::body(self.message));
-                });
-                workspace.footer_single(|ui| {
-                    if self.confirm {
-                        back = crate::button::action(ui, "취소", crate::theme::ButtonRole::Standard, !busy).clicked();
-                        replace = crate::button::action(ui, "교체 확정", crate::theme::ButtonRole::Primary, !busy && self.selectable()).clicked();
-                    } else if let Some(pending) = &self.pending {
-                        if pending.expires.is_none() {
-                            replace = crate::button::action(ui, "같은 요청 다시 확인", crate::theme::ButtonRole::Primary, !busy).clicked();
-                        } else {
-                            if pending.expires.is_some_and(|t|t>wall_now()) {
-                                replace = crate::button::action(ui,"등록 상태 확인",crate::theme::ButtonRole::Standard,!busy).clicked();
-                            }
-                            close |= crate::button::action(ui, "완료", crate::theme::ButtonRole::Primary, !busy).clicked();
-                        }
-                    } else {
-                        load = crate::button::action(ui, "PC 목록 확인", crate::theme::ButtonRole::Standard,
-                            !busy && wire::decode_exact(self.credential.trim(), 32).is_ok()).clicked();
-                        if crate::button::action(ui, "PC 교체", crate::theme::ButtonRole::Primary,
-                            !busy && self.selectable()).clicked() { self.confirm = true; }
-                    }
-                });
-            });
-        });
-        if close && !busy { *self = Self::default(); return; }
-        if back { self.confirm = false; }
-        if load { self.start(trust, AdminCommand::List); }
-        if replace { self.request_replacement(trust); }
-    }
-}
-
 // A dedicated worker owns the private key and blocking HTTP client. The UI
 // polls only a bounded status channel; no networking or DPAPI on the UI thread.
 enum Command {
-    Register(Zeroizing<String>),
+    Register(Zeroizing<String>, String),
     Refresh,
+    Release,
 }
 struct Worker {
     tx: std::sync::mpsc::SyncSender<Command>,
@@ -855,16 +642,20 @@ impl Worker {
                 let _ = updates.send((Status::Unavailable, true, None));
                 return;
             };
-            let initial = (client.report_access(), false, client.grant.as_ref().map(|g| g.device_id.clone()));
+            let initial = (client.report_access(), false, client.record.device_name.clone());
             if updates.send(initial.clone()).is_err() { return; }
             let mut previous = Some(initial);
             loop {
                 let mut failed = previous.as_ref().is_some_and(|(_, failed, _)| *failed);
                 let mut completed = false;
                 match commands.recv_timeout(Duration::from_secs(1)) {
-                    Ok(Command::Register(token)) => {
+                    Ok(Command::Register(token, name)) => {
                         completed = true;
-                        failed = client.register(&token).is_err();
+                        failed = client.register_named(&token,&name).is_err();
+                    }
+                    Ok(Command::Release) => {
+                        completed = true;
+                        failed = client.release().is_err();
                     }
                     Ok(Command::Refresh) => {
                         completed = true;
@@ -877,7 +668,7 @@ impl Worker {
                         }
                     }
                 }
-                let report = (client.report_access(), failed, client.grant.as_ref().map(|g| g.device_id.clone()));
+                let report = (client.report_access(), failed, client.record.device_name.clone());
                 if completed || previous.as_ref() != Some(&report) {
                     if updates.send(report.clone()).is_err() {
                         break;
@@ -898,9 +689,10 @@ pub(crate) struct Panel {
     busy: bool,
     failed: bool,
     dismissed: bool,
-    trust: Option<Trust>,
     current_device: Option<String>,
-    admin: AdminPanel,
+    device_name: String,
+    manual: bool,
+    release_confirm: bool,
 }
 impl Default for Panel {
     fn default() -> Self {
@@ -912,9 +704,10 @@ impl Default for Panel {
             busy: false,
             failed: false,
             dismissed: false,
-            trust: None,
             current_device: None,
-            admin: AdminPanel::default(),
+            device_name: String::new(),
+            manual: false,
+            release_confirm: false,
         }
     }
 }
@@ -934,7 +727,6 @@ impl Panel {
                     .map(PathBuf::from)
                     .filter(|p| p.is_absolute())
                     .map(|p| p.join("AsterismLicense"));
-                self.trust = trust.clone();
                 if let (Some(trust), Some(dir)) = (trust, dir) {
                     self.worker = Some(Worker::start(dir, trust));
                     return;
@@ -966,8 +758,24 @@ impl Panel {
             _ => false,
         }
     }
-    pub(crate) fn request_admin(ctx: &eframe::egui::Context) {
-        ctx.data_mut(|data| data.insert_temp(eframe::egui::Id::new("license-admin-request"), true));
+    pub(crate) fn request_management(ctx: &eframe::egui::Context) {
+        ctx.data_mut(|data| data.insert_temp(eframe::egui::Id::new("license-current-request"), true));
+    }
+    fn status_label(status: Status) -> &'static str {
+        match status {
+            Status::NotRegistered => "미등록",
+            Status::Expired => "이용기간 만료",
+            Status::Denied => "이용 중지",
+            Status::ReleasePending => "인증 해제 확인 필요",
+            Status::ClockInvalid => "PC 날짜/시간 확인",
+            Status::Unavailable => "인증 정보 확인 실패",
+            Status::Valid => "인증 완료",
+        }
+    }
+    pub(crate) fn settings_summary(ctx: &eframe::egui::Context) -> (&'static str, Option<String>, bool) {
+        ctx.data(|data| data.get_temp(eframe::egui::Id::new("license-current-summary"))).unwrap_or_else(|| (
+            if Self::configured() { "인증 확인 중" } else { "미설정" },None,false
+        ))
     }
     pub(crate) fn show(&mut self, ctx: &eframe::egui::Context, area: eframe::egui::Rect) {
         if !self.initialized {
@@ -985,22 +793,19 @@ impl Panel {
             }
             ctx.request_repaint_after(Duration::from_millis(if self.busy { 200 } else { 1000 }));
         }
-        let requested = ctx.data_mut(|data| data.remove_temp::<bool>(eframe::egui::Id::new("license-admin-request"))).unwrap_or(false);
-        if requested && self.trust.is_some() && !self.busy { self.admin.opened = true; }
-        if self.admin.opened {
-            if let Some(trust) = self.trust.as_ref() {
-                self.admin.show_admin(ctx, area, trust, self.current_device.as_deref());
-            }
-            return;
-        }
+        let label=self.status.map(Self::status_label).unwrap_or_else(|| if self.worker.is_some() {"인증 확인 중"} else {"미설정"});
+        let summary=(label,self.current_device.clone(),self.worker.is_some()&&!self.busy);
+        ctx.data_mut(|data|data.insert_temp(eframe::egui::Id::new("license-current-summary"),summary));
+        let requested = ctx.data_mut(|data| data.remove_temp::<bool>(eframe::egui::Id::new("license-current-request"))).unwrap_or(false);
+        if requested && self.worker.is_some() && !self.busy { self.dismissed=false; self.manual=true; }
         if self.dismissed || self.status.is_none(){return;}
         let status=self.status.unwrap();
         let restart=status==Status::Valid&&crate::license_access::maintenance_restart_required();
-        if status==Status::Valid&&!restart{return;}
+        if status==Status::Valid&&!restart&&!self.manual{return;}
         let mut submit = false;
         let mut close = false;
-        let mut admin = false;
-        let title = if restart{"라이선스 인증 완료"}else{"라이선스 등록"};
+        let mut release = false;
+        let title = if restart{"라이선스 인증 완료"}else if self.manual {"라이선스"} else {"라이선스 등록"};
         crate::popup::show_decision_window(ctx, title, "license-registration", area, |ui| {
             crate::popup::decision_workspace(ui, |decision| {
                 close = decision.header(title, if restart{"닫기"}else{"나중에"}, !self.busy);
@@ -1009,14 +814,10 @@ impl Panel {
                         ui.add(eframe::egui::Label::new(crate::typography::body(crate::license_access::RESTART_REQUIRED)).wrap());
                         return;
                     }
-                    let status_label = match status {
-                        Status::NotRegistered => "미등록",
-                        Status::Expired => "이용기간 만료",
-                        Status::Denied => "이용 중지",
-                        Status::ClockInvalid => "PC 날짜/시간 확인",
-                        Status::Unavailable => "인증 정보 확인 실패",
-                        Status::Valid => "인증 완료",
-                    };
+                    let status_label = Self::status_label(status);
+                    if self.release_confirm || status==Status::ReleasePending {
+                        ui.add(eframe::egui::Label::new(crate::typography::body("이 PC의 인증을 해제하면 신규 등록과 수정이 제한됩니다. 다른 PC에는 영향을 주지 않습니다.")).wrap());
+                    }
                     let progress = if self.busy {
                         "인증 중"
                     } else if self.failed {
@@ -1034,7 +835,13 @@ impl Panel {
                         ));
                     });
                     if status == Status::NotRegistered {
-                        crate::popup::modal_labeled_row(ui, "등록키", |row| {
+                        crate::popup::modal_labeled_row(ui, "장치 이름", |row| {
+                            let width=row.available_width().max(1.0);
+                            let edit=crate::input::singleline_editor(&mut self.device_name,crate::typography::input_control_font(),width,
+                                eframe::egui::Align::LEFT,crate::typography::form_input_text_margin()).char_limit(64);
+                            crate::input::allocate_singleline_field(row,eframe::egui::vec2(width,crate::theme::INPUT_HEIGHT),edit,Some(!self.busy));
+                        });
+                        crate::popup::modal_labeled_row(ui, "라이선스 키", |row| {
                             let width = row.available_width().max(1.0);
                             let edit = crate::input::singleline_editor(
                                 &mut *self.token,
@@ -1053,6 +860,11 @@ impl Panel {
                             );
                         });
                     }
+                    if status != Status::NotRegistered {
+                        if let Some(name)=self.current_device.as_deref() {
+                            crate::popup::modal_labeled_row(ui,"장치 이름",|row| {row.label(crate::typography::body(name));});
+                        }
+                    }
                     crate::popup::modal_labeled_row(ui, "진행 상태", |row| {
                         row.add(crate::ui_primitives::truncated_label(
                             crate::typography::body(progress),
@@ -1064,19 +876,25 @@ impl Panel {
                         if crate::button::action(ui,"확인",crate::theme::ButtonRole::Primary,true).clicked(){close=true;}
                         return;
                     }
-                    let label = if status == Status::NotRegistered {
-                        "등록"
-                    } else {
-                        "다시 인증"
-                    };
+                    if status==Status::ReleasePending {
+                        release=crate::button::action(ui,"해제 다시 확인",crate::theme::ButtonRole::Primary,!self.busy&&self.worker.is_some()).clicked();
+                        return;
+                    }
+                    if self.release_confirm {
+                        if crate::button::action(ui,"취소",crate::theme::ButtonRole::Standard,!self.busy).clicked(){self.release_confirm=false;}
+                        release=crate::button::action(ui,"인증 해제",crate::theme::ButtonRole::Primary,!self.busy&&self.worker.is_some()).clicked();
+                        return;
+                    }
+                    if self.manual && matches!(status,Status::Valid|Status::Expired|Status::Denied) {
+                        if crate::button::action(ui,"이 PC 인증 해제",crate::theme::ButtonRole::Standard,!self.busy&&self.worker.is_some()).clicked(){self.release_confirm=true;}
+                        if status==Status::Valid{return;}
+                    }
+                    let label = if status == Status::NotRegistered { "등록" } else { "다시 인증" };
                     let enabled = self.worker.is_some()
                         && !self.busy
                         && (status != Status::NotRegistered
-                            || wire::decode_exact(self.token.trim(), 32).is_ok())
+                            || (wire::decode_exact(self.token.trim(), 32).is_ok() && wire::valid_device_name(self.device_name.trim())))
                         && status != Status::Unavailable;
-                    if self.trust.is_some() {
-                        admin = crate::button::action(ui, "고객사 PC 관리", crate::theme::ButtonRole::Standard, !self.busy).clicked();
-                    }
                     submit = crate::button::action(
                         ui,
                         label,
@@ -1087,15 +905,25 @@ impl Panel {
                 });
             });
         });
-        if admin { self.token.zeroize(); self.admin.opened = true; }
         if close {
             self.dismissed = true;
+            self.manual=false;
+            self.release_confirm=false;
             self.token.zeroize();
+        }
+        if release {
+            if let Some(w)=self.worker.as_ref(){
+                if w.tx.try_send(Command::Release).is_ok(){
+                    self.busy=true;
+                    self.release_confirm=false;
+                    self.failed=false;
+                }
+            }
         }
         if submit {
             if let Some(w) = self.worker.as_ref() {
                 let cmd = if status == Status::NotRegistered {
-                    Command::Register(Zeroizing::new(self.token.trim().to_owned()))
+                    Command::Register(Zeroizing::new(self.token.trim().to_owned()), self.device_name.trim().to_owned())
                 } else {
                     Command::Refresh
                 };
@@ -1194,7 +1022,7 @@ mod tests {
             let token = Zeroizing::new(Self::call(
                 &executable,
                 root,
-                &["issue-key", "qa-client", &(now + 3600).to_string()],
+                &["issue-customer-key", "qa-client"],
             ));
             let key = wire::decode_exact(&Self::call(&executable, root, &["public-key"]), 32)
                 .unwrap()
@@ -1296,8 +1124,6 @@ mod tests {
             t
         };
         let dir = f.0.join("client");
-        let admin = Zeroizing::new(Server::call(&server.executable, &server.root,
-            &["issue-customer-admin", "qa-client", &(wall_now() + 3600).to_string()]));
         for (t, expected) in [
             (trust("127.0.0.1", ports[0], false), "network_unavailable"),
             (trust("localhost", ports[0], true), "network_unavailable"),
@@ -1306,15 +1132,12 @@ mod tests {
             let mut client = Client::open(&dir, t.clone()).unwrap();
             assert_eq!(client.register(&server.token), Err(expected));
             assert_eq!(client.status(), Status::NotRegistered);
-            assert!(matches!(admin_exchange(&t, &admin, AdminCommand::List), Err(e) if e == expected));
         }
         let t = trust("127.0.0.1", ports[0], true);
         let mut client = Client::open(&dir, t.clone()).unwrap();
         client.register(&server.token).unwrap();
         let device = client.grant.as_ref().unwrap().device_id.clone();
         assert_eq!(client.status(), Status::Valid);
-        assert!(matches!(admin_exchange(&t, &admin, AdminCommand::List),
-            Ok(AdminResult::Devices(rows)) if rows.len() == 1 && rows[0].device_id == device));
         drop(client);
         let mut client = Client::open(&dir, t).unwrap();
         assert_eq!(client.status(), Status::Valid);
@@ -1366,6 +1189,7 @@ mod tests {
         }
         assert_eq!(panel.status, Some(Status::NotRegistered));
         panel.token = Zeroizing::new(server.token.to_string());
+        panel.device_name="store".to_owned();
         let _ = paint(&mut panel, vec![]);
         let output = paint(&mut panel, vec![]);
         let rects = crate::ui_test_support::painted_text_rects(&output, "\u{b4f1}\u{b85d}");
@@ -1415,6 +1239,59 @@ mod tests {
         assert!(!panel.busy);
         assert!(panel.token.is_empty());
         assert!(Client::open(&dir, server.trust()).is_err());
+
+        // Render the actual system card, click its real license action,
+        // cancel once, confirm self-release, and register with the same key.
+        let gateway=std::sync::Arc::new(crate::ui_test_support::PopupGeometryGateway{writable:false});
+        let mut settings=crate::settings_view::SettingsView::geometry_fixture(gateway,ctx.clone(),0,true);
+        let mut draw=|panel:&mut Panel,events:Vec<eframe::egui::Event>| {
+            ctx.run(eframe::egui::RawInput{screen_rect:Some(area),events,..Default::default()},|ctx|{
+                crate::overlay::begin_frame(ctx);
+                eframe::egui::CentralPanel::default().show(ctx,|ui|settings.geometry_show_system(ui));
+                panel.show(ctx,area);
+                crate::overlay::finish_frame(ctx);
+            })
+        };
+        fn click<F:FnMut(&mut Panel,Vec<eframe::egui::Event>)->eframe::egui::FullOutput>(draw:&mut F,panel:&mut Panel,label:&str) {
+            let _=draw(panel,vec![]);
+            let output=draw(panel,vec![]);
+            let rows=crate::ui_test_support::painted_text_rects(&output,label);
+            assert_eq!(rows.len(),1,"missing or ambiguous action: {label}");
+            let pos=rows[0].0.center();
+            let pointer=|pressed|eframe::egui::Event::PointerButton{pos,button:eframe::egui::PointerButton::Primary,pressed,modifiers:eframe::egui::Modifiers::NONE};
+            let _=draw(panel,vec![eframe::egui::Event::PointerMoved(pos),pointer(true)]);
+            let _=draw(panel,vec![pointer(false)]);
+        }
+        let output=draw(&mut panel,vec![]);
+        assert!(!crate::ui_test_support::painted_text_rects(&output,"인증 완료").is_empty());
+        assert!(crate::ui_test_support::painted_text_rects(&output,"고객사 PC 관리").is_empty());
+        click(&mut draw,&mut panel,"라이선스");
+        assert!(panel.manual);
+        click(&mut draw,&mut panel,"이 PC 인증 해제");
+        assert!(panel.release_confirm);
+        click(&mut draw,&mut panel,"취소");
+        assert!(!panel.release_confirm);
+        assert_eq!(panel.status,Some(Status::Valid));
+        click(&mut draw,&mut panel,"이 PC 인증 해제");
+        click(&mut draw,&mut panel,"인증 해제");
+        let deadline=Instant::now()+Duration::from_secs(15);
+        while panel.status!=Some(Status::NotRegistered)&&Instant::now()<deadline {
+            let _=draw(&mut panel,vec![]);
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert_eq!(panel.status,Some(Status::NotRegistered));
+        panel.token=Zeroizing::new(server.token.to_string());
+        panel.device_name="store".into();
+        // Draw just the existing registration modal for the registration action.
+        let mut draw_registration=|panel:&mut Panel,events|paint(panel,events);
+        click(&mut draw_registration,&mut panel,"등록");
+        let deadline=Instant::now()+Duration::from_secs(15);
+        while panel.status!=Some(Status::Valid)&&Instant::now()<deadline {
+            let _=paint(&mut panel,vec![]);
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert_eq!(panel.status,Some(Status::Valid));
+        assert_eq!(panel.current_device.as_deref(),Some("store"));
         drop(panel);
         let deadline = Instant::now() + Duration::from_secs(5);
         let mut client = loop {
@@ -1464,126 +1341,28 @@ mod tests {
         assert_eq!(client.status(), Status::Valid);
         assert_eq!(client.record.signed.as_ref().unwrap().payload, cached);
         client.trust = original;
-        let prior = fs::read(&client.path).unwrap();
-
-        // Fresh PC: admin entry is usable even without a local device worker.
-        // Perform actual headless user actions against the protected loopback DB.
-        let credential = Zeroizing::new(Server::call(
-            &server.executable, &server.root,
-            &["issue-customer-admin", "qa-client", &(wall_now()+3600).to_string()],
-        ));
-        let mut admin_panel = Panel {
-            initialized: true, trust: Some(server.trust()), status: Some(Status::NotRegistered),
-            ..Default::default()
-        };
-        let admin_ctx = crate::ui_test_support::test_context();
-        let admin_paint = |panel: &mut Panel, events: Vec<eframe::egui::Event>| {
-            admin_ctx.run(eframe::egui::RawInput { screen_rect: Some(area), events, ..Default::default() }, |ctx| {
-                crate::overlay::begin_frame(ctx);
-                panel.show(ctx, area);
-                crate::overlay::finish_frame(ctx);
-            })
-        };
-        let click = |panel: &mut Panel, label: &str| {
-            let _ = admin_paint(panel, vec![]);
-            let output = admin_paint(panel, vec![]);
-            let rects = crate::ui_test_support::painted_text_rects(&output, label);
-            assert_eq!(rects.len(), 1, "missing or ambiguous action: {label}");
-            let pos = rects[0].0.center();
-            let pointer = |pressed| eframe::egui::Event::PointerButton { pos,
-                button: eframe::egui::PointerButton::Primary, pressed, modifiers: eframe::egui::Modifiers::NONE };
-            let _ = admin_paint(panel, vec![eframe::egui::Event::PointerMoved(pos), pointer(true)]);
-            let _ = admin_paint(panel, vec![pointer(false)]);
-        };
-        click(&mut admin_panel, "고객사 PC 관리");
-        assert!(admin_panel.admin.opened);
-        admin_panel.admin.credential = Zeroizing::new(credential.to_string());
-        let masked = admin_paint(&mut admin_panel, vec![]);
-        assert!(crate::ui_test_support::painted_text_rects(&masked, &credential).is_empty());
-        click(&mut admin_panel, "PC 목록 확인");
-        let deadline = Instant::now() + Duration::from_secs(15);
-        while admin_panel.admin.job.is_some() && Instant::now() < deadline {
-            let _ = admin_paint(&mut admin_panel, vec![]);
-            std::thread::sleep(Duration::from_millis(25));
-        }
-        let devices = admin_panel.admin.devices.as_ref().expect("scoped list");
-        assert_eq!(devices.len(), 1);
-        assert_eq!(devices[0].device_id, grant.device_id);
-        assert_eq!(devices[0].state, AdminDeviceState::Active);
-        // Click the actual shared dropdown trigger and option instead of
-        // assigning the selected device in test state.
-        let click_role = |panel: &mut Panel, role: &str| {
-            crate::ui_test_support::begin_component_geometry();
-            let _ = admin_paint(panel, vec![]);
-            let trace = crate::ui_test_support::finish_component_geometry(area);
-            let matches: Vec<_> = trace.iter().filter(|sample| sample.role == role).collect();
-            assert_eq!(matches.len(),1,"missing or ambiguous shared control {role}");
-            let target = matches[0].control_hit_rect().unwrap().intersect(matches[0].clip);
-            assert!(target.is_positive());
-            let pos = target.center();
-            let pointer = |pressed| eframe::egui::Event::PointerButton { pos,
-                button: eframe::egui::PointerButton::Primary, pressed, modifiers: eframe::egui::Modifiers::NONE };
-            let _ = admin_paint(panel, vec![eframe::egui::Event::PointerMoved(pos), pointer(true)]);
-            let _ = admin_paint(panel, vec![pointer(false)]);
-        };
-        click_role(&mut admin_panel, "dropdown");
-        click_role(&mut admin_panel, "dropdown option");
-        assert_eq!(admin_panel.admin.selected,grant.device_id);
-        click(&mut admin_panel, "PC 교체");
-        assert!(admin_panel.admin.confirm);
-        click(&mut admin_panel, "취소");
-        assert!(admin_panel.admin.pending.is_none());
-        assert!(!admin_panel.admin.confirm);
-        click(&mut admin_panel, "PC 교체");
-        click(&mut admin_panel, "교체 확정");
-        let deadline = Instant::now() + Duration::from_secs(25);
-        while admin_panel.admin.job.is_some() && Instant::now() < deadline {
-            let _ = admin_paint(&mut admin_panel, vec![]);
-            std::thread::sleep(Duration::from_millis(25));
-        }
-        let pending = admin_panel.admin.pending.as_ref().expect("replacement request");
-        assert!(pending.expires.is_some_and(|t| t > wall_now() && t <= wall_now()+900));
-        let registration_key = Zeroizing::new(pending.token.to_string());
-        let digest = pending.request().unwrap().registration_digest;
-        // Same token retry after a lost response; never revoke another device.
-        admin_panel.admin.pending.as_mut().unwrap().expires = None;
-        click(&mut admin_panel, "같은 요청 다시 확인");
-        let deadline = Instant::now() + Duration::from_secs(25);
-        while admin_panel.admin.job.is_some() && Instant::now() < deadline {
-            let _ = admin_paint(&mut admin_panel, vec![]);
-            std::thread::sleep(Duration::from_millis(25));
-        }
-        assert_eq!(admin_panel.admin.pending.as_ref().unwrap().request().unwrap().registration_digest, digest);
-        let mut replacement = Client::open(&f.0.join("replacement"), server.trust()).unwrap();
-        replacement.register(&registration_key).unwrap();
-        assert_eq!(replacement.status(), Status::Valid);
-        // Even a successful replay cannot expose a consumed key as usable.
-        click(&mut admin_panel, "등록 상태 확인");
-        let deadline = Instant::now() + Duration::from_secs(25);
-        while admin_panel.admin.job.is_some() && Instant::now() < deadline {
-            let _ = admin_paint(&mut admin_panel, vec![]);
-            std::thread::sleep(Duration::from_millis(25));
-        }
-        assert!(admin_panel.admin.pending.is_none());
-        let list = admin_panel.admin.devices.as_ref().unwrap();
-        assert!(list.iter().any(|row| row.device_id == grant.device_id && row.state == AdminDeviceState::ReplacementConsumed));
-        assert!(list.iter().any(|row| row.device_id == replacement.grant.as_ref().unwrap().device_id && row.state == AdminDeviceState::Active));
-        assert_eq!(client.status(), Status::Valid); // old offline grant still signed
-        // System settings entry uses this same request signal; active view
-        // must open administration even when registration popup is dismissed.
-        admin_panel.admin = AdminPanel::default();
-        admin_panel.status = Some(Status::Valid);
-        admin_panel.dismissed = true;
-        Panel::request_admin(&admin_ctx);
-        let narrow = eframe::egui::Rect::from_min_size(eframe::egui::Pos2::ZERO,eframe::egui::vec2(1280.0,720.0));
-        let _ = admin_ctx.run(eframe::egui::RawInput {screen_rect:Some(narrow),..Default::default()},|ctx| {
-            crate::overlay::begin_frame(ctx);
-            admin_panel.show(ctx,narrow);
-            crate::overlay::finish_frame(ctx);
-        });
-        assert!(admin_panel.admin.opened);
-        assert!(admin_panel.admin.credential.is_empty());
-        server.revoke(&replacement.grant.as_ref().unwrap().device_id);
+        // The current device can release its slot; loss of connectivity is
+        // fail-closed locally and the same proof can be retried after reopening.
+        let original_trust=client.trust.clone();
+        let offline=std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let endpoint=format!("http://{}/",offline.local_addr().unwrap());
+        drop(offline);
+        client.trust=Trust::new(&endpoint,server.key).unwrap();
+        assert!(client.release().is_err());
+        assert_eq!(client.status(),Status::ReleasePending);
+        drop(client);
+        let mut client=Client::open(&dir,original_trust).unwrap();
+        assert_eq!(client.status(),Status::ReleasePending);
+        client.release().unwrap();
+        assert_eq!(client.status(),Status::NotRegistered);
+        let mut replacement=Client::open(&f.0.join("replacement"),server.trust()).unwrap();
+        replacement.register_named(&server.token,"factory").unwrap();
+        assert_eq!(replacement.status(),Status::Valid);
+        assert!(client.register_named(&server.token,"store").is_err());
+        replacement.release().unwrap();
+        client.register_named(&server.token,"store").unwrap();
+        let prior=fs::read(&client.path).unwrap();
+        server.revoke(&client.grant.as_ref().unwrap().device_id);
         client.renew().unwrap();
         assert_eq!(client.status(), Status::Denied);
         server.stop();
