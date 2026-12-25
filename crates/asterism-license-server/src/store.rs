@@ -35,6 +35,7 @@ const ADMIN_SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS customer_admins(customer TEXT PRIMARY KEY REFERENCES customers(id),digest TEXT UNIQUE NOT NULL,expires_at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS admin_replacements(device TEXT PRIMARY KEY REFERENCES devices(id),customer TEXT NOT NULL REFERENCES customers(id),digest TEXT UNIQUE NOT NULL REFERENCES registration_keys(digest));
 CREATE TABLE IF NOT EXISTS customer_keys(customer TEXT PRIMARY KEY REFERENCES customers(id), digest TEXT UNIQUE NOT NULL);
+CREATE TABLE IF NOT EXISTS customer_key_events(id INTEGER PRIMARY KEY, at INTEGER NOT NULL, customer TEXT NOT NULL REFERENCES customers(id), actor TEXT NOT NULL, reason TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS device_names(device TEXT PRIMARY KEY REFERENCES devices(id), name TEXT NOT NULL);
 ";
 const REPLACEMENT_SECONDS: i64 = 900;
@@ -251,6 +252,23 @@ impl Store {
         }
         let key = random_token()?;
         sql(tx.execute("INSERT INTO customer_keys(customer,digest) VALUES(?1,?2)", params![customer,token_digest(&key)?]))?;
+        sql(tx.commit())?;
+        Ok(key)
+    }
+    /// Local operator-only incident recovery. No HTTP or app entry point.
+    /// The existing entitlement and registered device identities are unchanged.
+    pub fn rotate_customer_key(&mut self, customer: &str, reason: &str, at: i64) -> Result<String> {
+        if reason.is_empty() || reason != reason.trim() || reason.chars().count()>120
+            || reason.chars().any(char::is_control) {return Err("invalid_rotation_reason");}
+        let tx=sql(self.conn.transaction_with_behavior(TransactionBehavior::Immediate))?;
+        check_clock(&tx,at)?;
+        let key=random_token()?;
+        if sql(tx.execute("UPDATE customer_keys SET digest=?1 WHERE customer=?2",params![token_digest(&key)?,customer]))? != 1 {
+            return Err("customer_key_not_issued");
+        }
+        // No raw key or digest in the audit. Actor denotes the single local
+        // operator authorization boundary, not a network/customer identity.
+        sql(tx.execute("INSERT INTO customer_key_events(at,customer,actor,reason) VALUES(?1,?2,'local-operator',?3)",params![at,customer,reason]))?;
         sql(tx.commit())?;
         Ok(key)
     }

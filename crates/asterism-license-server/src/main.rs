@@ -63,6 +63,11 @@ async fn run() -> Result<(), &'static str> {
             let token = server.issue_customer_key(customer, store::now()?)?;
             println!("{token}");
         }
+        ("rotate-customer-key", [customer, reason]) => {
+            let token=server.rotate_customer_key(customer,reason,store::now()?)?;
+            // Explicit local operator action. No token in audit or server logs.
+            println!("{token}");
+        }
         ("list-customers", []) => {
             println!(
                 "{}",
@@ -89,7 +94,7 @@ async fn run() -> Result<(), &'static str> {
 async fn main() {
     if let Err(error) = run().await {
         if error == "usage" {
-            eprintln!("Usage: asterism-license-server <absolute private data directory> <init|serve PORT|create-customer ID LIMIT|set-customer ID ACTIVE LIMIT|set-entitlement CUSTOMER MODULE SOURCE UNIX_EXPIRY ACTIVE|issue-customer-key CUSTOMER|list-customers|list-devices CUSTOMER|revoke-device CUSTOMER DEVICE|backup ABSOLUTE_DIRECTORY|public-key>");
+            eprintln!("Usage: asterism-license-server <absolute private data directory> <init|serve PORT|create-customer ID LIMIT|set-customer ID ACTIVE LIMIT|set-entitlement CUSTOMER MODULE SOURCE UNIX_EXPIRY ACTIVE|issue-customer-key CUSTOMER|rotate-customer-key CUSTOMER REASON|list-customers|list-devices CUSTOMER|revoke-device CUSTOMER DEVICE|backup ABSOLUTE_DIRECTORY|public-key>");
         } else {
             eprintln!("License operation failed: {error}");
         }

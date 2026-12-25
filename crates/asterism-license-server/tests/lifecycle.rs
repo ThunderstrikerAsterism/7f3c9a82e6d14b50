@@ -785,6 +785,7 @@ async fn customer_admin_loopback_http_requires_scoped_credential_and_no_develope
         assert_eq!(post_auth(addr,"/v1/customer-admin/devices",&empty,Some(&retired)).0,404);
         assert_eq!(post_auth(addr,"/v1/customer-admin/replace",&empty,Some(&retired)).0,404);
         assert_eq!(post(addr,"/v1/admin/set-customer",&empty).0,404);
+        assert_eq!(post(addr,"/v1/admin/rotate-customer-key",&empty).0,404);
         assert_eq!(post(addr,"/v1/challenge",&a.challenge_request(Operation::Register)).0,401);
         let (status,body)=post(addr,"/v1/challenge",&a.challenge_request(Operation::Release));
         assert_eq!(status,200);
@@ -822,7 +823,7 @@ fn previous_authority_schema_migrates_without_changing_existing_license() {
     let public = s.public_key();
     drop(s);
     let c = rusqlite::Connection::open(f.0.join("license.sqlite")).unwrap();
-    c.execute_batch("DROP TABLE device_names; DROP TABLE customer_keys; DROP TABLE admin_replacements; DROP TABLE customer_admins;")
+    c.execute_batch("DROP TABLE device_names; DROP TABLE customer_key_events; DROP TABLE customer_keys; DROP TABLE admin_replacements; DROP TABLE customer_admins;")
         .unwrap();
     drop(c);
     let mut s = Store::open(&f.0).unwrap();
@@ -955,4 +956,50 @@ fn one_customer_key_named_devices_and_self_release() {
     assert_eq!(grant(&s,&signed).denial.as_deref(),Some("device_revoked"));
     let p=proof(&mut s,&Device::new(),&key,"new pc",at+12);
     assert!(s.prove(p,at+12).is_ok());
+}
+
+#[test]
+fn operator_customer_key_rotation_revokes_old_key_preserves_devices_and_entitlements() {
+    let f=Fixture::new();
+    let mut store=Store::init(&f.0).unwrap();
+    let at=now().unwrap();
+    setup(&mut store,"rotate-a",2,at);
+    setup(&mut store,"rotate-b",1,at);
+    let old=store.issue_customer_key("rotate-a",at).unwrap();
+    let other=store.issue_customer_key("rotate-b",at).unwrap();
+    store.set_entitlement("rotate-a","cafe24","platform",at+86400,true).unwrap();
+    let a=Device::new();
+    let signed=a.prove(&mut store,Operation::RegisterCustomer,Some(&old),at).unwrap();
+    let before=grant(&store,&signed);
+    let inventory=store.customers().unwrap();
+    assert_eq!(store.rotate_customer_key("unknown","lost",at).unwrap_err(),"customer_key_not_issued");
+    assert_eq!(store.rotate_customer_key("rotate-a"," ",at).unwrap_err(),"invalid_rotation_reason");
+    drop(store);
+    let cli=std::process::Command::new(env!("CARGO_BIN_EXE_asterism-license-server"))
+        .arg(&f.0).args(["rotate-customer-key","rotate-a","lost key test"]).output().unwrap();
+    assert!(cli.status.success());
+    let new=std::str::from_utf8(&cli.stdout).unwrap().trim();
+    assert!(token_digest(new).is_ok());
+    assert_ne!(new,old);
+    let mut s=Store::open(&f.0).unwrap();
+    assert_eq!(s.customers().unwrap(),inventory);
+    let t=now().unwrap();
+    let signed=a.prove(&mut s,Operation::Renew,None,t).unwrap();
+    let renewed=grant(&s,&signed);
+    assert_eq!(before.device_id,renewed.device_id);
+    assert!(renewed.denial.is_none());
+    assert!(renewed.entitlements.iter().any(|e|e.module=="cafe24"));
+    let b=Device::new();
+    assert_eq!(b.prove(&mut s,Operation::RegisterCustomer,Some(&old),t).unwrap_err(),"invalid_registration_key");
+    let signed=b.prove(&mut s,Operation::RegisterCustomer,Some(new),t).unwrap();
+    assert_eq!(grant(&s,&signed).customer_id,"rotate-a");
+    let signed=Device::new().prove(&mut s,Operation::RegisterCustomer,Some(&other),t).unwrap();
+    assert_eq!(grant(&s,&signed).customer_id,"rotate-b");
+    assert_eq!(s.issue_customer_key("rotate-a",t).unwrap_err(),"customer_key_already_issued");
+    drop(s);
+    let c=rusqlite::Connection::open(f.0.join("license.sqlite")).unwrap();
+    let event:(String,String,String,i64)=c.query_row("SELECT customer,actor,reason,at FROM customer_key_events",[],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))).unwrap();
+    assert_eq!((&event.0[..],&event.1[..],&event.2[..]),("rotate-a","local-operator","lost key test"));
+    assert!(event.3>=at);
+    assert_eq!(c.query_row("SELECT count(*) FROM customer_key_events",[],|r|r.get::<_,u32>(0)).unwrap(),1);
 }
