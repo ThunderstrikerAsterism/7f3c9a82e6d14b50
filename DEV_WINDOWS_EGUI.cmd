@@ -19,6 +19,16 @@ set "BANDO_HUB_GATEWAY=local"
 set "BANDO_EGUI_BUSINESS_DB="
 set "BANDO_EGUI_CLIENT_INDEX="
 set "BANDO_EGUI_DEVELOPER_TEST=1"
+rem The developer credential is isolated from all release builds.
+set "ASTERISM_LICENSE_REQUIRED=1"
+set "ASTERISM_LICENSE_DEV=1"
+set "ASTERISM_LICENSE_ENDPOINT="
+set "ASTERISM_LICENSE_PUBLIC_KEY="
+if exist "%LOCALAPPDATA%\AsterismLicenseDevAuthority\dev-license-config.cmd" (
+  call "%LOCALAPPDATA%\AsterismLicenseDevAuthority\dev-license-config.cmd"
+) else (
+  echo [LICENSE] DEV license setup missing; restricted mode.
+)
 rem New workspaces use only the bundled product seed, not production data.
 rem Samples are opt-in for existing workspaces, automatic for a new workspace.
 set "BANDO_EGUI_UI_SAMPLE_DATA=0"

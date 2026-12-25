@@ -56,7 +56,7 @@ impl Drop for Record {
 pub(crate) struct Trust {
     endpoint: url::Url,
     public_key: [u8; 32],
-    #[cfg(test)]
+    #[cfg(any(test, debug_assertions))]
     test_root: Option<reqwest::Certificate>,
 }
 impl Trust {
@@ -65,7 +65,7 @@ impl Trust {
         Ok(Self {
             endpoint: url,
             public_key,
-            #[cfg(test)]
+            #[cfg(any(test, debug_assertions))]
             test_root: None,
         })
     }
@@ -74,7 +74,7 @@ impl Trust {
             .connect_timeout(Duration::from_secs(4))
             .timeout(Duration::from_secs(10))
             .redirect(reqwest::redirect::Policy::none());
-        #[cfg(test)]
+        #[cfg(any(test, debug_assertions))]
         let builder = {
             let builder = if matches!(self.endpoint.host_str(), Some("127.0.0.1" | "localhost")) {
                 builder.no_proxy()
@@ -645,6 +645,29 @@ impl Worker {
             let initial = (client.report_access(), false, client.record.device_name.clone());
             if updates.send(initial.clone()).is_err() { return; }
             let mut previous = Some(initial);
+            #[cfg(debug_assertions)]
+            if Panel::developer_license() && client.grant.is_none() && !client.record.release_pending {
+                if let Some(path)=std::env::var_os("LOCALAPPDATA").map(PathBuf::from)
+                    .map(|p|p.join("AsterismLicenseDevAuthority").join("provision.dat")) {
+                    // DEV-only, one-shot protected provisioning; server proof
+                    // and slot limits are exactly the normal registration path.
+                    if let Ok(blob)=fs::read(&path) {
+                        if let Ok(clear)=dpapi(&blob,false) {
+                            if let Ok(token)=std::str::from_utf8(&clear) {
+                                // Consume only the local DEV provisioning request before use,
+                                // so a deliberately released PC never silently reactivates.
+                                // The operator's DPAPI-protected customer key is retained separately.
+                                let result=if fs::remove_file(&path).is_ok() {
+                                    client.register_named(token,"DEV desktop")
+                                } else { Err("dev_provision_consume_failed") };
+                                let report=(client.report_access(),result.is_err(),client.record.device_name.clone());
+                                if updates.send(report.clone()).is_err(){return;}
+                                previous=Some(report);
+                            }
+                        }
+                    }
+                }
+            }
             loop {
                 let mut failed = previous.as_ref().is_some_and(|(_, failed, _)| *failed);
                 let mut completed = false;
@@ -726,7 +749,7 @@ impl Panel {
                 let dir = std::env::var_os("LOCALAPPDATA")
                     .map(PathBuf::from)
                     .filter(|p| p.is_absolute())
-                    .map(|p| p.join("AsterismLicense"));
+                    .map(|p| p.join(if Self::developer_license() {"AsterismLicenseDev"} else {"AsterismLicense"}));
                 if let (Some(trust), Some(dir)) = (trust, dir) {
                     self.worker = Some(Worker::start(dir, trust));
                     return;
@@ -750,7 +773,21 @@ impl Panel {
         panel
     }
     fn trust_from_config(endpoint:&str,key:&str) -> Option<Trust> {
-        trust_config::public_key(key).ok().and_then(|key| Trust::new(endpoint,key).ok())
+        let trust=Trust::new(endpoint,trust_config::public_key(key).ok()?).ok()?;
+        #[cfg(debug_assertions)]
+        {
+            if Self::developer_license() {
+                if trust.endpoint.scheme()!="https"||trust.endpoint.host_str()!=Some("127.0.0.1"){return None;}
+                let path=std::env::var_os("LOCALAPPDATA").map(PathBuf::from)?.join("AsterismLicenseDevAuthority").join("tls").join("ca.pem");
+                let mut trust=trust;
+                trust.test_root=Some(reqwest::Certificate::from_pem(&fs::read(path).ok()?).ok()?);
+                return Some(trust);
+            }
+        }
+        Some(trust)
+    }
+    fn developer_license()->bool {
+        cfg!(debug_assertions) && option_env!("ASTERISM_LICENSE_DEV").is_some()
     }
     pub(crate) fn configured() -> bool {
         match (option_env!("ASTERISM_LICENSE_ENDPOINT"),option_env!("ASTERISM_LICENSE_PUBLIC_KEY")) {

@@ -8,7 +8,9 @@ import sys
 import threading
 import urllib.parse
 
-openssl, folder, upstream = sys.argv[1:]
+openssl, folder, upstream, *extra = sys.argv[1:]
+dev_port = int(extra[0]) if extra else None
+assert not extra or (len(extra) == 1 and 1024 <= dev_port <= 65535)
 folder = Path(folder)
 target = urllib.parse.urlparse(upstream)
 assert target.scheme == "http" and target.hostname == "127.0.0.1" and target.port
@@ -16,18 +18,19 @@ assert not target.username and not target.password
 def run(*args):
     subprocess.run([openssl, *args], cwd=folder, check=True,
                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-# Generate a short-lived test CA and IP-SAN leaf; no OS trust-store changes.
-run("req", "-x509", "-newkey", "rsa:2048", "-nodes", "-sha256", "-days", "1",
-    "-subj", "/CN=Asterism Synthetic Test CA", "-keyout", "ca-key.pem",
-    "-out", "ca.pem", "-addext", "basicConstraints=critical,CA:TRUE",
-    "-addext", "keyUsage=critical,keyCertSign,cRLSign")
-run("req", "-new", "-newkey", "rsa:2048", "-nodes", "-sha256",
-    "-subj", "/CN=127.0.0.1", "-keyout", "leaf-key.pem", "-out", "leaf.csr")
-(folder / "leaf.ext").write_text(
-    "basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature,keyEncipherment\n"
-    "extendedKeyUsage=serverAuth\nsubjectAltName=IP:127.0.0.1\n", encoding="ascii")
-run("x509", "-req", "-in", "leaf.csr", "-CA", "ca.pem", "-CAkey", "ca-key.pem",
-    "-CAcreateserial", "-days", "1", "-sha256", "-extfile", "leaf.ext", "-out", "leaf.pem")
+if dev_port is None or not all((folder / name).is_file() for name in ("ca.pem", "leaf.pem", "leaf-key.pem")):
+    # Generate a short-lived test CA and IP-SAN leaf; no OS trust-store changes.
+    run("req", "-x509", "-newkey", "rsa:2048", "-nodes", "-sha256", "-days", "365" if dev_port else "1",
+        "-subj", "/CN=Asterism Synthetic Test CA", "-keyout", "ca-key.pem",
+        "-out", "ca.pem", "-addext", "basicConstraints=critical,CA:TRUE",
+        "-addext", "keyUsage=critical,keyCertSign,cRLSign")
+    run("req", "-new", "-newkey", "rsa:2048", "-nodes", "-sha256",
+        "-subj", "/CN=127.0.0.1", "-keyout", "leaf-key.pem", "-out", "leaf.csr")
+    (folder / "leaf.ext").write_text(
+        "basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature,keyEncipherment\n"
+        "extendedKeyUsage=serverAuth\nsubjectAltName=IP:127.0.0.1\n", encoding="ascii")
+    run("x509", "-req", "-in", "leaf.csr", "-CA", "ca.pem", "-CAkey", "ca-key.pem",
+        "-CAcreateserial", "-days", "365" if dev_port else "1", "-sha256", "-extfile", "leaf.ext", "-out", "leaf.pem")
 
 class Proxy(http.server.BaseHTTPRequestHandler):
     def log_message(self, *_):
@@ -67,8 +70,8 @@ context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
 context.minimum_version = ssl.TLSVersion.TLSv1_2
 context.load_cert_chain(folder / "leaf.pem", folder / "leaf-key.pem")
 servers = []
-for redirect in (False, True):
-    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Proxy)
+for redirect in ((False,) if dev_port else (False, True)):
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", dev_port or 0), Proxy)
     server.redirect_only = redirect
     server.socket = context.wrap_socket(server.socket, server_side=True)
     servers.append(server)
