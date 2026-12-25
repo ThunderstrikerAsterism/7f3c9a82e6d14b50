@@ -153,11 +153,12 @@ fn git(repo:&Path,args:&[&str])->Result<String>{capture(Command::new("git").curr
 pub fn same_checkout(repo:&Path,commit:&str)->Result<()>{
     if git(repo,&["rev-parse","HEAD"])?!=commit||!git(repo,&["status","--porcelain","--untracked-files=normal"])?.is_empty(){return fail("Release checkout changed or dirty");}Ok(())
 }
+const REQUIRED_DEPENDENCY_JOBS:&[&str]=&["rust (egui-app)","rust (crates/bando-data-access)","rust (egui-app/packaging)","rust (crates/asterism-license-server)","python","xlsx-resource"];
 pub fn source_checkout(repo:&Path)->Result<String>{
     let commit=git(repo,&["rev-parse","HEAD"])?;
     if commit.len()!=40||!commit.bytes().all(|c|c.is_ascii_hexdigit()){return fail("Invalid Git commit");}
     same_checkout(repo,&commit)?;
-    git(repo,&["ls-files","--error-unmatch","egui-app/Cargo.lock","egui-app/packaging/Cargo.lock","crates/bando-data-access/Cargo.lock","security/auditor/win32-requirements.lock","security/ocr/requirements.lock"])?;
+    git(repo,&["ls-files","--error-unmatch","egui-app/Cargo.lock","egui-app/packaging/Cargo.lock","crates/bando-data-access/Cargo.lock","crates/asterism-license-server/Cargo.lock","security/auditor/win32-requirements.lock","security/ocr/requirements.lock"])?;
     Ok(commit)
 }
 pub fn source_ci(repo:&Path,commit:&str)->Result<()>{
@@ -174,7 +175,7 @@ pub fn source_ci(repo:&Path,commit:&str)->Result<()>{
     let mut pending=Vec::new();
     for (path,jobs) in [
         (".github/workflows/security-gitleaks.yml",&["history"][..]),
-        (".github/workflows/security-dependency-audit.yml",&["rust (egui-app)","rust (crates/bando-data-access)","rust (egui-app/packaging)","python","xlsx-resource"][..])
+        (".github/workflows/security-dependency-audit.yml",REQUIRED_DEPENDENCY_JOBS)
     ]{
         let run=select_run(&runs,commit,path)?;
         let id=run["id"].as_u64().ok_or("Invalid CI run ID")?;
@@ -289,6 +290,22 @@ mod tests{
         jobs["jobs"][0]["conclusion"]=json!("success");
         assert!(verify_jobs(&jobs,"candidate",1,&required).is_ok());
         assert!(verify_jobs(&jobs,"different",1,&required).is_err());
+    }
+    #[test]fn release_requires_license_server_job_on_exact_commit_and_attempt(){
+        let server="rust (crates/asterism-license-server)";
+        let build_jobs=|| REQUIRED_DEPENDENCY_JOBS.iter().map(|name|json!({
+            "name":name,"head_sha":"candidate","run_attempt":2,"status":"completed","conclusion":"success"
+        })).collect::<Vec<_>>();
+        let jobs=build_jobs();
+        let evidence=|jobs:Vec<Value>|json!({"total_count":jobs.len(),"jobs":jobs});
+        let index=jobs.iter().position(|job|job["name"]==server).expect("license-server gate must be explicit");
+        assert!(verify_jobs(&evidence(jobs.clone()),"candidate",2,REQUIRED_DEPENDENCY_JOBS).is_ok());
+        let mut missing=jobs.clone();missing.remove(index);
+        assert!(verify_jobs(&evidence(missing),"candidate",2,REQUIRED_DEPENDENCY_JOBS).is_err());
+        for (field,value) in [("conclusion",json!("skipped")),("conclusion",json!("failure")),("head_sha",json!("other")),("run_attempt",json!(1))] {
+            let mut altered=jobs.clone();altered[index][field]=value;
+            assert!(verify_jobs(&evidence(altered),"candidate",2,REQUIRED_DEPENDENCY_JOBS).is_err());
+        }
     }
     #[test]fn jobs_reject_wrong_attempt(){
         let j=json!({"total_count":1,"jobs":[{"name":"history","head_sha":"a","run_attempt":1,"status":"completed","conclusion":"success"}]});
