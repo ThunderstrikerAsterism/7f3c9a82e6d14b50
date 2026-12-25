@@ -2,6 +2,8 @@
 #[allow(dead_code)]
 #[path = "../../crates/asterism-license-server/src/protocol.rs"]
 mod wire;
+#[path = "license_trust_config.rs"]
+mod trust_config;
 use ring::{
     rand::SystemRandom,
     signature::{Ed25519KeyPair, KeyPair},
@@ -54,20 +56,7 @@ pub(crate) struct Trust {
 }
 impl Trust {
     pub(crate) fn new(endpoint: &str, public_key: [u8; 32]) -> Result<Self, &'static str> {
-        let url = url::Url::parse(endpoint).map_err(|_| "invalid_endpoint")?;
-        let secure = url.scheme() == "https";
-        #[cfg(test)]
-        let secure = secure || (url.scheme() == "http" && url.host_str() == Some("127.0.0.1"));
-        if !secure
-            || url.host_str().is_none()
-            || !url.username().is_empty()
-            || url.password().is_some()
-            || url.query().is_some()
-            || url.fragment().is_some()
-            || url.path() != "/"
-        {
-            return Err("invalid_endpoint");
-        }
+        let url = trust_config::endpoint(endpoint, cfg!(test))?;
         Ok(Self {
             endpoint: url,
             public_key,
@@ -938,7 +927,7 @@ impl Panel {
             option_env!("ASTERISM_LICENSE_ENDPOINT"),
             option_env!("ASTERISM_LICENSE_PUBLIC_KEY"),
         ) {
-            (None, None) => return,
+            (None, None) if option_env!("ASTERISM_LICENSE_REQUIRED").is_none() => return,
             (Some(endpoint), Some(key)) => {
                 let trust = Self::trust_from_config(endpoint,key);
                 let dir = std::env::var_os("LOCALAPPDATA")
@@ -969,9 +958,7 @@ impl Panel {
         panel
     }
     fn trust_from_config(endpoint:&str,key:&str) -> Option<Trust> {
-        wire::decode_exact(key,32).ok()
-            .and_then(|v| <[u8;32]>::try_from(v).ok())
-            .and_then(|key| Trust::new(endpoint,key).ok())
+        trust_config::public_key(key).ok().and_then(|key| Trust::new(endpoint,key).ok())
     }
     pub(crate) fn configured() -> bool {
         match (option_env!("ASTERISM_LICENSE_ENDPOINT"),option_env!("ASTERISM_LICENSE_PUBLIC_KEY")) {
@@ -1619,7 +1606,8 @@ mod tests {
     }
     #[test]
     fn license_client_unconfigured_panel_stays_disabled() {
-        if option_env!("ASTERISM_LICENSE_ENDPOINT").is_none()
+        if option_env!("ASTERISM_LICENSE_REQUIRED").is_none()
+            && option_env!("ASTERISM_LICENSE_ENDPOINT").is_none()
             && option_env!("ASTERISM_LICENSE_PUBLIC_KEY").is_none()
         {
             let mut panel = Panel::default();

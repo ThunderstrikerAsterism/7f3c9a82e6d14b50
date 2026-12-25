@@ -2,7 +2,7 @@ use super::{Result,fail,archive,security};
 use std::{ffi::OsString,fs,path::{Path,PathBuf}};
 #[derive(Default)]
 pub struct Options{
-    pub full:bool,pub update:bool,pub images:bool,pub help:bool,
+    pub full:bool,pub update:bool,pub images:bool,pub licensed:bool,pub help:bool,
     pub baseline:Option<PathBuf>,pub prepared:Option<PathBuf>,pub approval:Option<PathBuf>,
     pub digest:Option<String>,pub prepare_inputs:bool,pub prepare_runtime:bool,pub verify_tools:bool,pub input_digest:Option<String>,
 }
@@ -14,7 +14,7 @@ impl Options{
             let key=a.to_str().ok_or("Invalid option")?.to_ascii_lowercase();
             if !seen.insert(key.clone()){return fail("Repeated packaging option");}
             match key.as_str(){
-                "-full"=>o.full=true,"-update"=>o.update=true,"-importproductimages"=>o.images=true,
+                "-full"=>o.full=true,"-update"=>o.update=true,"-importproductimages"=>o.images=true,"-licensed"=>o.licensed=true,
                 "--help"|"-help"|"-h"=>o.help=true,
                 "-verifypackagingpython"=>o.verify_tools=true,
                 "-baselinezip"=>o.baseline=Some(it.next().ok_or("Missing BaselineZip")?.into()),
@@ -30,7 +30,7 @@ impl Options{
         if o.full&&(o.update||o.baseline.is_some())||o.prepared.is_some()&&!o.full{return fail("Conflicting Full/Update/PreparedOcrRoot options");}
         if o.approval.is_some()!=o.digest.is_some(){return fail("Supply both approval parameters");}
         if o.prepare_inputs||o.prepare_runtime{
-            if o.prepare_inputs&&o.prepare_runtime||o.full||o.update||o.images||o.baseline.is_some()||o.prepared.is_some()||o.approval.is_some()||o.digest.is_some()||o.prepare_inputs&&o.input_digest.is_some(){return fail("OCR preparation is an isolated candidate operation");}
+            if o.prepare_inputs&&o.prepare_runtime||o.full||o.update||o.images||o.licensed||o.baseline.is_some()||o.prepared.is_some()||o.approval.is_some()||o.digest.is_some()||o.prepare_inputs&&o.input_digest.is_some(){return fail("OCR preparation is an isolated candidate operation");}
         }else if o.input_digest.is_some(){return fail("InputApprovalSha256 requires explicit PrepareOcrRuntime");}
         Ok(o)
     }
@@ -117,6 +117,7 @@ pub fn select(repo:&Path,release:&Path,fingerprint:&str,o:&Options)->Result<Vec<
 mod tests{
     use super::*;
     fn parse(a:&[&str])->Result<Options>{Options::parse(a.iter().map(OsString::from))}
+    #[test]fn licensed_option_is_explicit_and_not_an_ocr_or_tool_preparation(){assert!(!parse(&[]).unwrap().licensed);assert!(parse(&["-Licensed","-Update"]).unwrap().licensed);assert!(parse(&["-Licensed","-Full"]).unwrap().licensed);assert!(parse(&["-Licensed","-PrepareOcrInputs"]).is_err());assert!(parse(&["-Licensed","-PrepareOcrRuntime"]).is_err());assert!(parse(&["-Licensed","-VerifyPackagingPython"]).is_err());}
     #[test]fn options_conflict(){assert!(parse(&["-Full","-Update"]).is_err());assert!(parse(&["-PreparedOcrRoot","a"]).is_err());assert!(parse(&["-ApprovalSha256","x"]).is_err());assert!(parse(&["-Full","-Full"]).is_err());assert!(parse(&["-Update","-BaselineZip","a b.zip"]).unwrap().update);}
     #[test]fn selection_full_update_and_explicit_baseline(){
         let s=crate::Scratch::new(&std::env::temp_dir()).unwrap();

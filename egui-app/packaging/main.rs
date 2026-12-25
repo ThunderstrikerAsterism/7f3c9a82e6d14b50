@@ -7,6 +7,9 @@ mod python_tools;
 mod preparation;
 mod acquisition;
 mod images;
+#[path = "../src/license_trust_config.rs"]
+mod trust_config;
+mod license_candidate;
 use std::{env,fs,io,path::{Path,PathBuf},process::{Command,ExitCode}};
 use serde_json::{json,Value};
 const RELEASE_EXE:&str = "Asterism.exe";
@@ -63,6 +66,7 @@ fn package(repo:&Path,opts:policy::Options)->Result<()>{
     if opts.prepare_inputs||opts.prepare_runtime{
         return preparation::execute(repo,&policy::version(repo)?,&opts);
     }
+    let license=timed("license candidate build configuration",||license_candidate::Candidate::from_process(opts.licensed))?;
     let version=policy::version(repo)?;
     if version=="0.8.1"{
         return fail("Historical v0.8.1 implicit fresh-baseline packaging is not a current Rust release mode");
@@ -137,6 +141,7 @@ fn package(repo:&Path,opts:policy::Options)->Result<()>{
     let mut cargo=Command::new("cargo");
     cargo.current_dir(repo).args(["build","--locked","--release","--manifest-path","egui-app/Cargo.toml","--bin","bando-hub-egui","--target","x86_64-pc-windows-msvc","--target-dir"]).arg(&target).arg("--no-default-features");
     if opts.images{cargo.args(["--features","product-image-migration"]);}
+    license.configure_build(&mut cargo);
     timed("Release build",||run(&mut cargo))?;
     security::same_checkout(repo,&commit)?;
     let exe=target.join("x86_64-pc-windows-msvc/release/bando-hub-egui.exe");
@@ -162,6 +167,8 @@ fn package(repo:&Path,opts:policy::Options)->Result<()>{
     ];
     fs::write(stage.join("README.txt"),format!("\u{feff}{}\r\n",lines.join("\r\n")))?;
     let mut build_info=json!({"commit":commit,"executableSha256":exe_hash.to_uppercase(),"architecture":"Windows x64","version":version,"packageType":selected.kind(),"productImageMigration":opts.images,"ocrFingerprint":fingerprint});
+    build_info["licenseMode"]=json!(license.mode());
+    if let Some(fingerprint)=license.fingerprint(){build_info["licensePublicKeySha256"]=json!(fingerprint);}
     if full{build_info["firstInstallProfile"]=json!("bandostand-v1");}
     write_json(&stage.join("build-info.json"),&build_info)?;
     let zip=scratch.0.join("candidate.zip");
@@ -189,7 +196,7 @@ fn package(repo:&Path,opts:policy::Options)->Result<()>{
 fn main()->ExitCode{
     let result=(||{
         let opts=policy::Options::parse(env::args_os().skip(1))?;
-        if opts.help{println!("asterism-packager [-Full|-Update] [-BaselineZip PATH] [-PreparedOcrRoot PATH] [-ApprovalManifest PATH -ApprovalSha256 HASH] [-ImportProductImages] | -PrepareOcrInputs | -PrepareOcrRuntime [-InputApprovalSha256 HASH] | -VerifyPackagingPython");return Ok(());}
+        if opts.help{println!("asterism-packager [-Full|-Update] [-BaselineZip PATH] [-PreparedOcrRoot PATH] [-ApprovalManifest PATH -ApprovalSha256 HASH] [-ImportProductImages] [-Licensed] | -PrepareOcrInputs | -PrepareOcrRuntime [-InputApprovalSha256 HASH] | -VerifyPackagingPython");return Ok(());}
         let repo=Path::new(env!("CARGO_MANIFEST_DIR")).parent().and_then(Path::parent).ok_or("Missing repository root")?;
         if opts.verify_tools{
             if !cfg!(all(target_os="windows",target_arch="x86_64")){return fail("Windows x64 required");}

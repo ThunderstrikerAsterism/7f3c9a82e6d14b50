@@ -86,12 +86,16 @@ impl WritePermit {
         Ok(())
     }
 }
+fn enforcement_required(marker: Option<&str>, endpoint: Option<&str>, key: Option<&str>) -> bool {
+    marker.is_some() || endpoint.is_some() || key.is_some()
+}
 fn global() -> Arc<Gate> {
     static GATE: OnceLock<Arc<Gate>> = OnceLock::new();
-    GATE.get_or_init(|| Arc::new(Gate::new(
-        option_env!("ASTERISM_LICENSE_ENDPOINT").is_some()
-            || option_env!("ASTERISM_LICENSE_PUBLIC_KEY").is_some()
-    ))).clone()
+    GATE.get_or_init(|| Arc::new(Gate::new(enforcement_required(
+        option_env!("ASTERISM_LICENSE_REQUIRED"),
+        option_env!("ASTERISM_LICENSE_ENDPOINT"),
+        option_env!("ASTERISM_LICENSE_PUBLIC_KEY"),
+    )))).clone()
 }
 #[cfg(test)]
 thread_local! {
@@ -156,6 +160,22 @@ pub(crate) fn with_synthetic_gate<T>(f: impl FnOnce(&dyn Fn(Option<Instant>)) ->
 mod tests {
     use super::*;
     use std::time::Duration;
+
+    #[test]
+    fn license_access_candidate_identity_stays_restricted_without_trust_values() {
+        let now = Instant::now();
+        for (marker, endpoint, key) in [
+            (Some("1"), None, None), (Some(""), None, None),
+            (Some("1"), Some("https://example.invalid/"), None),
+            (Some("1"), None, Some("invalid")),
+            (None, Some(""), None), (None, None, Some("")),
+        ] {
+            let gate = Arc::new(Gate::new(enforcement_required(marker, endpoint, key)));
+            assert!(gate.permit(now).is_err());
+        }
+        let legacy = Arc::new(Gate::new(enforcement_required(None, None, None)));
+        assert!(legacy.permit(now).is_ok());
+    }
 
     #[test]
     fn license_access_expiry_denial_and_renewal_epoch() {
