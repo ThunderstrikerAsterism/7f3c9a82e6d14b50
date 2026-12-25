@@ -3886,6 +3886,7 @@ mod management_async_layout_tests{
 
 #[cfg(test)]
 impl SettingsView {
+    #[cfg(windows)]
     pub(crate) fn geometry_show_system(&mut self,ui:&mut Ui){self.show_system(ui);}
     pub(crate) fn geometry_fixture(gateway:Arc<dyn BandoGateway>,ctx:egui::Context,tab:usize,loaded:bool)->Self{
         let mut page=Self::new(gateway,ctx);

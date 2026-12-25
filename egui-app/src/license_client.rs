@@ -816,7 +816,12 @@ impl Panel {
                     }
                     let status_label = Self::status_label(status);
                     if self.release_confirm || status==Status::ReleasePending {
-                        ui.add(eframe::egui::Label::new(crate::typography::body("이 PC의 인증을 해제하면 신규 등록과 수정이 제한됩니다. 다른 PC에는 영향을 주지 않습니다.")).wrap());
+                        crate::popup::modal_labeled_row(ui,"해제 후",|row| {
+                            row.add(crate::ui_primitives::truncated_label(crate::typography::body("신규 등록과 수정 제한")));
+                        });
+                        crate::popup::modal_labeled_row(ui,"다른 PC",|row| {
+                            row.add(crate::ui_primitives::truncated_label(crate::typography::body("변경 없음")));
+                        });
                     }
                     let progress = if self.busy {
                         "인증 중"
@@ -862,7 +867,9 @@ impl Panel {
                     }
                     if status != Status::NotRegistered {
                         if let Some(name)=self.current_device.as_deref() {
-                            crate::popup::modal_labeled_row(ui,"장치 이름",|row| {row.label(crate::typography::body(name));});
+                            crate::popup::modal_labeled_row(ui,"장치 이름",|row| {
+                                row.add(crate::ui_primitives::truncated_label(crate::typography::body(name)));
+                            });
                         }
                     }
                     crate::popup::modal_labeled_row(ui, "진행 상태", |row| {
