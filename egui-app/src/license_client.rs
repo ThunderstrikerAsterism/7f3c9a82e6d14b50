@@ -5,7 +5,7 @@ mod wire;
 #[path = "license_trust_config.rs"]
 mod trust_config;
 use ring::{
-    rand::SystemRandom,
+    rand::{SecureRandom, SystemRandom},
     signature::{Ed25519KeyPair, KeyPair},
 };
 use serde::{Deserialize, Serialize};
@@ -13,6 +13,7 @@ use std::{
     fs,
     io::{Read, Write},
     path::{Path, PathBuf},
+    sync::{Arc, atomic::{AtomicBool, Ordering}},
     time::{Duration, Instant},
 };
 use wire::{Grant, Operation, SignedGrant};
@@ -20,6 +21,37 @@ use zeroize::{Zeroize, Zeroizing};
 
 const DAY: i64 = 86400;
 const MAX_BYTES: usize = 64 * 1024;
+const MAX_ERROR_BYTES: usize = 1024;
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
+const EXCHANGE_TIMEOUT: Duration = Duration::from_secs(20);
+const MAX_EXCHANGE_ATTEMPTS: usize = 3;
+
+#[derive(Debug, PartialEq, Eq)]
+enum ExchangeError {
+    RetryableBusy,
+    Other(&'static str),
+}
+impl From<&'static str> for ExchangeError {
+    fn from(error: &'static str) -> Self { Self::Other(error) }
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BusyResponse { error: String }
+fn is_retryable_busy(status: reqwest::StatusCode, content_type: Option<&str>, bytes: &[u8]) -> bool {
+    status == reqwest::StatusCode::SERVICE_UNAVAILABLE
+        && content_type.is_some_and(|value| value.split(';').next()
+            .is_some_and(|media| media.trim().eq_ignore_ascii_case("application/json")))
+        && bytes.len() <= MAX_ERROR_BYTES
+        && serde_json::from_slice::<BusyResponse>(bytes).is_ok_and(|body| body.error == "server_busy_retryable")
+}
+fn retry_delay(attempt: usize) -> Duration {
+    let (min, spread) = if attempt == 0 {(100u64, 50u64)} else {(250, 100)};
+    let mut random = [0u8; 2];
+    let offset = if SystemRandom::new().fill(&mut random).is_ok() {
+        u16::from_le_bytes(random) as u64 % (spread+1)
+    } else { spread };
+    Duration::from_millis(min+offset)
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Status {
@@ -282,6 +314,9 @@ pub(crate) struct Client {
     clock_invalid: bool,
     storage_failed: bool,
     last_attempt: Option<Instant>,
+    cancelled: Option<Arc<AtomicBool>>,
+    #[cfg(test)]
+    retry_sleep_observer: Option<std::sync::mpsc::Sender<(Instant, Duration)>>,
 }
 impl Client {
     pub(crate) fn open(dir: &Path, trust: Trust) -> Result<Self, &'static str> {
@@ -392,6 +427,9 @@ impl Client {
             clock_invalid,
             storage_failed: false,
             last_attempt: None,
+            cancelled: None,
+            #[cfg(test)]
+            retry_sleep_observer: None,
         })
     }
 
@@ -501,17 +539,50 @@ impl Client {
         if self.record.release_pending { return Err("release_pending"); }
         self.exchange(Operation::Renew, None, None)
     }
+    fn is_cancelled(&self) -> bool {
+        self.cancelled.as_ref().is_some_and(|flag| flag.load(Ordering::Acquire))
+    }
     fn exchange(&mut self, operation: Operation, token: Option<&str>, name: Option<&str>) -> Result<(), &'static str> {
-        self.last_attempt = Some(Instant::now());
+        let start = Instant::now();
+        self.last_attempt = Some(start);
+        self.exchange_until(operation, token, name, start + EXCHANGE_TIMEOUT)
+    }
+    fn exchange_until(&mut self, operation: Operation, token: Option<&str>, name: Option<&str>, deadline: Instant) -> Result<(), &'static str> {
+        let http = self.trust.http_client()?;
+        for attempt in 0..MAX_EXCHANGE_ATTEMPTS {
+            if self.is_cancelled() { return Err("operation_cancelled"); }
+            if Instant::now() >= deadline { return Err("network_unavailable"); }
+            match self.exchange_once(operation, token, name, &http, deadline) {
+                Ok(()) => return Ok(()),
+                Err(ExchangeError::Other(error)) => return Err(error),
+                Err(ExchangeError::RetryableBusy) => {
+                    if attempt+1 >= MAX_EXCHANGE_ATTEMPTS { return Err("server_rejected"); }
+                    let delay = retry_delay(attempt);
+                    if self.is_cancelled() { return Err("operation_cancelled"); }
+                    if deadline.saturating_duration_since(Instant::now()) <= delay {
+                        return Err("server_rejected");
+                    }
+                    #[cfg(test)]
+                    if let Some(observer)=self.retry_sleep_observer.as_ref() {
+                        let _=observer.send((Instant::now(),delay));
+                    }
+                    std::thread::sleep(delay);
+                }
+            }
+        }
+        Err("server_rejected")
+    }
+    fn exchange_once(&mut self, operation: Operation, token: Option<&str>, name: Option<&str>,
+        http: &reqwest::blocking::Client, deadline: Instant) -> Result<(), ExchangeError> {
         let digest = token
             .map(wire::token_digest)
             .transpose()?
             .unwrap_or_default();
         let public_key = wire::encode(self.key.public_key().as_ref());
-        let http = self.trust.http_client()?;
         let challenge: wire::ChallengeResponse = post(
-            &http,
+            http,
             &self.trust,
+            deadline,
             "v1/challenge",
             &wire::ChallengeRequest {
                 operation,
@@ -519,6 +590,7 @@ impl Client {
             },
         )?;
         wire::decode_exact(&challenge.nonce, 32)?;
+        if self.is_cancelled() { return Err("operation_cancelled".into()); }
         let proof = wire::proof_message_named(operation, &public_key, &challenge.nonce, &digest, name);
         let mut request = wire::ProofRequest {
             operation,
@@ -528,7 +600,7 @@ impl Client {
             registration_key: token.map(str::to_owned),
             device_name: name.map(str::to_owned),
         };
-        let response: Result<SignedGrant, _> = post(&http, &self.trust, "v1/prove", &request);
+        let response: Result<SignedGrant, _> = post(http, &self.trust, deadline, "v1/prove", &request);
         if let Some(token) = request.registration_key.as_mut() {
             token.zeroize();
         }
@@ -536,9 +608,9 @@ impl Client {
         if operation == Operation::Release {
             let digest=wire::hash(self.key.public_key().as_ref());
             let receipt=validate_grant(&self.trust,&response,&digest)?;
-            if receipt.denial.as_deref()!=Some("device_revoked") {return Err("invalid_release_receipt");}
+            if receipt.denial.as_deref()!=Some("device_revoked") {return Err("invalid_release_receipt".into());}
         }
-        self.accept(response, &challenge.nonce, wall_now())
+        self.accept(response, &challenge.nonce, wall_now()).map_err(Into::into)
     }
     fn accept(&mut self, signed: SignedGrant, nonce: &str, now: i64) -> Result<(), &'static str> {
         let digest = wire::hash(self.key.public_key().as_ref());
@@ -595,18 +667,42 @@ impl Drop for Client {
 fn post<T: serde::Serialize, U: serde::de::DeserializeOwned>(
     http: &reqwest::blocking::Client,
     trust: &Trust,
+    deadline: Instant,
     path: &str,
     request: &T,
-) -> Result<U, &'static str> {
+) -> Result<U, ExchangeError> {
     let url = trust.endpoint.join(path).map_err(|_| "invalid_endpoint")?;
-    // Limit response and do not include reqwest errors/URLs or registration tokens in logs.
+    let remaining = deadline.saturating_duration_since(Instant::now());
+    if remaining.is_zero() { return Err("network_unavailable".into()); }
+    // Never lengthen the existing per-request timeout or total two-request
+    // budget. A retry starts a fresh challenge, never replays a proof.
     let response = http
         .post(url)
+        .timeout(remaining.min(REQUEST_TIMEOUT))
         .json(request)
         .send()
         .map_err(|_| "network_unavailable")?;
-    if !response.status().is_success() {
-        return Err("server_rejected");
+    let status=response.status();
+    if !status.is_success() {
+        // Legacy server_busy, every unknown response and non-503 status are
+        // permanently nonretryable. Only a small, strict JSON body can signal
+        // that the newer authority never began executing the operation.
+        if status!=reqwest::StatusCode::SERVICE_UNAVAILABLE {
+            return Err("server_rejected".into());
+        }
+        let json_type=response.headers().get(reqwest::header::CONTENT_TYPE)
+            .and_then(|value|value.to_str().ok()).map(str::to_owned);
+        if !json_type.as_deref().is_some_and(|value|value.split(';').next()
+            .is_some_and(|media|media.trim().eq_ignore_ascii_case("application/json"))) {
+            return Err("server_rejected".into());
+        }
+        let mut bytes=Vec::new();
+        if response.take((MAX_ERROR_BYTES+1) as u64).read_to_end(&mut bytes).is_err() {
+            return Err("server_rejected".into());
+        }
+        return if is_retryable_busy(status,json_type.as_deref(),&bytes) {
+            Err(ExchangeError::RetryableBusy)
+        } else { Err("server_rejected".into()) };
     }
     let mut bytes = Vec::new();
     response
@@ -614,11 +710,10 @@ fn post<T: serde::Serialize, U: serde::de::DeserializeOwned>(
         .read_to_end(&mut bytes)
         .map_err(|_| "network_unavailable")?;
     if bytes.len() > MAX_BYTES {
-        return Err("response_too_large");
+        return Err("response_too_large".into());
     }
-    serde_json::from_slice(&bytes).map_err(|_| "invalid_response")
+    serde_json::from_slice(&bytes).map_err(|_| "invalid_response".into())
 }
-
 
 // A dedicated worker owns the private key and blocking HTTP client. The UI
 // polls only a bounded status channel; no networking or DPAPI on the UI thread.
@@ -630,18 +725,29 @@ enum Command {
 struct Worker {
     tx: std::sync::mpsc::SyncSender<Command>,
     rx: std::sync::mpsc::Receiver<(Status, bool, Option<String>)>,
+    cancelled: Arc<AtomicBool>,
 }
 impl Worker {
     fn start(dir: PathBuf, trust: Trust) -> Self {
+        Self::start_with_thread(dir, trust, #[cfg(test)] None).0
+    }
+    fn start_with_thread(dir: PathBuf, trust: Trust,
+        #[cfg(test)] retry_sleep_observer: Option<std::sync::mpsc::Sender<(Instant, Duration)>>,
+    ) -> (Self, std::thread::JoinHandle<()>) {
         use std::sync::mpsc;
         let (tx, commands) = mpsc::sync_channel(1);
         let (updates, rx) = mpsc::channel();
-        std::thread::spawn(move || {
+        let cancelled=Arc::new(AtomicBool::new(false));
+        let worker_cancelled=Arc::clone(&cancelled);
+        let thread=std::thread::spawn(move || {
             let Ok(mut client) = Client::open(&dir, trust) else {
                 crate::license_access::report(None);
                 let _ = updates.send((Status::Unavailable, true, None));
                 return;
             };
+            client.cancelled=Some(worker_cancelled);
+            #[cfg(test)]
+            { client.retry_sleep_observer=retry_sleep_observer; }
             let initial = (client.report_access(), false, client.record.device_name.clone());
             if updates.send(initial.clone()).is_err() { return; }
             let mut previous = Some(initial);
@@ -700,7 +806,15 @@ impl Worker {
                 }
             }
         });
-        Self { tx, rx }
+        (Self { tx, rx, cancelled }, thread)
+    }
+}
+
+impl Drop for Worker {
+    fn drop(&mut self) {
+        // A blocking request already in flight retains its existing timeout;
+        // never launch a further retry after the owning worker is dropped.
+        self.cancelled.store(true,Ordering::Release);
     }
 }
 
@@ -1519,6 +1633,605 @@ mod tests {
         assert_eq!(client.status(), Status::Denied);
         assert!(!pending.exists());
     }
+
+    #[test]
+    #[ignore = "requires separately built synthetic loopback server and Python; explicitly executed by Native CI"]
+    fn license_client_two_named_slots_release_response_lost_and_retry() {
+        use std::{io::{BufRead,BufReader},process::{Command,Stdio},sync::Barrier};
+        use std::os::windows::process::CommandExt;
+        struct Proxy(std::process::Child);
+        impl Drop for Proxy {
+            fn drop(&mut self){let _=self.0.kill();let _=self.0.wait();}
+        }
+        let f=Fixture::new();
+        let server=Server::start(&f.0.join("server"));
+        // Operator pre-issues a single company credential; no embedded key,
+        // actual customer or production installation is used.
+        Server::call(&server.executable,&server.root,&["set-customer","qa-client","true","2"]);
+        Server::call(&server.executable,&server.root,&["set-entitlement","qa-client","base","direct",&i64::MAX.to_string(),"true"]);
+        let inventory=||->Vec<serde_json::Value>{
+            serde_json::from_str(&Server::call(&server.executable,&server.root,&["list-devices","qa-client"])).unwrap()
+        };
+        assert!(inventory().is_empty(),"operator pre-issuance must not consume a PC slot");
+        let dir_a=f.0.join("store-a");
+        let dir_b=f.0.join("store-b");
+        let dir_c=f.0.join("store-replacement");
+        // Observe only sanitized transient status codes from the actual local
+        // authority; deliberately omit a successful release receipt. Loopback only.
+        let proxy_script=r#"
+import http.client, http.server, sys, urllib.parse, json, socket
+target=urllib.parse.urlparse(sys.argv[1])
+assert target.scheme=="http" and target.hostname=="127.0.0.1" and target.port
+class DropRelease(http.server.BaseHTTPRequestHandler):
+    def log_message(self,*args): pass
+    def do_POST(self):
+        assert self.path in ("/v1/challenge","/v1/prove")
+        size=int(self.headers["Content-Length"])
+        assert 0<size<=65536
+        body=self.rfile.read(size)
+        operation=json.loads(body)["operation"]
+        assert operation in ("register_customer","release","renew")
+        conn=http.client.HTTPConnection("127.0.0.1",target.port,timeout=5)
+        try:
+            conn.request("POST",self.path,body,{"Content-Type":"application/json"})
+            response=conn.getresponse()
+            data=response.read(65537)
+            assert len(data)<=65536
+            if response.status>=400:
+                busy=response.status==503 and json.loads(data).get("error")=="server_busy_retryable"
+                print("busy" if busy else "unexpected-error",flush=True)
+            if operation=="release" and self.path=="/v1/prove" and response.status==200:
+                self.close_connection=True
+                self.connection.shutdown(socket.SHUT_RDWR)
+                return
+            self.send_response(response.status)
+            self.send_header("Content-Type","application/json")
+            self.send_header("Content-Length",str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+        finally:
+            conn.close()
+server=http.server.ThreadingHTTPServer(("127.0.0.1",0),DropRelease)
+print(server.server_port,flush=True)
+server.serve_forever()
+"#;
+        let mut proxy=Proxy(Command::new("python").args(["-c",proxy_script,server.endpoint.as_str()])
+            .creation_flags(0x08000000).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().unwrap());
+        let stdout=proxy.0.stdout.take().unwrap();
+        let (tx,rx)=std::sync::mpsc::channel();
+        let reader=std::thread::spawn(move||{
+            for line in BufReader::new(stdout).lines(){
+                if tx.send(line.unwrap()).is_err(){break;}
+            }
+        });
+        let port:u16=rx.recv_timeout(Duration::from_secs(10)).expect("synthetic drop proxy").trim().parse().unwrap();
+        let proxy_trust=Trust::new(&format!("http://127.0.0.1:{port}/"),server.key).unwrap();
+        let barrier=Barrier::new(2);
+        let attempt=|dir:&Path,name:&str|{
+            let mut c=Client::open(dir,proxy_trust.clone()).unwrap();
+            barrier.wait();
+            c.register_named(&server.token,name)
+        };
+        let (first_a,first_b)=std::thread::scope(|s|{
+            let a=s.spawn(||attempt(&dir_a,"store A"));
+            let b=s.spawn(||attempt(&dir_b,"store B"));
+            (a.join().unwrap(),b.join().unwrap())
+        });
+        // Only the new pre-execution try_lock contention response permits this manual retry.
+        // Reject any other first-attempt error; only this transient is allowed
+        // a single sequential retry using the same protected local identity.
+        let busy_events:Vec<_>=rx.try_iter().collect();
+        assert!(busy_events.iter().all(|event|event=="busy"));
+        let exhausted=[&first_a,&first_b].iter().filter(|result|result.is_err()).count();
+        assert!(busy_events.len()>=exhausted*MAX_EXCHANGE_ATTEMPTS);
+        println!("concurrent registration busy responses {}; exhausted {exhausted}",busy_events.len());
+        let finish=|dir:&Path,name:&str,first:Result<(),&'static str>|{
+            let mut c=Client::open(dir,server.trust()).unwrap();
+            if let Err(error)=first{
+                assert_eq!(error,"server_rejected");
+                assert_eq!(c.status(),Status::NotRegistered);
+                c.register_named(&server.token,name).unwrap();
+            }
+            assert_eq!(c.status(),Status::Valid);
+            let g=c.grant.as_ref().unwrap();
+            assert_eq!(g.valid_until,g.issued_at+7*DAY);
+            g.device_id.clone()
+        };
+        let a_id=finish(&dir_a,"store A",first_a);
+        let b_id=finish(&dir_b,"store B",first_b);
+        assert_ne!(a_id,b_id);
+        let all=inventory();
+        assert_eq!(all.len(),2);
+        for (id,name) in [(&a_id,"store A"),(&b_id,"store B")]{
+            assert!(all.iter().any(|d|d["device_id"]==*id&&d["name"]==name&&d["active"]==true));
+        }
+        let mut third=Client::open(&dir_c,server.trust()).unwrap();
+        assert_eq!(third.register_named(&server.token,"replacement store"),Err("server_rejected"));
+        assert_eq!(third.status(),Status::NotRegistered);
+        assert_eq!(inventory(),all,"third registration must not create any authority state");
+        let mut a=Client::open(&dir_a,server.trust()).unwrap();
+        let mut b=Client::open(&dir_b,server.trust()).unwrap();
+        assert_eq!(a.status(),Status::Valid);
+        assert_eq!(b.status(),Status::Valid);
+        a.trust=proxy_trust;
+        assert_eq!(a.release(),Err("network_unavailable"));
+        assert_eq!(a.status(),Status::ReleasePending);
+        let records=inventory();
+        assert!(records.iter().any(|d|d["device_id"]==a_id&&d["active"]==false),"authority committed before response loss");
+        assert!(records.iter().any(|d|d["device_id"]==b_id&&d["active"]==true));
+        assert_eq!(records.iter().filter(|d|d["active"]==true).count(),1);
+        drop(a);
+        drop(proxy);
+        reader.join().unwrap();
+        // The released slot is available immediately online; a retry of the
+        // old signed release must not free this new device or the other store.
+        third.register_named(&server.token,"replacement store").unwrap();
+        let c_id=third.grant.as_ref().unwrap().device_id.clone();
+        assert_eq!(third.status(),Status::Valid);
+        let mut a=Client::open(&dir_a,server.trust()).unwrap();
+        assert_eq!(a.status(),Status::ReleasePending);
+        assert_eq!(a.renew(),Err("release_pending"));
+        a.release().unwrap();
+        assert_eq!(a.status(),Status::NotRegistered);
+        assert!(a.grant.is_none());
+        assert!(a.record.device_name.is_none());
+        assert_eq!(a.register_named(&server.token,"store A"),Err("server_rejected"));
+        assert_eq!(a.status(),Status::NotRegistered);
+        b.renew().unwrap();
+        third.renew().unwrap();
+        drop(b);drop(third);drop(a);
+        for (dir,id,name) in [(&dir_b,&b_id,"store B"),(&dir_c,&c_id,"replacement store")]{
+            let mut c=Client::open(dir,server.trust()).unwrap();
+            assert_eq!(c.status(),Status::Valid);
+            assert_eq!(&c.grant.as_ref().unwrap().device_id,id);
+            assert_eq!(c.record.device_name.as_deref(),Some(name));
+        }
+        let final_records=inventory();
+        assert_eq!(final_records.len(),3);
+        assert_eq!(final_records.iter().filter(|d|d["active"]==true).count(),2);
+        assert!(final_records.iter().any(|d|d["device_id"]==a_id&&d["active"]==false));
+        assert!(final_records.iter().any(|d|d["device_id"]==b_id&&d["active"]==true));
+        assert!(final_records.iter().any(|d|d["device_id"]==c_id&&d["active"]==true));
+    }
+
+
+
+
+    #[test]
+    #[ignore = "requires synthetic server and Python loopback fault proxy; explicitly executed by Native CI"]
+    fn license_client_busy_retry_exact_http_contract_and_budget() {
+        use std::{io::{BufRead,BufReader},process::{Command,Stdio},sync::mpsc};
+        use std::os::windows::process::CommandExt;
+        // The exact test re-enters as an isolated child only for the hard
+        // termination fixture. It may open only its synthetic temp directory.
+        if let Some(dir)=std::env::var_os("ASTERISM_TEST_RELEASE_CRASH_DIR") {
+            let dir=PathBuf::from(dir).canonicalize().unwrap();
+            let root=dir.parent().unwrap();
+            assert_eq!(root.parent().unwrap(),std::env::temp_dir().canonicalize().unwrap());
+            assert!(root.file_name().unwrap().to_string_lossy().starts_with("asterism-license-client-test-"));
+            assert_eq!(dir.file_name().unwrap(),"release-crash");
+            let endpoint=std::env::var("ASTERISM_TEST_RELEASE_CRASH_ENDPOINT").unwrap();
+            let url=url::Url::parse(&endpoint).unwrap();
+            assert_eq!(url.scheme(),"http");
+            assert_eq!(url.host_str(),Some("127.0.0.1"));
+            let key: [u8;32]=serde_json::from_str(&std::env::var("ASTERISM_TEST_RELEASE_CRASH_PUBKEY").unwrap()).unwrap();
+            let mut client=Client::open(&dir,Trust::new(&endpoint,key).unwrap()).unwrap();
+            assert_eq!(client.status(),Status::Valid);
+            let _=client.release();
+            panic!("synthetic child returned before hard termination");
+        }
+        struct CrashChild(std::process::Child);
+        impl Drop for CrashChild {
+            fn drop(&mut self){let _=self.0.kill();let _=self.0.wait();}
+        }
+        struct Proxy {
+            child:std::process::Child,
+            rx:mpsc::Receiver<String>,
+            trust:Trust,
+        }
+        impl Drop for Proxy {
+            fn drop(&mut self){let _=self.child.kill();let _=self.child.wait();}
+        }
+        impl Proxy {
+            fn start(server:&Server,mode:&str,stage:&str)->Self {
+                let script=Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/license_busy_fixture.py");
+                let mut child=Command::new("python").arg(script).arg(&server.endpoint)
+                    .args([mode,stage]).creation_flags(0x08000000)
+                    .stdout(Stdio::piped()).stderr(Stdio::null()).spawn().unwrap();
+                let stdout=child.stdout.take().unwrap();
+                let (tx,rx)=mpsc::channel();
+                std::thread::spawn(move||{
+                    for line in BufReader::new(stdout).lines(){
+                        if tx.send(line.unwrap()).is_err(){break;}
+                    }
+                });
+                let port:u16=rx.recv_timeout(Duration::from_secs(10)).unwrap().parse().unwrap();
+                Self{child,rx,trust:Trust::new(&format!("http://127.0.0.1:{port}/"),server.key).unwrap()}
+            }
+            fn assert_events(&self,expected:&[&str]){
+                for event in expected{
+                    assert_eq!(self.rx.recv_timeout(Duration::from_secs(3)).unwrap(),*event);
+                }
+                assert!(matches!(self.rx.recv_timeout(Duration::from_millis(100)),Err(mpsc::RecvTimeoutError::Timeout)),
+                    "unexpected extra request or proxy stopped");
+            }
+        }
+        let f=Fixture::new();
+        let server=Server::start(&f.0.join("server"));
+        let inventory=||Server::call(&server.executable,&server.root,&["list-devices","qa-client"]);
+        let initial_inventory=inventory();
+        let modes=["legacy","poisoned","unknown","wrong_code","duplicate","extra","html",
+            "malformed","empty","oversize","wrong_status","unauthorized","limit","network"];
+        for (i,mode) in modes.into_iter().enumerate(){
+            for stage in ["challenge","prove"] {
+                let proxy=Proxy::start(&server,mode,stage);
+                let mut client=Client::open(&f.0.join(format!("negative-{i}-{stage}")),proxy.trust.clone()).unwrap();
+                let expected=if mode=="network"{"network_unavailable"}else{"server_rejected"};
+                assert_eq!(client.register_named(&server.token,"test PC"),Err(expected),"{mode} {stage}");
+                assert_eq!(client.status(),Status::NotRegistered);
+                if stage=="challenge"{proxy.assert_events(&["register_customer challenge"]);}
+                else{proxy.assert_events(&["register_customer challenge","register_customer prove"]);}
+            }
+        }
+        assert_eq!(inventory(),initial_inventory);
+        for (mode,expected_retries) in [("charset",true),("exact1024",true),("exact1025",false),("json_patch",false)] {
+            let proxy=Proxy::start(&server,mode,"prove");
+            let mut client=Client::open(&f.0.join(mode),proxy.trust.clone()).unwrap();
+            assert_eq!(client.register_named(&server.token,"test PC"),Err("server_rejected"));
+            let two=["register_customer challenge","register_customer prove"];
+            if expected_retries {
+                proxy.assert_events(&[two[0],two[1],two[0],two[1],two[0],two[1]]);
+            } else { proxy.assert_events(&two); }
+        }
+        assert_eq!(inventory(),initial_inventory);
+        // Every busy response is typed but the third is the last attempt.
+        let saturated=Proxy::start(&server,"always","challenge");
+        let mut client=Client::open(&f.0.join("saturated"),saturated.trust.clone()).unwrap();
+        let start=Instant::now();
+        assert_eq!(client.register_named(&server.token,"test PC"),Err("server_rejected"));
+        assert!(start.elapsed()>=Duration::from_millis(350)&&start.elapsed()<EXCHANGE_TIMEOUT);
+        saturated.assert_events(&["register_customer challenge","register_customer challenge","register_customer challenge"]);
+        assert_eq!(client.status(),Status::NotRegistered);
+        drop(client);
+        // Expired budget never sends anything, even with a healthy proxy.
+        let deadline_proxy=Proxy::start(&server,"always","challenge");
+        let mut client=Client::open(&f.0.join("deadline"),deadline_proxy.trust.clone()).unwrap();
+        assert_eq!(client.exchange_until(Operation::RegisterCustomer,Some(&server.token),Some("test PC"),Instant::now()),Err("network_unavailable"));
+        deadline_proxy.assert_events(&[]);
+        drop(client);
+        // Explicit worker cancellation at the boundary after request issuance,
+        // prior to a synthetic typed response, stops the next exchange.
+        let cancel_proxy=Proxy::start(&server,"cancel","challenge");
+        let cancel_flag=Arc::new(AtomicBool::new(false));
+        let mut client=Client::open(&f.0.join("cancel"),cancel_proxy.trust.clone()).unwrap();
+        client.cancelled=Some(Arc::clone(&cancel_flag));
+        std::thread::scope(|scope|{
+            let worker=scope.spawn(||client.register_named(&server.token,"test PC"));
+            assert_eq!(cancel_proxy.rx.recv_timeout(Duration::from_secs(3)).unwrap(),"register_customer challenge");
+            cancel_flag.store(true,Ordering::Release);
+            assert_eq!(worker.join().unwrap(),Err("operation_cancelled"));
+        });
+        cancel_proxy.assert_events(&[]);
+        assert_eq!(client.status(),Status::NotRegistered);
+        assert_eq!(inventory(),initial_inventory);
+        drop(client);
+        // Real Worker owns the Client. Observe the actual retry wait and drop
+        // the receiver/command sender during that wait, then join to prove no
+        // request was made afterward (not just a manually set test flag).
+        let worker_proxy=Proxy::start(&server,"always","challenge");
+        let worker_dir=f.0.join("worker-drop");
+        let (sleep_tx,sleep_rx)=mpsc::channel();
+        let (worker,thread)=Worker::start_with_thread(worker_dir.clone(),worker_proxy.trust.clone(),Some(sleep_tx));
+        assert_eq!(worker.rx.recv_timeout(Duration::from_secs(3)).unwrap().0,Status::NotRegistered);
+        worker.tx.send(super::Command::Register(Zeroizing::new(server.token.to_string()),"worker test".to_owned())).unwrap();
+        assert_eq!(worker_proxy.rx.recv_timeout(Duration::from_secs(3)).unwrap(),"register_customer challenge");
+        let (started,delay)=sleep_rx.recv_timeout(Duration::from_secs(3)).unwrap();
+        std::thread::sleep(Duration::from_millis(20));
+        assert!(started.elapsed()<delay,"worker drop did not occur within retry wait");
+        drop(worker);
+        thread.join().unwrap();
+        worker_proxy.assert_events(&[]);
+        let mut reopened=Client::open(&worker_dir,worker_proxy.trust.clone()).unwrap();
+        assert_eq!(reopened.status(),Status::NotRegistered);
+        assert_eq!(inventory(),initial_inventory);
+        drop(reopened);
+        // Forward actual new-server successes after typed busy at each stage.
+        // The proxy asserts the same public key and fresh challenge/nonce;
+        // each operation uses exactly three exchanges and five HTTP requests.
+        let good=Proxy::start(&server,"positive","challenge");
+        let dir=f.0.join("positive");
+        let mut client=Client::open(&dir,good.trust.clone()).unwrap();
+        let digest=wire::hash(client.key.public_key().as_ref());
+        client.register_named(&server.token,"test PC").unwrap();
+        good.assert_events(&["register_customer challenge","register_customer challenge","register_customer prove","register_customer challenge","register_customer prove"]);
+        let device_id=client.grant.as_ref().unwrap().device_id.clone();
+        assert_eq!(client.grant.as_ref().unwrap().device_key_digest,digest);
+        assert_eq!(client.status(),Status::Valid);
+        let rows:serde_json::Value=serde_json::from_str(&inventory()).unwrap();
+        assert_eq!(rows.as_array().unwrap().len(),1);
+        drop(client);
+        let mut client=Client::open(&dir,good.trust.clone()).unwrap();
+        client.renew().unwrap();
+        good.assert_events(&["renew challenge","renew challenge","renew prove","renew challenge","renew prove"]);
+        assert_eq!(client.grant.as_ref().unwrap().device_id,device_id);
+        assert_eq!(client.grant.as_ref().unwrap().device_key_digest,digest);
+        client.release().unwrap();
+        good.assert_events(&["release challenge","release challenge","release prove","release challenge","release prove"]);
+        assert_eq!(client.status(),Status::NotRegistered);
+        drop(client);
+        let mut client=Client::open(&dir,good.trust.clone()).unwrap();
+        assert_eq!(client.status(),Status::NotRegistered);
+        let rows:serde_json::Value=serde_json::from_str(&inventory()).unwrap();
+        assert_eq!(rows.as_array().unwrap().len(),1);
+        assert_eq!(rows[0]["active"],false);
+        drop(client);
+        // Delay the real signed release reply after server commit. The UI
+        // worker is dropped before receipt, but local durable record must
+        // still be finalized; reopening cannot restore an authorized grant.
+        let delayed=Proxy::start(&server,"release_delay","prove");
+        let release_dir=f.0.join("release-drop");
+        let mut client=Client::open(&release_dir,delayed.trust.clone()).unwrap();
+        client.register_named(&server.token,"release worker").unwrap();
+        delayed.assert_events(&["register_customer challenge","register_customer prove"]);
+        let released_id=client.grant.as_ref().unwrap().device_id.clone();
+        let old_digest=wire::hash(client.key.public_key().as_ref());
+        drop(client);
+        let (worker,thread)=Worker::start_with_thread(release_dir.clone(),delayed.trust.clone(),None);
+        assert_eq!(worker.rx.recv_timeout(Duration::from_secs(3)).unwrap().0,Status::Valid);
+        worker.tx.send(super::Command::Release).unwrap();
+        assert_eq!(delayed.rx.recv_timeout(Duration::from_secs(3)).unwrap(),"release challenge");
+        assert_eq!(delayed.rx.recv_timeout(Duration::from_secs(3)).unwrap(),"release prove");
+        assert_eq!(delayed.rx.recv_timeout(Duration::from_secs(3)).unwrap(),"release committed");
+        drop(worker);
+        thread.join().unwrap();
+        delayed.assert_events(&[]);
+        let mut reopened=Client::open(&release_dir,delayed.trust.clone()).unwrap();
+        assert_eq!(reopened.status(),Status::NotRegistered);
+        assert!(!reopened.record.release_pending);
+        assert_ne!(wire::hash(reopened.key.public_key().as_ref()),old_digest);
+        let rows:serde_json::Value=serde_json::from_str(&inventory()).unwrap();
+        assert!(rows.as_array().unwrap().iter().any(|d|d["device_id"]==released_id&&d["active"]==false));
+        assert_eq!(rows.as_array().unwrap().iter().filter(|d|d["active"]==true).count(),0);
+        // Hard process termination is distinct from dropping a worker.
+        // The proxy withholds the signed receipt until the child disconnects.
+        let held=Proxy::start(&server,"release_hold","prove");
+        let crash_dir=f.0.join("release-crash");
+        let mut client=Client::open(&crash_dir,held.trust.clone()).unwrap();
+        client.register_named(&server.token,"release crash fixture").unwrap();
+        held.assert_events(&["register_customer challenge","register_customer prove"]);
+        let crash_id=client.grant.as_ref().unwrap().device_id.clone();
+        let crash_digest=wire::hash(client.key.public_key().as_ref());
+        drop(client);
+        let mut child=CrashChild(Command::new(std::env::current_exe().unwrap())
+            .args(["--exact","license_client::tests::license_client_busy_retry_exact_http_contract_and_budget","--ignored"])
+            .env("ASTERISM_TEST_RELEASE_CRASH_DIR",&crash_dir)
+            .env("ASTERISM_TEST_RELEASE_CRASH_ENDPOINT",held.trust.endpoint.as_str())
+            .env("ASTERISM_TEST_RELEASE_CRASH_PUBKEY",serde_json::to_string(&server.key).unwrap())
+            .creation_flags(0x08000000).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap());
+        for event in ["release challenge","release prove","release committed"] {
+            assert_eq!(held.rx.recv_timeout(Duration::from_secs(5)).unwrap(),event);
+        }
+        assert!(child.0.try_wait().unwrap().is_none());
+        child.0.kill().unwrap();
+        assert!(!child.0.wait().unwrap().success());
+        held.assert_events(&["release client disconnected"]);
+        let rows:serde_json::Value=serde_json::from_str(&inventory()).unwrap();
+        assert!(rows.as_array().unwrap().iter().any(|d|d["device_id"]==crash_id&&d["active"]==false));
+        assert_eq!(rows.as_array().unwrap().iter().filter(|d|d["active"]==true).count(),0);
+        let mut client=Client::open(&crash_dir,server.trust()).unwrap();
+        assert_eq!(client.status(),Status::ReleasePending);
+        assert!(client.record.release_pending);
+        assert_eq!(wire::hash(client.key.public_key().as_ref()),crash_digest);
+        assert_eq!(client.renew(),Err("release_pending"));
+        client.release().unwrap();
+        assert_eq!(client.status(),Status::NotRegistered);
+        drop(client);
+        let mut client=Client::open(&crash_dir,server.trust()).unwrap();
+        assert_eq!(client.status(),Status::NotRegistered);
+        assert!(!client.record.release_pending);
+        assert_ne!(wire::hash(client.key.public_key().as_ref()),crash_digest);
+        assert!(client.grant.is_none());
+        let final_rows:serde_json::Value=serde_json::from_str(&inventory()).unwrap();
+        assert_eq!(final_rows,rows);
+        for _ in 0..32{
+            let a=retry_delay(0);
+            let b=retry_delay(1);
+            assert!((Duration::from_millis(100)..=Duration::from_millis(150)).contains(&a));
+            assert!((Duration::from_millis(250)..=Duration::from_millis(350)).contains(&b));
+            assert!(a+b<=Duration::from_millis(500));
+        }
+        println!("busy contract: 28 nonretry cases, cap, cancellation, expired deadline, register/renew/release and reopen passed");
+    }
+
+    #[test]
+    fn license_client_registration_response_loss_recovers_same_named_device() {
+        use std::{io::{BufRead,BufReader},process::{Command,Stdio}};
+        use std::os::windows::process::CommandExt;
+        use eframe::egui::{self,Event,Modifiers,PointerButton};
+        struct Proxy(std::process::Child);
+        impl Drop for Proxy {
+            fn drop(&mut self){let _=self.0.kill();let _=self.0.wait();}
+        }
+        let f=Fixture::new();
+        let server=Server::start(&f.0.join("server"));
+        Server::call(&server.executable,&server.root,&["set-customer","qa-client","true","2"]);
+        Server::call(&server.executable,&server.root,&["set-entitlement","qa-client","base","direct",&i64::MAX.to_string(),"true"]);
+        let inventory=||->Vec<serde_json::Value>{
+            serde_json::from_str(&Server::call(&server.executable,&server.root,&["list-devices","qa-client"])).unwrap()
+        };
+        let dir_b=f.0.join("store-b");
+        let dir_a=f.0.join("store-a");
+        let mut b=Client::open(&dir_b,server.trust()).unwrap();
+        b.register_named(&server.token,"store B").unwrap();
+        let b_id=b.grant.as_ref().unwrap().device_id.clone();
+        assert_eq!(inventory().len(),1);
+        // Only drop the successful register_customer prove response; do not
+        // spoof a receipt or change the actual synthetic authority transaction.
+        let script=r#"
+import http.client, http.server, sys, urllib.parse, json, socket
+target=urllib.parse.urlparse(sys.argv[1])
+assert target.scheme=="http" and target.hostname=="127.0.0.1" and target.port
+class DropRegistration(http.server.BaseHTTPRequestHandler):
+    dropped=False
+    def log_message(self,*args): pass
+    def do_POST(self):
+        assert self.path in ("/v1/challenge","/v1/prove")
+        size=int(self.headers["Content-Length"])
+        assert 0<size<=65536
+        body=self.rfile.read(size)
+        operation=json.loads(body)["operation"]
+        assert operation=="register_customer"
+        conn=http.client.HTTPConnection("127.0.0.1",target.port,timeout=5)
+        try:
+            conn.request("POST",self.path,body,{"Content-Type":"application/json"})
+            response=conn.getresponse()
+            data=response.read(65537)
+            assert len(data)<=65536
+            if self.path=="/v1/prove" and response.status==200 and not DropRegistration.dropped:
+                DropRegistration.dropped=True
+                print("dropped-successful-register-prove",flush=True)
+                self.close_connection=True
+                self.connection.shutdown(socket.SHUT_RDWR)
+                return
+            self.send_response(response.status)
+            self.send_header("Content-Type","application/json")
+            self.send_header("Content-Length",str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+        finally:
+            conn.close()
+proxy=http.server.HTTPServer(("127.0.0.1",0),DropRegistration)
+print(proxy.server_port,flush=True)
+proxy.serve_forever()
+"#;
+        let mut proxy=Proxy(Command::new("python").args(["-c",script,server.endpoint.as_str()])
+            .creation_flags(0x08000000).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().unwrap());
+        let stdout=proxy.0.stdout.take().unwrap();
+        let (tx,rx)=std::sync::mpsc::channel();
+        let reader=std::thread::spawn(move||{
+            for line in BufReader::new(stdout).lines(){
+                if tx.send(line.unwrap()).is_err(){break;}
+            }
+        });
+        let port:u16=rx.recv_timeout(Duration::from_secs(10)).unwrap().trim().parse().unwrap();
+        let proxy_trust=Trust::new(&format!("http://127.0.0.1:{port}/"),server.key).unwrap();
+        let ctx=crate::ui_test_support::test_context();
+        let area=egui::Rect::from_min_size(egui::Pos2::ZERO,egui::vec2(1920.0,1080.0));
+        let paint=|panel:&mut Panel,events:Vec<Event>|{
+            ctx.run(egui::RawInput{screen_rect:Some(area),events,..Default::default()},|ctx|{
+                crate::overlay::begin_frame(ctx);
+                panel.show(ctx,area);
+                crate::overlay::finish_frame(ctx);
+            })
+        };
+        let click=|panel:&mut Panel,pos:egui::Pos2|{
+            let pointer=|pressed|Event::PointerButton{pos,button:PointerButton::Primary,pressed,modifiers:Modifiers::NONE};
+            let _=paint(panel,vec![Event::PointerMoved(pos),pointer(true)]);
+            let _=paint(panel,vec![pointer(false)]);
+        };
+        let open=|trust:Trust|{
+            let mut panel=Panel{initialized:true,worker:Some(Worker::start(dir_a.clone(),trust)),..Default::default()};
+            let until=Instant::now()+Duration::from_secs(6);
+            while panel.status!=Some(Status::NotRegistered)&&Instant::now()<until{
+                let _=paint(&mut panel,vec![]);
+                std::thread::sleep(Duration::from_millis(25));
+            }
+            assert_eq!(panel.status,Some(Status::NotRegistered));
+            assert!(panel.device_name.is_empty()&&panel.token.is_empty());
+            panel
+        };
+        let submit=|panel:&mut Panel|{
+            let _=paint(panel,vec![]);
+            crate::ui_test_support::begin_component_geometry();
+            let _=paint(panel,vec![]);
+            let geom=crate::ui_test_support::finish_component_geometry(area);
+            let mut fields:Vec<_>=geom.iter().filter(|s|s.role=="input").collect();
+            fields.sort_by(|a,b|a.rect.top().total_cmp(&b.rect.top()));
+            assert_eq!(fields.len(),2);
+            click(panel,fields[0].rect.center());
+            let _=paint(panel,vec![Event::Text("store A".into())]);
+            click(panel,fields[1].rect.center());
+            let masked=paint(panel,vec![Event::Paste(server.token.to_string())]);
+            assert_eq!(panel.device_name,"store A");
+            assert!(&*panel.token==&*server.token);
+            assert!(crate::ui_test_support::painted_text_rects(&masked,&server.token).is_empty());
+            let frame=paint(panel,vec![]);
+            let action=crate::ui_test_support::painted_text_rects(&frame,"\u{b4f1}\u{b85d}");
+            assert_eq!(action.len(),1);
+            click(panel,action[0].0.center());
+            assert!(panel.busy&&panel.token.is_empty());
+        };
+        let mut panel=open(proxy_trust);
+        submit(&mut panel);
+        let until=Instant::now()+Duration::from_secs(20);
+        while panel.busy&&Instant::now()<until{
+            let _=paint(&mut panel,vec![]);
+            std::thread::sleep(Duration::from_millis(25));
+        }
+        assert!(!panel.busy&&panel.failed);
+        assert_eq!(panel.status,Some(Status::NotRegistered));
+        assert!(panel.token.is_empty());
+        assert_eq!(rx.recv_timeout(Duration::from_secs(5)).unwrap(),"dropped-successful-register-prove");
+        let failure=paint(&mut panel,vec![]);
+        assert!(!crate::ui_test_support::painted_text_rects(&failure,"\u{bbf8}\u{b4f1}\u{b85d}").is_empty());
+        assert!(!crate::ui_test_support::painted_text_rects(&failure,"\u{b4f1}\u{b85d}\u{d0a4}/\u{c5f0}\u{acb0} \u{d655}\u{c778}").is_empty());
+        let records=inventory();
+        assert_eq!(records.len(),2);
+        assert_eq!(records.iter().filter(|d|d["active"]==true).count(),2);
+        let a_id=records.iter().find(|d|d["name"]=="store A"&&d["active"]==true).unwrap()["device_id"].as_str().unwrap().to_owned();
+        assert_ne!(a_id,b_id);
+        assert!(records.iter().any(|d|d["device_id"]==b_id&&d["name"]=="store B"&&d["active"]==true));
+        drop(panel);
+        drop(proxy);
+        reader.join().unwrap();
+        // Reopen same DPAPI directory after worker termination; no grant was saved.
+        let deadline=Instant::now()+Duration::from_secs(5);
+        let mut before_retry=loop{
+            if let Ok(c)=Client::open(&dir_a,server.trust()){break c;}
+            assert!(Instant::now()<deadline);
+            std::thread::sleep(Duration::from_millis(30));
+        };
+        assert_eq!(before_retry.status(),Status::NotRegistered);
+        assert!(before_retry.grant.is_none());
+        assert_eq!(before_retry.record.device_name.as_deref(),Some("store A"));
+        assert!(!before_retry.should_renew());
+        let key=wire::hash(before_retry.key.public_key().as_ref());
+        drop(before_retry);
+        let mut panel=open(server.trust());
+        submit(&mut panel);
+        let until=Instant::now()+Duration::from_secs(20);
+        while panel.busy&&Instant::now()<until{
+            let _=paint(&mut panel,vec![]);
+            std::thread::sleep(Duration::from_millis(25));
+        }
+        assert_eq!(panel.status,Some(Status::Valid));
+        assert!(!panel.failed&&!panel.busy&&panel.token.is_empty());
+        assert_eq!(panel.current_device.as_deref(),Some("store A"));
+        drop(panel);
+        let until=Instant::now()+Duration::from_secs(5);
+        let mut a=loop{
+            if let Ok(c)=Client::open(&dir_a,server.trust()){break c;}
+            assert!(Instant::now()<until);
+            std::thread::sleep(Duration::from_millis(30));
+        };
+        assert_eq!(wire::hash(a.key.public_key().as_ref()),key);
+        assert_eq!(a.grant.as_ref().unwrap().device_id,a_id);
+        assert_eq!(a.status(),Status::Valid);
+        a.renew().unwrap();
+        b.renew().unwrap();
+        assert_eq!(a.grant.as_ref().unwrap().device_id,a_id);
+        assert_eq!(b.grant.as_ref().unwrap().device_id,b_id);
+        let final_records=inventory();
+        assert_eq!(final_records.len(),2);
+        assert_eq!(final_records.iter().filter(|d|d["active"]==true).count(),2);
+        assert!(final_records.iter().any(|d|d["device_id"]==a_id&&d["name"]=="store A"&&d["active"]==true));
+        assert!(final_records.iter().any(|d|d["device_id"]==b_id&&d["name"]=="store B"&&d["active"]==true));
+        drop(a);drop(b);
+        let mut reopened=Client::open(&dir_a,server.trust()).unwrap();
+        assert_eq!(reopened.status(),Status::Valid);
+        assert_eq!(reopened.grant.as_ref().unwrap().device_id,a_id);
+    }
+
     #[test]
     fn license_client_unconfigured_panel_stays_disabled() {
         if option_env!("ASTERISM_LICENSE_REQUIRED").is_none()

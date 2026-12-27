@@ -170,12 +170,13 @@ jobs:
           CARGO_TARGET_DIR: ${{ env.LCI_LICENSE_TARGET || format('{0}/crates/asterism-license-server/target', github.workspace) }}
         shell: pwsh
         run: |
-          $output = cargo test --locked --manifest-path crates/asterism-license-server/Cargo.toml -- --nocapture 2>&1 | Out-String
+          $output = cargo test --locked --manifest-path crates/asterism-license-server/Cargo.toml -- --test-threads=1 2>&1 | Out-String
           $code = $LASTEXITCODE
           Write-Host $output
           if ($code -ne 0) { exit $code }
           if ($output -notmatch 'test loopback_http_real_registration_and_renewal_no_admin_route \.\.\. ok' -or
               $output -notmatch 'test simultaneous_registration_cannot_double_redeem_or_exceed_slot \.\.\. ok' -or
+              $output -notmatch 'test worker_tests::only_pre_execution_lock_contention_is_retryable \.\.\. ok' -or
               $output -notmatch 'test result: ok\. (?:[6-9]|[1-9][0-9]+) passed; 0 failed') {
             throw 'Standalone licensing lifecycle evidence missing.'
           }
@@ -190,7 +191,7 @@ jobs:
           $env:ASTERISM_LICENSE_TEST_OPENSSL = (Resolve-Path (Join-Path $gitRoot 'usr/bin/openssl.exe')).Path
           python --version
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $output = cargo test --locked --manifest-path egui-app/Cargo.toml --bin bando-hub-egui license_client::tests -- --include-ignored --test-threads=1 --nocapture 2>&1 | Out-String
+          $output = cargo test --locked --manifest-path egui-app/Cargo.toml --bin bando-hub-egui license_client::tests -- --include-ignored --test-threads=1 2>&1 | Out-String
           $code = $LASTEXITCODE
           Write-Host $output
           if ($code -ne 0) { exit $code }
@@ -199,7 +200,10 @@ jobs:
             throw 'License client local policy evidence missing.'
           }
           if ($output -notmatch 'test license_client::tests::license_client_real_http_dpapi_reopen_expiry_and_denial \.\.\. ok' -or
-              $output -notmatch 'test license_client::tests::license_client_https_validates_root_host_and_rejects_redirect \.\.\. ok') {
+              $output -notmatch 'test license_client::tests::license_client_https_validates_root_host_and_rejects_redirect \.\.\. ok' -or
+              $output -notmatch 'test license_client::tests::license_client_two_named_slots_release_response_lost_and_retry \.\.\. ok' -or
+              $output -notmatch 'test license_client::tests::license_client_registration_response_loss_recovers_same_named_device \.\.\. ok' -or
+              $output -notmatch 'test license_client::tests::license_client_busy_retry_exact_http_contract_and_budget \.\.\. ok') {
             throw 'Actual license client HTTP/HTTPS loopback evidence missing.'
           }
       - name: Verify license business write admission (synthetic only)
