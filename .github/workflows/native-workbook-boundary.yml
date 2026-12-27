@@ -25,7 +25,7 @@ on:
       - 'egui-app/src/settings_store.rs'
       - 'egui-app/src/product_excel.rs'
       - 'egui-app/Cargo.lock'
-      - 'src-tauri/src/export_file.rs'
+      - 'crates/bando-data-access/src/export_file.rs'
       - 'src-tauri/src/business_core/output/**'
       - '.cargo/**'
       - 'rust-toolchain*'

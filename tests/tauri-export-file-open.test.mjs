@@ -7,7 +7,7 @@ test("export history opens by ID via Rust, not from a frontend-provided path",()
   const workflow=read("src/WorkflowQueue.tsx");
   const bridge=read("src/tauri-bridge.ts");
   const rust=read("src-tauri/src/lib.rs");
-  const module=read("src-tauri/src/export_file.rs");
+  const module=read("crates/bando-data-access/src/export_file.rs");
   assert.match(workflow,/window\.bando!\.openExportFile\(e\.id\)/);
   assert.match(workflow,/파일 경로 복사/);
   assert.match(bridge,/openExportFile: \(id\) => invoke<void>\("open_export_file", \{ id \}\)/);

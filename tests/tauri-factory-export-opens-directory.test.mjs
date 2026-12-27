@@ -21,7 +21,7 @@ test("factory Excel opens the saved folder only after a committed export", () =>
 
 test("native open-folder action accepts only a verified existing export ID", () => {
   const lib=read("src-tauri/src/lib.rs");
-  const file=read("src-tauri/src/export_file.rs");
+  const file=read("crates/bando-data-access/src/export_file.rs");
   const bridge=read("src/tauri-bridge.ts");
   const types=read("src/types.ts");
   assert.ok(lib.includes("fn open_export_directory(db: State<'_, Database>, id: String)"));

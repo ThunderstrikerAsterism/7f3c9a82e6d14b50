@@ -3,6 +3,7 @@ mod ocr;
 mod order_image_inbox;
 mod factory_conflict;
 mod factory_reply_watch;
+#[path = "../../crates/bando-data-access/src/export_file.rs"]
 mod export_file;
 mod kakao_dock;
 mod startup_recovery;

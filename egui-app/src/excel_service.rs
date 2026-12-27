@@ -9,7 +9,7 @@ use serde_json::{json,Value};
 use std::{fs,io::Write,path::{Path,PathBuf}};
 use uuid::Uuid;
 
-#[path = "../../src-tauri/src/export_file.rs"]
+#[path = "../../crates/bando-data-access/src/export_file.rs"]
 mod recorded_export;
 pub(crate) const HEADERS:[&str;16]=[
     "수하인명","수하인우편번호","수하인주소","수하인전화번호","수하인핸드폰번호",

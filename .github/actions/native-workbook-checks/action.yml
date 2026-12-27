@@ -17,6 +17,18 @@ runs:
     if: ${{ success() && env.CI_EGUI_BIN_COMPILE_FAILED != 'true' }}
     shell: pwsh
     run: cargo test --locked --manifest-path egui-app/Cargo.toml --bin bando-hub-egui product_excel_ui::tests -- --nocapture
+  - name: Verify recorded Excel file and directory protections in native egui
+    if: ${{ success() && env.CI_EGUI_BIN_COMPILE_FAILED != 'true' }}
+    shell: pwsh
+    run: |
+      $listed = cargo test --locked --manifest-path egui-app/Cargo.toml --bin bando-hub-egui -- --list
+      if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      $prefix = 'excel_service::recorded_export::tests::'
+      foreach ($case in @('opens_only_recorded_existing_excel_file_and_rejects_unknown_ids','verifies_exact_output_folder_by_saved_export_id','rejects_missing_misnamed_non_xlsx_or_invalid_archives')) {
+        if ($listed -notcontains ("${prefix}${case}: test")) { throw "Missing migrated export regression: $case" }
+      }
+      cargo test --locked --manifest-path egui-app/Cargo.toml --bin bando-hub-egui excel_service::recorded_export::tests -- --nocapture
+      if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
   - name: Verify native factory inbox stable observations and immutable originals
     if: ${{ success() && env.CI_EGUI_BIN_COMPILE_FAILED != 'true' }}
     shell: pwsh
