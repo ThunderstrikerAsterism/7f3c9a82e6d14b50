@@ -764,13 +764,195 @@ mod modal_editor_workspace_geometry_tests {
     }
 
     #[test]
+    fn shared_form_label_and_input_baselines_match() {
+        let ctx=test_context();
+        let screen=Rect::from_min_size(egui::Pos2::ZERO,Vec2::new(1000.0,700.0));
+        let mut name="\u{b9e4}\u{c7a5}\u{ac80}\u{c218}".to_owned();
+        let mut contact="010-0000-0000".to_owned();
+        let mut device="\u{ac80}\u{c218}\u{c7a5}\u{ce58}".to_owned();
+        let draw=|ctx:&egui::Context,name:&mut String,contact:&mut String,device:&mut String|{
+            egui::CentralPanel::default().show(ctx,|ui|{
+                let width=measured_form_label_width(ctx,["\u{c774}\u{b984}","\u{d734}\u{b300}\u{d3f0}"],false);
+                worksheet_contact_labeled_grid(ui,width,|form|{
+                    worksheet_labeled_grid_row(form,"\u{c774}\u{b984}",width,|row|{
+                        crate::input::reception_party_text_field(row,name,180.0,true,false);
+                    });
+                    worksheet_labeled_grid_row(form,"\u{d734}\u{b300}\u{d3f0}",width,|row|{
+                        crate::input::reception_party_text_field(row,contact,180.0,true,true);
+                    });
+                });
+                let width=measured_form_label_width(ctx,["\u{c7a5}\u{ce58} \u{c774}\u{b984}","\u{c778}\u{c99d} \u{c0c1}\u{d0dc}"],false);
+                measured_form_grid(ui,width,60.0,|form|{
+                    modal_grid_row(form,"\u{c7a5}\u{ce58} \u{c774}\u{b984}",|row|{
+                        crate::input::compact_text_field(row,device,180.0,true);
+                    });
+                    modal_grid_row(form,"\u{c778}\u{c99d} \u{c0c1}\u{d0dc}",|row|{
+                        crate::ui_primitives::form_value(row,"\u{bbf8}\u{b4f1}\u{b85d}");
+                    });
+                });
+            });
+        };
+        for _ in 0..2{
+            let _=ctx.run(egui::RawInput{screen_rect:Some(screen),..Default::default()},|ctx|draw(ctx,&mut name,&mut contact,&mut device));
+        }
+        let output=ctx.run(egui::RawInput{screen_rect:Some(screen),..Default::default()},|ctx|draw(ctx,&mut name,&mut contact,&mut device));
+        let labels=crate::ui_test_support::painted_labels(&output,screen);
+        let mut differences=Vec::new();
+        for (caption,value) in [("\u{c774}\u{b984}",name.as_str()),("\u{d734}\u{b300}\u{d3f0}",contact.as_str()),("\u{c7a5}\u{ce58} \u{c774}\u{b984}",device.as_str()),("\u{c778}\u{c99d} \u{c0c1}\u{d0dc}","\u{bbf8}\u{b4f1}\u{b85d}")]{
+            let label=labels.iter().find(|paint|paint.text==caption).unwrap_or_else(||panic!("missing painted caption {caption}"));
+            let input=labels.iter().find(|paint|paint.text==value).unwrap_or_else(||panic!("missing painted value {value}"));
+            assert_eq!(label.font.as_ref().map(|font|font.size),Some(16.0));
+            assert_eq!(input.font.as_ref().map(|font|font.size),Some(16.0));
+            let diff=label.baseline-input.baseline;
+            println!("shared form baseline {caption}: label {:.2}, input {:.2}, delta {diff:.2}, font {:?} / {:?}",
+                label.baseline,input.baseline,label.font,input.font);
+            differences.push((caption,diff));
+        }
+        assert!(differences.iter().all(|(_,diff)|diff.abs()<=1.0),"actual form font baselines differ: {differences:?}");
+    }
+
+    #[test]
+    fn shared_form_glyph_corpus_baseline_audit(){
+        let corpus=[
+            ("\u{c774}\u{b984}","\u{b9e4}\u{c7a5}\u{ac80}\u{c218}"),
+            ("NAME","DEVICE"),
+            ("Name","store"),
+            ("gypq","pqgy"),
+            ("12345","67890"),
+            ("A1 \u{d55c}\u{ae00}","DEV 01 \u{b9e4}\u{c7a5}"),
+            ("\u{c5f0}\u{b77d}\u{cc98}","010-0000-0000"),
+            ("\u{c7a5}\u{ce58} A0","Desk gypq 19"),
+            ("\u{ae08}\u{c561}","123,456"),
+        ];
+        // Include each Latin uppercase, lowercase and decimal digit in both
+        // the label and value positions, not only representative words.
+        let mut corpus:Vec<(String,String)>=corpus.into_iter()
+            .map(|(caption,value)|(caption.to_owned(),value.to_owned())).collect();
+        for glyph in "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789!?,.-_/()[]".chars(){
+            corpus.push((glyph.to_string(),"\u{ac80}\u{c218}".to_owned()));
+            corpus.push(("\u{ac80}\u{c218}".to_owned(),glyph.to_string()));
+        }
+        let area=Rect::from_min_size(egui::Pos2::ZERO,Vec2::new(1000.0,700.0));
+        let mut differences=Vec::new();
+        let mut max_delta=0.0_f32;
+        let mut samples=0;
+        for scale in [1.0_f32,1.25,1.5]{
+            let ctx=test_context();
+            for (caption,text) in &corpus {
+                let (caption,text)=(caption.as_str(),text.as_str());
+                for mode in 0..5 {
+                    if mode==3&&text!="010-0000-0000"{continue;}
+                    if mode==4&&text!="123,456"{continue;}
+                    let mut value=text.to_owned();
+                    let mut frame=||{
+                        let mut raw=egui::RawInput{screen_rect:Some(area),..Default::default()};
+                        raw.viewports.get_mut(&raw.viewport_id).unwrap().native_pixels_per_point=Some(scale);
+                        ctx.run(raw,|ctx|{
+                            egui::CentralPanel::default().show(ctx,|ui|{
+                                let width=measured_form_label_width(ctx,[caption],false);
+                                measured_form_grid(ui,width,60.0,|form|{
+                                    modal_grid_row(form,caption,|row|{
+                                        match mode{
+                                            0=>{crate::input::compact_text_field(row,&mut value,260.0,true);},
+                                            1=>{crate::ui_primitives::form_value(row,text);},
+                                            2=>{crate::dropdown::management_dropdown(row,text,260.0,true,|_|{});},
+                                            3=>{crate::input::reception_party_text_field(row,&mut value,260.0,true,true);},
+                                            _=>{crate::input::money_field_sized(row,&mut value,260.0,true);},
+                                        }
+                                    });
+                                });
+                            });
+                        })
+                    };
+                    let _=frame();let _=frame();
+                    let output=frame();
+                    let labels=crate::ui_test_support::painted_labels(&output,area);
+                    let label=labels.iter().find(|paint|paint.text==caption).unwrap_or_else(||panic!("missing caption {caption}"));
+                    let rendered=labels.iter().find(|paint|paint.text==text).unwrap_or_else(||panic!("missing value {text}; mode {mode}"));
+                    assert_eq!(label.font.as_ref().map(|font|font.size),Some(16.0));
+                    assert_eq!(rendered.font.as_ref().map(|font|font.size),Some(16.0));
+                    let delta=(label.baseline-rendered.baseline)*scale;
+                    max_delta=max_delta.max(delta.abs());samples+=1;
+                    if delta.abs()>1.05{differences.push(format!("DPI {scale} mode {mode} {caption}/{text}: {delta:.2}px"));}
+                }
+            }
+        }
+        println!("shared glyph corpus: {samples} rendered pairs, max delta {max_delta:.2}px");
+        assert!(differences.is_empty(),"rendered font baseline differences: {differences:?}");
+    }
+
+    #[test]
+    fn shared_form_native_typing_and_ime_do_not_move_baseline_or_caret(){
+        let area=Rect::from_min_size(egui::Pos2::ZERO,Vec2::new(800.0,400.0));
+        for scale in [1.0_f32,1.25,1.5]{
+            for mode in 0..3{
+                for ime in [false,true]{
+                    let ctx=test_context();
+                    let mut value=String::new();
+                    let mut response=None;
+                    let mut draw=|events:Vec<egui::Event>|{
+                        let mut raw=egui::RawInput{screen_rect:Some(area),events,focused:true,..Default::default()};
+                        raw.viewports.get_mut(&raw.viewport_id).unwrap().native_pixels_per_point=Some(scale);
+                        let output=ctx.run(raw,|ctx|{
+                            egui::CentralPanel::default().show(ctx,|ui|{
+                                let result=match mode{
+                                    0=>crate::input::compact_text_field(ui,&mut value,260.0,true),
+                                    1=>crate::input::flexible_text_field(ui,&mut value,260.0,""),
+                                    _=>crate::input::reception_party_text_field(ui,&mut value,260.0,true,false)
+                                };
+                                response=Some(result.clone());
+                                result.request_focus();
+                            });
+                        });
+                        let rendered=crate::ui_test_support::painted_labels(&output,area);
+                        let text=rendered.iter().find(|paint|paint.text==value);
+                        (value.clone(),response.as_ref().unwrap().rect,text.map(|paint|paint.baseline),
+                            output.platform_output.ime.map(|output|output.cursor_rect))
+                    };
+                    let _=draw(vec![]);let _=draw(vec![]);
+                    let events=if ime{
+                        vec![(vec![egui::Event::Ime(egui::ImeEvent::Enabled),
+                                   egui::Event::Ime(egui::ImeEvent::Preedit("\u{c800}".into()))],"\u{c800}"),
+                             (vec![egui::Event::Ime(egui::ImeEvent::Preedit("\u{c804}".into()))],"\u{c804}"),
+                             (vec![egui::Event::Ime(egui::ImeEvent::Commit("\u{c804}".into()))],"\u{c804}")]
+                    }else{
+                        vec![(vec![egui::Event::Text("a".into())],"a"),
+                             (vec![egui::Event::Text("A".into())],"aA"),
+                             (vec![egui::Event::Text("g9".into())],"aAg9")]
+                    };
+                    let mut first:Option<(Rect,f32,f32)>=None;
+                    for (events,expected) in events{
+                        let (actual,rect,baseline,cursor)=draw(events);
+                        assert_eq!(actual,expected,"typing events must reach native TextEdit");
+                        let baseline=baseline.expect("painted input baseline");
+                        let cursor=cursor.expect("native IME cursor rectangle");
+                        if let Some((original_rect,original_baseline,original_cursor))=first{
+                            assert_eq!(rect,original_rect,"outer input moved");
+                            assert!((baseline-original_baseline).abs()*scale<=1.05,
+                                "font baseline moved for {actual}");
+                            let delta:f32=cursor.top()-original_cursor;
+                            assert!(delta.abs()*scale<=1.05,"native caret moved vertically for {actual}: {delta}");
+                        }else{first=Some((rect,baseline,cursor.top()));}
+                        // Verify the subsequent frame too; value-dependent padding formerly
+                        // changed one frame after the key event arrived.
+                        let (_,next_rect,next_baseline,next_cursor)=draw(vec![]);
+                        assert_eq!(next_rect,rect);
+                        assert!((next_baseline.unwrap()-baseline).abs()*scale<=1.05);
+                        assert!((next_cursor.unwrap().top()-cursor.top()).abs()*scale<=1.05);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn recipient_text_editor_uses_the_shared_form_input_margin(){
         let source=include_str!("../input/mod.rs");
-        let start=source.find("fn reception_recipient_text_edit(")
+        let start=source.find("fn reception_recipient_text_edit<")
             .expect("recipient text editor");
         let editor=source[start..].split("\n}\n").next().unwrap();
-        assert!(editor.contains("singleline_editor(value,font,width,Align::LEFT,"));
-        assert!(editor.contains("typography::form_input_text_margin()"));
+        assert!(editor.contains("form_singleline_editor(ui,value,font,width,Align::LEFT)"));
+        assert!(source.contains("typography::form_input_margin_for_font(ui,font.clone(),typography::form_input_text_margin())"));
         let base=source.split("fn singleline_editor<'a>(").nth(1).unwrap()
             .split("\n}\n").next().unwrap();
         assert!(base.contains(".margin(margin).desired_width(width)"));

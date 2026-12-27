@@ -273,17 +273,17 @@ fn info(title:&str)->Option<HelpInfo>{
 fn content(ui:&mut Ui,title:&str,help:HelpInfo){
     ui.label(typography::subsection_heading(title));
     ui.add_space(theme::SPACE_8);
-    ui.label(typography::table_cell(help.purpose));
+    ui.label(typography::body(help.purpose));
     if let Some(when)=help.when{
         ui.add_space(theme::SPACE_8);
         ui.label(typography::field_label("언제 사용하나요?"));
-        ui.label(typography::table_cell(when));
+        ui.label(typography::body(when));
     }
     if !help.steps.is_empty(){
         ui.add_space(theme::SPACE_8);
         ui.label(typography::field_label("사용 방법"));
         for (index,step) in help.steps.iter().enumerate(){
-            ui.label(typography::table_cell(
+            ui.label(typography::body(
                 &format!("{}. {step}",index+1)
             ));
         }
@@ -291,12 +291,12 @@ fn content(ui:&mut Ui,title:&str,help:HelpInfo){
     if let Some(result)=help.result{
         ui.add_space(theme::SPACE_8);
         ui.label(typography::field_label("사용하면 어떻게 되나요?"));
-        ui.label(typography::table_cell(result));
+        ui.label(typography::body(result));
     }
     if let Some(caution)=help.caution{
         ui.add_space(theme::SPACE_8);
         ui.label(typography::field_label("알아둘 점"));
-        ui.label(typography::table_cell(caution));
+        ui.label(typography::body(caution));
     }
 }
 /// Top-level settings card title only; structural form groups use ModalSectionStack.

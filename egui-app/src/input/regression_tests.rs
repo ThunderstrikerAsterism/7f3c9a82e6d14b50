@@ -333,6 +333,14 @@ mod shared_input_rendering_tests{
             (FieldKind::Money,"12,345",Some(DataValueKind::Money)),
         ]{
             let ctx=test_context();
+            let expected=role.map_or(egui::FontId::proportional(16.0),
+                |role|typography::data_value_font(role,DataValueContext::Form));
+            let mut margin=typography::form_input_text_margin();
+            let _=ctx.run(egui::RawInput::default(),|ctx|{
+                egui::CentralPanel::default().show(ctx,|ui|{
+                    margin=typography::form_input_margin_for_font(ui,expected.clone(),margin);
+                });
+            });
             let mut draft=value.to_owned();
             let mut render=|enabled,pointer|draw_input_at(&ctx,value,pointer,|ui|field(ui,&mut draft,kind,enabled));
             let normal=render(true,None);
@@ -342,12 +350,9 @@ mod shared_input_rendering_tests{
             assert!(hovered.0.hovered(),"native form hover not exercised");
             check_native_perimeter(&hovered);
             check_stable(&normal,&hovered);
-            let expected=role.map_or(egui::FontId::proportional(16.0),
-                |role|typography::data_value_font(role,DataValueContext::Form));
             assert_eq!(expected.size,16.0);
             check_font(&normal.1,&expected);
             assert_eq!(normal.0.rect.height(),theme::INPUT_HEIGHT);
-            let margin=typography::form_input_text_margin();
             let right=matches!(kind,FieldKind::Quantity|FieldKind::Money);
             let inset=if right{normal.0.rect.right()-normal.1.rect.right()}
                 else{normal.1.rect.left()-normal.0.rect.left()};
@@ -493,7 +498,7 @@ mod shared_input_rendering_tests{
             assert_eq!(expected,egui::FontId::proportional(16.0));
             let normal=draw_input(&ctx,value,|ui|{
                 ui.add_sized(Vec2::new(260.0,theme::INPUT_HEIGHT),
-                    reception_recipient_text_edit(&mut draft,260.0,false,phone).interactive(false))
+                    reception_recipient_text_edit(ui,&mut draft,260.0,false,phone).interactive(false))
             });
             check_font(&normal.1,&expected);
             for active in [false,true]{

@@ -14,8 +14,8 @@ const MANAGEMENT_DROPDOWN_OPTION_HEIGHT: f32 = 28.0;
 const TRIGGER_ARROW_WIDTH:f32=30.0;
 const TRIGGER_CAPTION_INSET:f32=theme::SPACE_8;
 
-fn caption_top(rect:Rect,galley:&egui::Galley)->f32{
-    rect.top()+typography::management_dropdown_option_text_y(rect.height(),galley)
+fn caption_top(ui:&Ui,rect:Rect,galley:&egui::Galley)->f32{
+    rect.top()+typography::control_text_baseline_y(ui,rect.height(),galley)
 }
 
 /// Reserve fixed labels using the same font and chrome as the trigger.
@@ -51,7 +51,7 @@ pub(crate) fn management_sentence_text<'a>(ui:&mut Ui,prefix:impl Into<SentenceP
     let galley=prefix.galley(ui,ink);
     let (rect,response) = ui.shared_allocate_exact_size(Vec2::new(galley.size().x,theme::ACTION_STANDARD_HEIGHT),egui::Sense::hover());
     response.widget_info(||egui::WidgetInfo::labeled(egui::WidgetType::Label,ui.is_enabled(),text));
-    ui.painter().galley(egui::pos2(rect.left(),caption_top(rect,&galley)),galley,ink);
+    ui.painter().galley(egui::pos2(rect.left(),caption_top(ui,rect,&galley)),galley,ink);
 }
 
 /// Caption state is supplied by the selection owner, not inferred from text.
@@ -220,7 +220,7 @@ fn management_dropdown_trigger_inner(
         }else{caption};
         if text_clip.width()>=caption.mesh_bounds.right(){
             painter.with_shared_clip(text_clip).galley(
-                egui::pos2(caption_x,caption_top(rect,&caption)),caption,caption_ink
+                egui::pos2(caption_x,caption_top(ui,rect,&caption)),caption,caption_ink
             );
         }
     }
@@ -260,7 +260,7 @@ fn management_dropdown_inner(
     let trigger=management_dropdown_trigger_inner(
         ui,label,full_label,width,enabled,indicator,values,placeholder,chrome
     );
-    crate::overlay::show_menu(&trigger,None,|menu|{
+    crate::overlay::show_selection_menu(&trigger,ui.clip_rect(),|menu|{
             // Every selectable row reports its parent trigger, never its
             // popup-row pointer, to the shared action-notice origin.
             menu.apply_shared_width(crate::ui_layout::geometry::CardWidthPolicy::FillAvailable,width);
@@ -326,7 +326,7 @@ pub(crate) fn management_searchable_dropdown<'a>(
     // long brand names must never stretch the popup or surrounding toolbar.
     let popup_width=width.max(MANAGEMENT_SEARCHABLE_POPUP_MIN_WIDTH)
         .min((ctx.content_rect().width()-theme::SPACE_24).max(1.0));
-    crate::overlay::show_menu(&trigger,None,|menu|{
+    crate::overlay::show_selection_menu(&trigger,ui.clip_rect(),|menu|{
             menu.apply_shared_width(crate::ui_layout::geometry::CardWidthPolicy::Bounded,popup_width);
             configure_option_menu(menu);
             let input_width=menu.available_width().max(1.0);
@@ -548,8 +548,8 @@ fn management_dropdown_option_inner<T:PartialEq>(
     };
     painter.galley(
         egui::pos2(
-            x,row.top()+typography::management_dropdown_option_text_y(
-                row.height(),&galley
+            x,row.top()+typography::control_text_baseline_y(
+                ui,row.height(),&galley
             ),
         ),
         galley,caption_ink,

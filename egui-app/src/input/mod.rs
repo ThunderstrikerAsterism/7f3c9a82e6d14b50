@@ -58,6 +58,14 @@ pub(crate) fn singleline_editor<'a>(
         .margin(margin).desired_width(width)
 }
 
+/// Shared form TextEdit; its baseline stays constant as text is entered.
+pub(crate) fn form_singleline_editor<'a>(
+    ui:&Ui,value:&'a mut dyn egui::TextBuffer,font:egui::FontId,width:f32,align:Align
+)->egui::TextEdit<'a>{
+    let margin=typography::form_input_margin_for_font(ui,font.clone(),typography::form_input_text_margin());
+    singleline_editor(value,font,width,align,margin)
+}
+
 /// Allocate a native single-line input in the current layout. A permission
 /// scope is opt-in: direct/read-only slots must not gain a child UI ID or
 /// a different cursor advance merely by sharing the allocator.
@@ -91,8 +99,7 @@ pub(crate) fn compact_text_field(
     ui:&mut Ui,value:&mut String,width:f32,enabled:bool
 )->Response{
     let width=width.min(ui.available_width().max(1.0)).max(1.0);
-    let edit=singleline_editor(value,typography::input_control_font(),width,Align::LEFT,
-        typography::form_input_text_margin());
+    let edit=form_singleline_editor(ui,value,typography::input_control_font(),width,Align::LEFT);
     allocate_singleline_field(ui,Vec2::new(width,theme::INPUT_HEIGHT),edit,Some(enabled))
 }
 
@@ -523,14 +530,11 @@ fn field_with_width(ui:&mut Ui,value:&mut String,kind:FieldKind,enabled:bool,pre
         _=>None,
     };
     let editor_font=semantic.map_or(
-        egui::FontSelection::FontId(typography::input_control_font()),
-        |role|egui::FontSelection::FontId(
-            typography::data_value_font(role,typography::DataValueContext::Form)
-        )
+        typography::input_control_font(),
+        |role|typography::data_value_font(role,typography::DataValueContext::Form)
     );
-    let field=singleline_editor(value,editor_font,width,
-        semantic.map_or(Align::LEFT,typography::data_value_align),
-        typography::form_input_text_margin());
+    let field=form_singleline_editor(ui,value,editor_font,width,
+        semantic.map_or(Align::LEFT,typography::data_value_align));
     allocate_singleline_field(ui,Vec2::new(width,theme::INPUT_HEIGHT),field,Some(enabled))
 }
 
@@ -666,9 +670,10 @@ fn money_unit_margin(
     (margin,galley)
 }
 
-fn paint_money_unit(ui:&Ui,rect:Rect,galley:std::sync::Arc<egui::Galley>,right_inset:f32){
+fn paint_money_unit(ui:&Ui,rect:Rect,galley:std::sync::Arc<egui::Galley>,right_inset:f32,form:bool){
     let pos=egui::pos2(money_unit_left(rect.right(),right_inset,galley.size().x),
-        rect.center().y-galley.size().y/2.0);
+        if form{rect.top()+typography::control_text_baseline_y(ui,rect.height(),&galley)}
+        else{rect.center().y-galley.size().y/2.0});
     ui.painter().with_shared_clip(rect.intersect(ui.clip_rect()))
         .galley(pos,galley,theme::text_ink(theme::TextRole::Value,theme::TextState::Normal));
 }
@@ -677,9 +682,11 @@ fn paint_money_unit(ui:&Ui,rect:Rect,galley:std::sync::Arc<egui::Galley>,right_i
 /// exact-rectangle worksheet overlays use the same text and suffix geometry.
 fn money_text_edit_with_unit<'a>(
     ui:&Ui,value:&'a mut String,font:egui::FontId,width:f32,
-    unit:&str,right_inset:f32,unit_gap:f32,margin:egui::Margin
+    unit:&str,right_inset:f32,unit_gap:f32,margin:egui::Margin,form:bool
 )->(egui::TextEdit<'a>,std::sync::Arc<egui::Galley>){
     let (margin,galley)=money_unit_margin(ui,unit,font.clone(),right_inset,unit_gap,margin);
+    // Worksheet editing retains the existing shared display/overlay baseline.
+    let margin=if form{typography::form_input_margin_for_font(ui,font.clone(),margin)}else{margin};
     let edit=singleline_editor(value,font,width,Align::RIGHT,margin);
     (edit,galley)
 }
@@ -702,11 +709,11 @@ pub(crate) fn money_field_with_unit(
     let width=form_field_width(ui,preferred);
     let (edit,unit_galley)=money_text_edit_with_unit(
         ui,value,typography::data_value_font(typography::DataValueKind::Money,context),width,unit,unit_right_inset,
-        0.0,typography::form_input_text_margin()
+        0.0,typography::form_input_text_margin(),context==typography::DataValueContext::Form
     );
     let response=allocate_singleline_field(ui,Vec2::new(width,theme::INPUT_HEIGHT),edit,Some(enabled));
     normalize_money_edit(ui,value,&before,&response);
-    paint_money_unit(ui,response.rect,unit_galley,unit_right_inset);
+    paint_money_unit(ui,response.rect,unit_galley,unit_right_inset,context==typography::DataValueContext::Form);
     response
 }
 
@@ -726,8 +733,7 @@ pub(crate) fn flexible_text_field_with_required(
 )->Response{
     let width=form_field_width(ui,width);
     let mutable=value.is_mutable();
-    let edit=singleline_editor(value,typography::input_control_font(),width,Align::LEFT,
-        typography::form_input_text_margin()).hint_text(input_placeholder(placeholder));
+    let edit=form_singleline_editor(ui,value,typography::input_control_font(),width,Align::LEFT).hint_text(input_placeholder(placeholder));
     let size=Vec2::new(width,theme::INPUT_HEIGHT);
     if mutable{allocate_singleline_field_with_required(ui,size,edit,required)}
     else{allocate_singleline_field(ui,size,edit,None)}
@@ -848,7 +854,7 @@ fn suggestion_text_field_inner(ui:&mut Ui,value:&mut String,width:f32,registry_m
     let inline=registry_margin.is_some();
     let height=if inline{ui.max_rect().height()}else{theme::INPUT_HEIGHT};
     let width=if inline{width}else{form_field_width(ui,width)};
-    let margin=registry_margin.unwrap_or_else(typography::form_input_text_margin);
+    let margin=registry_margin.unwrap_or_else(||typography::form_input_margin_for_font(ui,typography::input_control_font(),typography::form_input_text_margin()));
     let mut edit=singleline_editor(value,typography::input_control_font(),width,Align::LEFT,
         margin).frame(!inline).id(id);
     let mut layouter=typography::registry_input_galley;
@@ -1079,9 +1085,9 @@ pub(crate) fn management_search_field(
 /// The READ and EDIT renderers of recipient fields must use exactly one
 /// typography/padding definition. Contact numbers use the same 16pt regular
 /// proportional UI family as name, address, message and source text.
-pub(crate) fn reception_recipient_text_edit(
-    value:&mut String,width:f32,active:bool,phone_number:bool
-)->egui::TextEdit<'_>{
+pub(crate) fn reception_recipient_text_edit<'a>(
+    ui:&Ui,value:&'a mut String,width:f32,active:bool,phone_number:bool
+)->egui::TextEdit<'a>{
     let font=if phone_number {
         typography::data_value_font(
             typography::DataValueKind::Phone,
@@ -1090,8 +1096,7 @@ pub(crate) fn reception_recipient_text_edit(
     }else{
         egui::FontId::proportional(typography::FONT_RECEPTION_RECIPIENT_TEXT)
     };
-    let input=singleline_editor(value,font,width,Align::LEFT,
-        typography::form_input_text_margin());
+    let input=form_singleline_editor(ui,value,font,width,Align::LEFT);
     if active {
         // TextEdit's native background uses a different square/filled
         // geometry. Let the shared evidence surface own the rounded fill
@@ -1106,7 +1111,7 @@ pub(crate) fn reception_party_text_field(
     ui:&mut Ui,value:&mut String,width:f32,enabled:bool,phone_number:bool
 )->Response{
     let width=width.min(ui.available_width().max(1.0)).max(1.0);
-    let edit=reception_recipient_text_edit(value,width,false,phone_number);
+    let edit=reception_recipient_text_edit(ui,value,width,false,phone_number);
     allocate_singleline_field(ui,Vec2::new(width,theme::INPUT_HEIGHT),edit,Some(enabled))
 }
 
@@ -1186,7 +1191,7 @@ pub(crate) fn reception_recipient_inline_cell_editor(
         if let Some(role)=role{crate::highlight::field_background(ui,cell,role,true);}
         let before=phone_number.then(||value.clone());
         let before_cursor=if phone_number{separator_cursor_before_edit(ui)}else{None};
-        let edit=reception_recipient_text_edit(value,cell.width(),false,phone_number);
+        let edit=reception_recipient_text_edit(ui,value,cell.width(),false,phone_number);
         let edit=if let Some(role)=role{
             let ink=crate::highlight::palette(role).ink.unwrap_or(theme::text_ink(theme::TextRole::Value,theme::TextState::Normal));
             edit.frame(false).text_color(ink)
@@ -1291,13 +1296,13 @@ fn reception_money_editor_at_rect(
     let gap=if item{0.0}else{RECEPTION_MONEY_UNIT_GAP};
     let (edit,unit_galley)=money_text_edit_with_unit(
         ui,value,reception_money_font(),rect.width(),"원",inset,
-        gap,typography::reception_cell_text_margin()
+        gap,typography::reception_cell_text_margin(),false
     );
     if let Some(role)=role{crate::highlight::field_background(ui,rect,role,true);}
     let edit=if role.is_some(){edit.frame(false)}else{edit};
     let response=reception_text_editor_at_click(ui,rect,edit,request_focus,click_at);
     normalize_money_edit(ui,value,&before,&response);
-    paint_money_unit(ui,response.rect,unit_galley,inset);
+    paint_money_unit(ui,response.rect,unit_galley,inset,false);
     if let Some(role)=role{crate::highlight::field_outline(ui,rect,role);}
     response
 }
@@ -1339,10 +1344,10 @@ pub(crate) fn reception_freight_money_readonly(ui:&mut Ui,value:&mut String,stat
         let inset=theme::SPACE_8;
         let (edit,unit_galley)=money_text_edit_with_unit(
             ui,value,reception_money_font(),RECEPTION_FREIGHT_MONEY_WIDTH,
-            "원",inset,RECEPTION_MONEY_UNIT_GAP,typography::reception_cell_text_margin()
+            "원",inset,RECEPTION_MONEY_UNIT_GAP,typography::reception_cell_text_margin(),false
         );
         let response=allocate_singleline_field(ui,size,edit.frame(frame).interactive(false),None);
-        paint_money_unit(ui,response.rect,unit_galley,inset);
+        paint_money_unit(ui,response.rect,unit_galley,inset,false);
         response
     };
     if let Some(role)=role{crate::highlight::field_outline(ui,response.rect,role);}

@@ -38,6 +38,33 @@ fn overflow_tooltip_needed(overflow:bool,full:&str)->bool{
 pub fn truncated_label(text:impl Into<egui::WidgetText>)->egui::Label{
     egui::Label::new(text).truncate()
 }
+
+/// Shared read-only form value: 16pt control ink centered on the same
+/// 36pt row as the label/editor. Use the existing galley wrap and overflow
+/// policy so mixed Korean/Latin values fit without screen-specific offsets.
+pub(crate) fn form_value(ui:&mut Ui,text:&str)->Response{
+    let state=if ui.is_enabled(){theme::TextState::Normal}else{theme::TextState::Disabled};
+    let ink=theme::text_ink(theme::TextRole::Value,state);
+    let full=typography::management_control_text_galley(ui,text,ink);
+    let needed=full.size().x.max(full.mesh_bounds.right());
+    let width=needed.min(ui.available_width()).max(1.0);
+    let (rect,response)=ui.shared_allocate_exact_size(Vec2::new(width,theme::INPUT_HEIGHT),Sense::hover());
+    let overflow=needed>rect.width();
+    let shown=if overflow{
+        let mut job=(*full.job).clone();
+        job.wrap.max_width=rect.width();
+        job.wrap.max_rows=1;
+        job.wrap.break_anywhere=true;
+        ui.fonts_mut(|fonts|fonts.layout_job(job))
+    }else{full};
+    let clip=rect.intersect(ui.clip_rect());
+    if clip.is_positive(){
+        let pos=egui::pos2(rect.left(),rect.top()+typography::control_text_baseline_y(ui,rect.height(),&shown));
+        ui.painter().with_shared_clip(clip).galley(pos,shown,ink);
+    }
+    response.widget_info(||egui::WidgetInfo::labeled(egui::WidgetType::Label,ui.is_enabled(),text));
+    overflow_tooltip(response,overflow,text)
+}
 pub fn label_for_explicit_tooltip(text:impl Into<egui::WidgetText>)->egui::Label{
     egui::Label::new(text).show_tooltip_when_elided(false)
 }
@@ -352,7 +379,7 @@ pub(crate) fn form_field_label_sized<'a>(ui:&mut Ui,label:impl Into<FormLabel<'a
     let marked=label.required==Some(true);
     let gutter=if marked{theme::SPACE_12.min(rect.width())}else{0.0};
     let pos=egui::pos2((rect.right()-galley.size().x).max(rect.left()+gutter),
-        rect.top()+typography::form_label_text_y(rect.height(),galley.size().y));
+        rect.top()+typography::control_text_baseline_y(ui,rect.height(),&galley));
     let overflow=galley.size().x+gutter>rect.width()+0.5;
     ui.painter().with_shared_clip(rect.intersect(ui.clip_rect())).galley(pos,galley,theme::text_ink(theme::TextRole::Label,theme::TextState::Normal));
     if marked{

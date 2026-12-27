@@ -43,14 +43,17 @@ impl AccountReview {
                         .map(|row|label(row)).unwrap_or_else(||if choices.is_empty(){
                             "등록된 계좌 없음".into()
                         }else{"등록된 계좌 선택".into()});
-                    crate::popup::modal_labeled_row(body,"입금 계좌",|line|{
-                        let width=line.available_width();
-                        crate::dropdown::management_dropdown(line,&display,width,!choices.is_empty(),|menu|{
-                            for row in &choices{
-                                if let Some(id)=row["id"].as_str(){
-                                    crate::dropdown::management_dropdown_option(menu,&mut self.selected,id.to_owned(),&label(row));
+                    let preferred=crate::popup::measured_form_label_width(body.ctx(),["입금 계좌"],false);
+                    crate::popup::measured_form_grid(body,preferred,60.0,|body|{
+                        crate::popup::modal_grid_row(body,"입금 계좌",|line|{
+                            let width=line.available_width();
+                            crate::dropdown::management_dropdown(line,&display,width,!choices.is_empty(),|menu|{
+                                for row in &choices{
+                                    if let Some(id)=row["id"].as_str(){
+                                        crate::dropdown::management_dropdown_option(menu,&mut self.selected,id.to_owned(),&label(row));
+                                    }
                                 }
-                            }
+                            });
                         });
                     });
                     crate::floating_notice::section(body.ctx(),"december.account",body.clip_rect());

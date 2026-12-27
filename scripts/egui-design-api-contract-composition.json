@@ -133,6 +133,7 @@
     "module | pub ( crate ) fn page_drag_painter ( ctx : & Context , owner : LayerId , id : Id ) -> Option < egui :: Painter > {",
     "module | pub ( crate ) fn paint_main_window_outline ( ctx : & Context , color : egui :: Color32 ) {",
     "module | pub ( crate ) fn popup_trigger_origin ( ctx : & Context ) -> Option < ( egui :: Rect , Option < LayerId > ) > {",
+    "module | pub ( crate ) fn show_selection_menu < R > ( owner : & Response , clip : egui :: Rect , content : impl FnOnce ( & mut Ui ) -> R ) -> Option < egui :: InnerResponse < R > > {",
     "module | pub enum AreaRole { Backdrop { nested : bool } , Preview , Notice , Help }",
     "module | pub fn activate_modal ( ctx : & Context , layer : LayerId , raise : bool ) {",
     "module | pub fn area ( id : Id , role : AreaRole ) -> egui :: Area {",

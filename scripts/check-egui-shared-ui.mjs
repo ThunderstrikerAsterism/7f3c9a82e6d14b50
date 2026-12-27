@@ -3919,9 +3919,55 @@ function auditMeasuredFormOwnership(source,file){
     expect("CLIENT_EDITOR_LABELS.iter().copied(),true","client grid must size all approved fixed labels independently of historical business-account values");
     expect("measured_form_grid(ui,preferred,100.0,|form|","client popup must have one measured label grid");
   }
-  const measuredPopups={"alias_manager.rs":1,"brand_manager.rs":1,"category_manager.rs":3,"item_editor.rs":1,"product_manager.rs":3};
+  const measuredPopups={"alias_manager.rs":1,"brand_manager.rs":1,"category_manager.rs":3,"item_editor.rs":1,"product_manager.rs":3,
+    "license_client.rs":1,"december_bando_migration.rs":1,"main.rs":1};
   if(measuredPopups[file]&&contractCount(values,"crate::popup::measured_form_grid(")!==measuredPopups[file])
     hits.push({line:1,rule:"label-input popup must retain its measured form grid"});
+  // A normal labeled form value must not acquire a prose/compact font by
+  // passing arbitrary RichText into the shared row callback. Limit this
+  // check to the actual row invocation, never surrounding narrative text.
+  const formRows=new Set(["modal_labeled_row","modal_grid_row","worksheet_labeled_grid_row","worksheet_inline_labeled_control"]);
+  for(let i=0;i+1<values.length;i++){
+    if(!formRows.has(values[i])||values[i+1]!=="("||values[i-1]==="fn")continue;
+    let depth=1,end=i+2;
+    for(;end<values.length&&depth>0;end++){
+      if(values[end]==="(")depth++;
+      else if(values[end]===")")depth--;
+    }
+    if(depth!==0)continue;
+    const row=values.slice(i+2,end-1);
+    for(const wrong of ["body","body_font","caption","table_cell","status"]){
+      if(contractCount(row,"typography::"+wrong+"(")>0)
+        hits.push({line:1,rule:"normal form row must use the shared 16pt control/value role, not typography::"+wrong});
+    }
+  }
+  if(values.includes("FONT_FIELD_LABEL")||contractCount(values,"typography::table_cell(")>0||contractCount(values,"CategoryPathFont::Body")>0)
+    hits.push({line:1,rule:"obsolete ambiguous font role; use semantic compact secondary text, actual table or form-control owner"});
+  if(file==="input/mod.rs"){
+    expect("typography::form_input_margin_for_font(ui,font.clone(),typography::form_input_text_margin())","form editor padding must depend on font only, never input text");
+  }
+  if(file==="typography.rs"){
+    expect('LayoutJob::simple_singleline("Ag09".to_owned(),font,Color32::PLACEHOLDER)',"native form calibration must use a fixed reference string");
+    expect("control_galley_baseline(&galley)-galley.size().y*0.5","shared font reference must use the baseline, not visible glyph bounds");
+  }
+  if(file==="button/mod.rs"){
+    expect("typography::control_text_baseline_y(ui,layout.response.rect.height(),&galley)","button captions must not shift vertically when wording changes");
+  }
+  if(file==="category_tree/mod.rs"){
+    expect("typography::control_text_baseline_y(ui,rect.height(),&name_galley)","tree name must retain fixed baseline");
+    expect("typography::control_text_baseline_y(ui,rect.height(),&summary_galley)","tree summary must retain fixed baseline");
+  }
+  if(file==="composite_client.rs"){
+    expect("typography::control_text_baseline_y(ui,rect.height(),&galley)","chooser text must retain fixed baseline");
+  }
+  if(file==="table/mod.rs"){
+    expect("origin.y+=y_adjust.unwrap_or(0.0)","editable table read text must match the fixed native editor line box");
+  }
+  if(file==="ui_primitives.rs"){
+    expect("typography::management_control_text_galley(ui,text,ink)","read-only form value must use shared 16pt control galley");
+    expect("typography::control_text_baseline_y(ui,rect.height(),&shown)","read-only form value must retain the common fixed baseline");
+    expect("overflow_tooltip(response,overflow,text)","read-only form value must preserve full text on overflow");
+  }
   if(file==="popup/mod.rs"){
     const code=contractValues(source);
     const heading=contractRange(code,"fn modal_section_heading","pub(crate) fn modal_master_body_section");
@@ -3953,6 +3999,12 @@ function measuredFormOwnershipSelfTest(){
   assert.ok(auditMeasuredFormOwnership("fn render(){measured_form_grid(ui,128.0,60.0,draw);}","settings_view.rs").length>0);
   assert.ok(auditMeasuredFormOwnership(valid.replace("editor_label_width(form.ctx(),id)","128.0"),"settings_layout.rs").length>0);
   assert.ok(auditMeasuredFormOwnership(valid.replace("measured_form_grid(form,preferred,minimum","custom_form(form,preferred,minimum"),"settings_layout.rs").length>0);
+  const aligned='fn draw(){let preferred=measure();crate::popup::measured_form_grid(ui,preferred,60.0,|ui|{crate::popup::modal_grid_row(ui,label,|row|{crate::ui_primitives::form_value(row,value);});});}';
+  assert.equal(auditMeasuredFormOwnership(aligned,"license_client.rs").length,0);
+  assert.ok(auditMeasuredFormOwnership(aligned.replace("measured_form_grid","old_form"),"license_client.rs").length>0);
+  assert.ok(auditMeasuredFormOwnership(aligned.replace("crate::ui_primitives::form_value(row,value)","row.label(typography::body(value))"),"license_client.rs").length>0);
+  assert.equal(auditMeasuredFormOwnership('fn draw(){ui.label(typography::body(description));}'+aligned,"license_client.rs").length,0);
+  assert.ok(auditMeasuredFormOwnership('fn draw(){let token=FONT_FIELD_LABEL;}',"some_screen.rs").length>0);
   const divider="crate::ui_primitives::section_divider_symmetric(ui,theme::SECTION_DIVIDER_GAP);";
   const heading="fn modal_section_heading(ui:&mut Ui,title:&str){crate::ui_primitives::section_title(ui,title);"+divider+"}";
   const skeleton=heading+"pub(crate) fn modal_master_body_section(){modal_section_heading(ui,title);}fn modal_section_frame(){}"+
@@ -4658,7 +4710,7 @@ function auditRegistryInputContracts(sources,onlyFile=null){
     ["let inline=registry_margin.is_some();",1],
     ["let height=if inline{ui.max_rect().height()}else{theme::INPUT_HEIGHT};",1],
     ["let width=if inline{width}else{form_field_width(ui,width)};",1],
-    ["let margin=registry_margin.unwrap_or_else(typography::form_input_text_margin);",1],
+    ["let margin=registry_margin.unwrap_or_else(||typography::form_input_margin_for_font(ui,",1],
     ["singleline_editor(value,typography::input_control_font(),width,Align::LEFT,margin).frame(!inline).id(id)",1],["let mut layouter=typography::registry_input_galley;",1],["if inline{edit=edit.layouter(&mut layouter);}",1],
     ["if inline{allocate_singleline_field(ui,size,edit,None)}",1], ["else{allocate_singleline_field_with_required(ui,size,edit,required)}",1],
     [".frame(true)",0],["highlight::field_outline(",0]
@@ -5089,7 +5141,7 @@ const addressDetailOwners=[
   [
     "typography.rs",
     "address_detail_metadata",
-    "{ RichText :: new ( text ) . size ( FONT_FIELD_LABEL ) . line_height ( Some ( address_detail_line_heights ( ) . 1 ) ) . color ( text_ink ( TextRole :: Label , TextState :: Normal ) ) }"
+    "{ RichText :: new ( text ) . size ( FONT_COMPACT_SECONDARY_TEXT ) . line_height ( Some ( address_detail_line_heights ( ) . 1 ) ) . color ( text_ink ( TextRole :: Label , TextState :: Normal ) ) }"
   ],
   [
     "button/mod.rs",

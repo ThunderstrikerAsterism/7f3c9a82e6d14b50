@@ -214,7 +214,7 @@ fn crumb_text(ui:&mut Ui,name:&str,width:f32,current:bool,enabled:bool)->Respons
     #[cfg(test)]
     crate::ui_test_support::record_control_response("category breadcrumb",&response,ui.clip_rect(),None);
     if enabled&&!current{crate::button::paint_button_hover(ui,&response,crate::highlight::Geometry::Control);}
-    let visible=typography::fit_category_path(ui,name,(width-12.0).max(0.0),typography::CategoryPathFont::Body);
+    let visible=typography::fit_category_path(ui,name,(width-12.0).max(0.0),typography::CategoryPathFont::Control);
     let galley=typography::category_tree_name_galley(ui,&visible,false);
     let pos=egui::pos2(rect.left()+theme::CATEGORY_EXPLORER_CRUMB_TEXT_INSET,rect.center().y-galley.size().y/2.0);
     ui.painter().with_shared_clip(rect).galley_with_override_text_color(pos,galley,
@@ -639,7 +639,7 @@ pub fn category_dropdown(
     let full=if full.is_empty(){empty_label.to_owned()}else{full};
     let visible=typography::fit_category_path(
         ui,&full,(width-theme::CATEGORY_PATH_PICKER_TEXT_PADDING).max(1.0),
-        typography::CategoryPathFont::Body
+        typography::CategoryPathFont::Control
     );
     let mut trigger=crate::dropdown::management_dropdown_trigger_full_label(
         ui,&visible,&full,width,enabled,None,placeholder
@@ -652,7 +652,7 @@ pub fn category_dropdown(
     // Only shrink to the actual viewport on a genuinely narrow screen.
     let popup_width=theme::CATEGORY_EXPLORER_POPUP_WIDTH
         .min((ui.ctx().content_rect().width()-theme::SPACE_24).max(1.0));
-    crate::overlay::show_menu(&trigger,None,|menu|{
+    crate::overlay::show_selection_menu(&trigger,ui.clip_rect(),|menu|{
             let mut state=ctx.data_mut(|data|{
                 let states=data.get_temp_mut_or_default::<PopupStates>(popup_states_id());
                 let now=std::time::Instant::now();

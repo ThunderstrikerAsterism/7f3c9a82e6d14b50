@@ -851,68 +851,68 @@ impl Panel {
                         ui.add(eframe::egui::Label::new(crate::typography::body(crate::license_access::RESTART_REQUIRED)).wrap());
                         return;
                     }
-                    let status_label = Self::status_label(status);
-                    if self.release_confirm || status==Status::ReleasePending {
-                        crate::popup::modal_labeled_row(ui,"해제 후",|row| {
-                            row.add(crate::ui_primitives::truncated_label(crate::typography::body("신규 등록과 수정 제한")));
-                        });
-                        crate::popup::modal_labeled_row(ui,"다른 PC",|row| {
-                            row.add(crate::ui_primitives::truncated_label(crate::typography::body("변경 없음")));
-                        });
-                    }
-                    let progress = if self.busy {
-                        "인증 중"
-                    } else if self.failed {
-                        if status == Status::NotRegistered {
-                            "등록키/연결 확인"
-                        } else {
-                            "연결 상태 확인"
-                        }
-                    } else {
-                        "대기"
-                    };
-                    crate::popup::modal_labeled_row(ui, "인증 상태", |row| {
-                        row.add(crate::ui_primitives::truncated_label(
-                            crate::typography::body(status_label),
-                        ));
-                    });
-                    if status == Status::NotRegistered {
-                        crate::popup::modal_labeled_row(ui, "장치 이름", |row| {
-                            let width=row.available_width().max(1.0);
-                            let edit=crate::input::singleline_editor(&mut self.device_name,crate::typography::input_control_font(),width,
-                                eframe::egui::Align::LEFT,crate::typography::form_input_text_margin()).char_limit(64);
-                            crate::input::allocate_singleline_field(row,eframe::egui::vec2(width,crate::theme::INPUT_HEIGHT),edit,Some(!self.busy));
-                        });
-                        crate::popup::modal_labeled_row(ui, "라이선스 키", |row| {
-                            let width = row.available_width().max(1.0);
-                            let edit = crate::input::singleline_editor(
-                                &mut *self.token,
-                                crate::typography::input_control_font(),
-                                width,
-                                eframe::egui::Align::LEFT,
-                                crate::typography::form_input_text_margin(),
-                            )
-                            .password(true)
-                            .char_limit(43);
-                            crate::input::allocate_singleline_field(
-                                row,
-                                eframe::egui::vec2(width, crate::theme::INPUT_HEIGHT),
-                                edit,
-                                Some(!self.busy),
-                            );
-                        });
-                    }
-                    if status != Status::NotRegistered {
-                        if let Some(name)=self.current_device.as_deref() {
-                            crate::popup::modal_labeled_row(ui,"장치 이름",|row| {
-                                row.add(crate::ui_primitives::truncated_label(crate::typography::body(name)));
+                    let preferred = crate::popup::measured_form_label_width(
+                        ui.ctx(), ["해제 후", "다른 PC", "인증 상태", "장치 이름", "라이선스 키", "진행 상태"], false,
+                    );
+                    crate::popup::measured_form_grid(ui, preferred, 60.0, |ui| {
+                        let status_label = Self::status_label(status);
+                        if self.release_confirm || status==Status::ReleasePending {
+                            crate::popup::modal_grid_row(ui,"해제 후",|row| {
+                                crate::ui_primitives::form_value(row,"신규 등록과 수정 제한");
+                            });
+                            crate::popup::modal_grid_row(ui,"다른 PC",|row| {
+                                crate::ui_primitives::form_value(row,"변경 없음");
                             });
                         }
-                    }
-                    crate::popup::modal_labeled_row(ui, "진행 상태", |row| {
-                        row.add(crate::ui_primitives::truncated_label(
-                            crate::typography::body(progress),
-                        ));
+                        let progress = if self.busy {
+                            "인증 중"
+                        } else if self.failed {
+                            if status == Status::NotRegistered {
+                                "등록키/연결 확인"
+                            } else {
+                                "연결 상태 확인"
+                            }
+                        } else {
+                            "대기"
+                        };
+                        crate::popup::modal_grid_row(ui, "인증 상태", |row| {
+                            crate::ui_primitives::form_value(row,status_label);
+                        });
+                        if status == Status::NotRegistered {
+                            crate::popup::modal_grid_row(ui, "장치 이름", |row| {
+                                let width=row.available_width().max(1.0);
+                                let edit=crate::input::form_singleline_editor(row,&mut self.device_name,crate::typography::input_control_font(),width,
+                                    eframe::egui::Align::LEFT).char_limit(64);
+                                crate::input::allocate_singleline_field(row,eframe::egui::vec2(width,crate::theme::INPUT_HEIGHT),edit,Some(!self.busy));
+                            });
+                            crate::popup::modal_grid_row(ui, "라이선스 키", |row| {
+                                let width = row.available_width().max(1.0);
+                                let edit = crate::input::form_singleline_editor(
+                                    row, &mut *self.token,
+                                    crate::typography::input_control_font(),
+                                    width,
+                                    eframe::egui::Align::LEFT,
+                                )
+                                .password(true)
+                                .char_limit(43);
+                                crate::input::allocate_singleline_field(
+                                    row,
+                                    eframe::egui::vec2(width, crate::theme::INPUT_HEIGHT),
+                                    edit,
+                                    Some(!self.busy),
+                                );
+                            });
+                        }
+                        if status != Status::NotRegistered {
+                            if let Some(name)=self.current_device.as_deref() {
+                                crate::popup::modal_grid_row(ui,"장치 이름",|row| {
+                                    crate::ui_primitives::form_value(row,name);
+                                });
+                            }
+                        }
+                        crate::popup::modal_grid_row(ui, "진행 상태", |row| {
+                            crate::ui_primitives::form_value(row,progress);
+                        });
                     });
                 });
                 decision.actions(|ui| {
@@ -1232,8 +1232,94 @@ mod tests {
             std::thread::sleep(Duration::from_millis(50));
         }
         assert_eq!(panel.status, Some(Status::NotRegistered));
-        panel.token = Zeroizing::new(server.token.to_string());
-        panel.device_name="store".to_owned();
+        assert!(panel.token.is_empty()&&panel.device_name.is_empty());
+        let _ = paint(&mut panel, vec![]);
+        crate::ui_test_support::begin_component_geometry();
+        let blank = paint(&mut panel, vec![]);
+        let geometry = crate::ui_test_support::finish_component_geometry(area);
+        fn assert_form_pairs(output:&eframe::egui::FullOutput,area:eframe::egui::Rect,pairs:&[(&str,&str)]){
+            let painted=crate::ui_test_support::painted_labels(output,area);
+            for &(caption,value) in pairs{
+                let caption=painted.iter().find(|sample|sample.text==caption).expect("painted status caption");
+                let value=painted.iter().find(|sample|sample.text==value).expect("painted status value");
+                assert_eq!(caption.font.as_ref().map(|f|f.size),Some(16.0));
+                assert_eq!(value.font.as_ref().map(|f|f.size),Some(16.0));
+                let delta=caption.baseline-value.baseline;
+                println!("license status font baselines {} / {}: delta {delta:.2}",caption.text,value.text);
+                assert!(delta.abs()<=1.0,"actual license status font baselines differ: {delta}");
+            }
+        }
+        assert_form_pairs(&blank,area,&[("\u{c778}\u{c99d} \u{c0c1}\u{d0dc}","\u{bbf8}\u{b4f1}\u{b85d}"),("\u{c9c4}\u{d589} \u{c0c1}\u{d0dc}","\u{b300}\u{ae30}")]);
+        let mut inputs: Vec<_> = geometry.iter().filter(|sample| sample.role == "input").collect();
+        inputs.sort_by(|a,b| a.rect.top().total_cmp(&b.rect.top()));
+        assert_eq!(inputs.len(), 2, "registration form must render two shared inputs");
+        assert!((inputs[0].rect.left()-inputs[1].rect.left()).abs() <= 0.5,
+            "license registration input columns differ: {:?}",inputs);
+        assert!((inputs[0].rect.right()-inputs[1].rect.right()).abs() <= 0.5,
+            "license registration input widths differ: {:?}",inputs);
+        let dividers: Vec<_> = geometry.iter().filter(|sample| sample.role == "editor grid divider").collect();
+        assert!(!dividers.is_empty(), "registration form omitted the shared divider");
+        let divider_left = dividers[0].rect.left();
+        assert!(dividers.iter().all(|sample| (sample.rect.left()-divider_left).abs() <= 0.5),
+            "registration form divider columns differ: {:?}",dividers);
+        for input in &inputs {
+            assert!(dividers.iter().any(|sample| sample.rect.right() < input.rect.left()
+                && sample.rect.top() <= input.rect.center().y && sample.rect.bottom() >= input.rect.center().y),
+                "shared divider did not span registration input row");
+        }
+        let blank_button = crate::ui_test_support::painted_text_rects(&blank, "등록");
+        assert_eq!(blank_button.len(), 1);
+        let blank_pos = blank_button[0].0.center();
+        let blank_pointer = |pressed| eframe::egui::Event::PointerButton {
+            pos: blank_pos, button: eframe::egui::PointerButton::Primary,
+            pressed, modifiers: eframe::egui::Modifiers::NONE,
+        };
+        let _ = paint(&mut panel, vec![eframe::egui::Event::PointerMoved(blank_pos), blank_pointer(true)]);
+        let _ = paint(&mut panel, vec![blank_pointer(false)]);
+        assert!(!panel.busy, "both empty inputs must not submit");
+        assert_eq!(panel.status, Some(Status::NotRegistered));
+        // Follow the real registration fields instead of pre-populating the
+        // panel state. Only the synthetic token generated in this fixture is used.
+        use eframe::egui::{Event,Key,Modifiers,PointerButton,ImeEvent};
+        let click_input=|panel:&mut Panel,pos:eframe::egui::Pos2|{
+            let event=|pressed|Event::PointerButton{pos,button:PointerButton::Primary,pressed,modifiers:Modifiers::NONE};
+            let _=paint(panel,vec![Event::PointerMoved(pos),event(true)]);
+            let _=paint(panel,vec![event(false)]);
+        };
+        let key=|key,pressed,modifiers|Event::Key{key,physical_key:Some(key),pressed,repeat:false,modifiers};
+        let ctrl=Modifiers{ctrl:true,command:true,..Modifiers::NONE};
+        let key_id=inputs[1].control_id().expect("native masked registration input");
+        click_input(&mut panel,inputs[1].rect.center());
+        assert_eq!(ctx.memory(|m|m.focused()),Some(key_id));
+        let pasted=paint(&mut panel,vec![Event::Paste(server.token.to_string())]);
+        assert!(&*panel.token==&*server.token,"synthetic registration input must accept pasted value");
+        assert!(crate::ui_test_support::painted_text_rects(&pasted,&server.token).is_empty(),"synthetic token rendered in clear text");
+        let _=paint(&mut panel,vec![key(Key::A,true,ctrl)]);
+        let copied=paint(&mut panel,vec![Event::Copy]);
+        assert!(copied.platform_output.commands.iter().all(|command|!matches!(command,eframe::egui::OutputCommand::CopyText(_))),"masked registration field allowed copying");
+        let _=paint(&mut panel,vec![key(Key::A,false,ctrl)]);
+        let _=paint(&mut panel,vec![Event::PointerMoved(blank_pos),blank_pointer(true)]);
+        let _=paint(&mut panel,vec![blank_pointer(false)]);
+        assert!(!panel.busy,"blank device name must not submit even with valid key");
+        let name_id=inputs[0].control_id().expect("native device name input");
+        click_input(&mut panel,inputs[0].rect.center());
+        assert_eq!(ctx.memory(|m|m.focused()),Some(name_id));
+        let typed=paint(&mut panel,vec![Event::Text("a".into())]);
+        let typed_upper=paint(&mut panel,vec![Event::Text("A".into())]);
+        let preedit=paint(&mut panel,vec![Event::Ime(ImeEvent::Enabled),Event::Ime(ImeEvent::Preedit("\u{c800}".into()))]);
+        let updated=paint(&mut panel,vec![Event::Ime(ImeEvent::Preedit("\u{c804}".into()))]);
+        let committed=paint(&mut panel,vec![Event::Ime(ImeEvent::Commit("\u{c804}".into()))]);
+        assert_eq!(panel.device_name,"aA\u{c804}");
+        let cursor_y=typed.platform_output.ime.expect("device input caret").cursor_rect.top();
+        for output in [&typed_upper,&preedit,&updated,&committed]{
+            assert!((output.platform_output.ime.expect("stable native caret").cursor_rect.top()-cursor_y).abs()<=1.0,
+                "actual registration caret shifted vertically");
+            assert!(crate::ui_test_support::painted_text_rects(output,&server.token).is_empty());
+        }
+        let _=paint(&mut panel,vec![key(Key::A,true,ctrl)]);
+        let _=paint(&mut panel,vec![Event::Paste("store".into())]);
+        let _=paint(&mut panel,vec![key(Key::A,false,ctrl)]);
+        assert_eq!(panel.device_name,"store");
         let _ = paint(&mut panel, vec![]);
         let output = paint(&mut panel, vec![]);
         let rects = crate::ui_test_support::painted_text_rects(&output, "\u{b4f1}\u{b85d}");
@@ -1311,8 +1397,14 @@ mod tests {
         assert!(crate::ui_test_support::painted_text_rects(&output,"고객사 PC 관리").is_empty());
         click(&mut draw,&mut panel,"라이선스");
         assert!(panel.manual);
+        let _=paint(&mut panel,vec![]);
+        let registered=paint(&mut panel,vec![]);
+        assert_form_pairs(&registered,area,&[("\u{c778}\u{c99d} \u{c0c1}\u{d0dc}","\u{c778}\u{c99d} \u{c644}\u{b8cc}"),("\u{c7a5}\u{ce58} \u{c774}\u{b984}","store"),("\u{c9c4}\u{d589} \u{c0c1}\u{d0dc}","\u{b300}\u{ae30}")]);
         click(&mut draw,&mut panel,"이 PC 인증 해제");
         assert!(panel.release_confirm);
+        let _=paint(&mut panel,vec![]);
+        let release=paint(&mut panel,vec![]);
+        assert_form_pairs(&release,area,&[("\u{d574}\u{c81c} \u{d6c4}","\u{c2e0}\u{addc} \u{b4f1}\u{b85d}\u{acfc} \u{c218}\u{c815} \u{c81c}\u{d55c}"),("\u{b2e4}\u{b978} PC","\u{bcc0}\u{acbd} \u{c5c6}\u{c74c}")]);
         click(&mut draw,&mut panel,"취소");
         assert!(!panel.release_confirm);
         assert_eq!(panel.status,Some(Status::Valid));

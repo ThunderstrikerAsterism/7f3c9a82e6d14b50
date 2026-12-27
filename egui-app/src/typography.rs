@@ -11,7 +11,7 @@ use eframe::egui::{
 };
 use crate::theme::{text_ink, TextRole, TextState};
 // Canonical font metrics are shared with theme geometry; no reverse import.
-pub use crate::ui_tokens::{FONT_FIELD_LABEL,FONT_FREIGHT_SUMMARY_NUMBER,FONT_FREIGHT_SUMMARY_LABEL,FONT_PAGE_HEADING};
+pub use crate::ui_tokens::{FONT_COMPACT_SECONDARY_TEXT,FONT_FREIGHT_SUMMARY_NUMBER,FONT_FREIGHT_SUMMARY_LABEL,FONT_PAGE_HEADING};
 
 // Centered, full-pane native OCR blocking state in Reception.
 pub const FONT_OCR_PROGRESS_TITLE: f32 = 28.0;
@@ -79,7 +79,7 @@ pub fn data_value_font(kind:DataValueKind,context:DataValueContext)->FontId {
         DataValueContext::Reception=>FONT_RECEPTION_ITEM_TEXT,
         DataValueContext::Summary=>FONT_SECTION_HEADING,
         #[cfg(test)]
-        DataValueContext::CompactCaption=>FONT_FIELD_LABEL,
+        DataValueContext::CompactCaption=>FONT_COMPACT_SECONDARY_TEXT,
         DataValueContext::ReceptionTotal=>18.0,
     };
     match kind {
@@ -192,23 +192,26 @@ pub fn data_value_text_with_state(
     RichText::new(value).font(data_value_font(kind,context)).color(text_ink(role,state))
 }
 
-/// Center the actual ink in a selection control or option row without moving its hitbox.
-pub fn management_dropdown_option_text_y(row_height:f32,galley:&egui::Galley)->f32 {
-    let bounds=galley.mesh_bounds;
-    let center=if bounds.is_positive(){bounds.center().y}else{galley.size().y*0.5};
-    row_height*0.5-center
-}
-/// Common form rows: label glyphs in the 19pt emphasized Korean line box
-/// look above the optical center of a 36pt field. Apply the adjustment only
-/// to inline *form labels*, never table headers, navigation or body text.
-/// The position is shared by every form using crate::ui_primitives::form_field_label.
-const FORM_LABEL_OPTICAL_CENTER_Y: f32 = 2.0;
-/// Move form-editing ink and its caret together. Never use the Consolas
-/// numeric glyph tweak to fix a proportional Body TextEdit baseline.
+/// Typography uses a fixed font baseline, not the bounding box of each word.
 const FORM_INPUT_OPTICAL_SHIFT_Y: i8 = INPUT_TEXT_OPTICAL_SHIFT_Y;
 
-pub fn form_label_text_y(row_height:f32,galley_height:f32)->f32 {
-    (row_height-galley_height)*0.5+FORM_LABEL_OPTICAL_CENTER_Y
+/// Single-line baseline of the shaped text. It is a font metric, independent
+/// of whether the string contains short letters, capitals or descenders.
+pub(crate) fn control_galley_baseline(galley:&egui::Galley)->f32{
+    galley.rows.first().and_then(|row|row.glyphs.first().map(|glyph|row.pos.y+glyph.pos.y))
+        .unwrap_or(galley.size().y*0.5)
+}
+fn font_baseline_in_centered_line(ui:&egui::Ui,font:FontId)->f32{
+    // Fixed reference: never depend on the current input or layout a password.
+    let galley=ui.fonts_mut(|fonts|fonts.layout_job(
+        egui::text::LayoutJob::simple_singleline("Ag09".to_owned(),font,Color32::PLACEHOLDER)
+    ));
+    control_galley_baseline(&galley)-galley.size().y*0.5
+}
+pub fn control_text_baseline_y(ui:&egui::Ui,row_height:f32,galley:&egui::Galley)->f32{
+    let size=galley.job.sections.first().map_or(FONT_CONTROL,|section|section.format.font_id.size);
+    row_height*0.5+font_baseline_in_centered_line(ui,FontId::proportional(size))
+        +f32::from(FORM_INPUT_OPTICAL_SHIFT_Y)-control_galley_baseline(galley)
 }
 /// All text editors share average vertical padding; horizontal inset and
 /// optical adjustment are explicit roles, not independent calculations.
@@ -225,6 +228,19 @@ pub fn reception_cell_text_margin()->egui::Margin{
 }
 pub fn form_input_text_margin()->egui::Margin{
     input_text_margin(crate::ui_tokens::SPACE_8 as i8,FORM_INPUT_OPTICAL_SHIFT_Y)
+}
+/// Only the font role determines native padding; the input's content cannot
+/// move its baseline, caret or selection, even during IME composition.
+pub(crate) fn form_input_margin_for_font(
+    ui:&egui::Ui,font:FontId,mut margin:egui::Margin
+)->egui::Margin{
+    let offset=font_baseline_in_centered_line(ui,input_control_font())
+        +f32::from(FORM_INPUT_OPTICAL_SHIFT_Y)-font_baseline_in_centered_line(ui,font);
+    let padding=(i16::from(margin.top)+i16::from(margin.bottom))/2;
+    let shift=offset.round().clamp(-8.0,8.0) as i16;
+    margin.top=(padding+shift) as i8;
+    margin.bottom=(padding-shift) as i8;
+    margin
 }
 /// Keep the existing content-column text anchor after including half-gaps.
 pub(crate) fn registry_input_text_margin(leading:i8,trailing:i8)->egui::Margin{
@@ -287,7 +303,6 @@ enum Role {
     Body,
     FieldLabel,
     Metadata,
-    TableCell,
     #[cfg(test)]
     SummaryValue,
     Status,
@@ -335,17 +350,13 @@ fn spec(role: Role) -> TypeSpec {
             size: FONT_METADATA, line: METADATA_LINE_HEIGHT, tracking: 0.0,
             ink_role: TextRole::Metadata, weight: Weight::Regular,
         },
-        Role::TableCell => TypeSpec {
-            size: FONT_FIELD_LABEL, line: 20.0, tracking: 0.0,
-            ink_role: TextRole::Value, weight: Weight::Regular,
-        },
         #[cfg(test)]
         Role::SummaryValue => TypeSpec {
             size: FONT_SECTION_HEADING, line: 23.0, tracking: 0.0,
             ink_role: TextRole::Value, weight: Weight::Monospace,
         },
         Role::Status => TypeSpec {
-            size: FONT_FIELD_LABEL, line: 20.0, tracking: 0.0,
+            size: FONT_COMPACT_SECONDARY_TEXT, line: 20.0, tracking: 0.0,
             ink_role: TextRole::Value, weight: Weight::Emphasis,
         },
     }
@@ -659,7 +670,7 @@ pub fn category_tree_name_galley(
 /// Prefer keeping whole trailing category names and the final leaf intact.
 /// If the leaf alone is wider than the cell, keep its trailing glyphs.
 #[derive(Clone,Copy)]
-pub enum CategoryPathFont { Body, Metadata, FreightTableCell, Subsection, Tree(bool) }
+pub enum CategoryPathFont { Control, Metadata, FreightTableCell, Subsection, Tree(bool) }
 
 fn category_path_text_width(ui:&egui::Ui,text:&str,font:CategoryPathFont)->f32{
     // Freight paints muted ancestors and a regular secondary leaf.
@@ -678,10 +689,10 @@ fn category_path_text_width(ui:&egui::Ui,text:&str,font:CategoryPathFont)->f32{
         ).size().x;
     }
     if let CategoryPathFont::Tree(root)=font{return category_tree_name_galley(ui,text,root).size().x;}
+    if matches!(font,CategoryPathFont::Control){return management_control_text_galley(ui,text,text_ink(TextRole::Value,TextState::Normal)).size().x;}
     let (role,emphasized,color)=match font{
-        CategoryPathFont::Body=>(Role::Body,false,text_ink(TextRole::Value,TextState::Normal)),
         CategoryPathFont::Metadata=>(Role::Metadata,false,text_ink(TextRole::Metadata,TextState::Normal)),
-        CategoryPathFont::FreightTableCell|CategoryPathFont::Tree(_)=>unreachable!(),
+        CategoryPathFont::Control|CategoryPathFont::FreightTableCell|CategoryPathFont::Tree(_)=>unreachable!(),
         CategoryPathFont::Subsection=>(Role::Subsection,true,text_ink(TextRole::Value,TextState::Normal)),
     };
     client_table_galley(ui,text,role,emphasized,color).size().x
@@ -721,7 +732,6 @@ pub fn fit_category_path(
     else{String::new()}
 }
 
-pub fn table_cell(text: &str) -> RichText { render(text, Role::TableCell) }
 /// Standalone freight metric number (e.g. 358). Keep the named bold
 /// family, independent of the older small one-line SummaryValue role.
 #[cfg(test)]
@@ -838,7 +848,7 @@ pub fn action_label(text: &str, size: f32, selected: bool, color: Color32) -> Ri
     let role = if size >= FONT_MAIN_NAV {
         if selected { Role::NavigationActive } else { Role::Navigation }
     } else {
-        Role::TableCell
+        Role::Body
     };
     let (height, tracking) = if size >= FONT_MAIN_NAV {
         (23.0, -0.16)
@@ -966,12 +976,33 @@ pub fn install(ctx: &egui::Context) {
 }
 
 #[cfg(test)]
+mod shared_category_path_font_fit_tests {
+    use super::*;
+    #[test]
+    fn control_category_path_fits_the_actual_16pt_painted_width() {
+        let ctx=crate::ui_test_support::test_context();
+        let path="\u{bd84}\u{b958} \u{ac80}\u{c218} > \u{c544}\u{c8fc} \u{ae34} \u{d14c}\u{c2a4}\u{d2b8} \u{bd84}\u{b958} > \u{c0c1}\u{d488}";
+        let _=ctx.run(egui::RawInput{screen_rect:Some(egui::Rect::from_min_size(egui::Pos2::ZERO,egui::vec2(1000.0,600.0))),..Default::default()},|ctx|{
+            egui::CentralPanel::default().show(ctx,|ui|{
+                let ink=crate::theme::text_ink(crate::theme::TextRole::Value,crate::theme::TextState::Normal);
+                for width in [40.0,70.0,100.0,140.0,180.0,240.0,600.0]{
+                    let shown=fit_category_path(ui,&path,width,CategoryPathFont::Control);
+                    let painted=management_control_text_galley(ui,&shown,ink);
+                    assert_eq!(painted.job.sections[0].format.font_id.size,16.0);
+                    assert!(painted.size().x<=width+0.5,"painted category path exceeds {width}: {:?}",painted.size());
+                    let tree=category_tree_name_galley(ui,&shown,false);
+                    assert!(tree.size().x<=width+0.5,"painted category breadcrumb exceeds {width}");
+                }
+            });
+        });
+    }
+}
+
+#[cfg(test)]
 mod form_baseline_geometry_tests {
     use super::*;
     #[test]
     fn form_label_centers_in_shared_36pt_control_without_changing_size(){
-        assert_eq!(form_label_text_y(36.0,19.0),10.5);
-        assert_eq!(form_label_text_y(36.0,22.0),9.0);
         let margin=form_input_text_margin();
         assert_eq!(margin.top,1);
         assert_eq!(margin.bottom,3);
@@ -998,7 +1029,7 @@ mod management_table_type_roles_tests {
                 DataValueContext::CompactCard=>FONT_BODY,
                 DataValueContext::Reception=>FONT_RECEPTION_RECIPIENT_TEXT,
                 DataValueContext::Summary=>FONT_SECTION_HEADING,
-                DataValueContext::CompactCaption=>FONT_FIELD_LABEL,
+                DataValueContext::CompactCaption=>FONT_COMPACT_SECONDARY_TEXT,
                 DataValueContext::ReceptionTotal=>18.0,
             };
             for kind in [
@@ -1025,7 +1056,7 @@ mod management_table_type_roles_tests {
             Weight::Monospace as u8);
         assert_eq!(data_value_font(
             DataValueKind::Quantity,DataValueContext::CompactCaption
-        ),FontId::monospace(FONT_FIELD_LABEL));
+        ),FontId::monospace(FONT_COMPACT_SECONDARY_TEXT));
         // Phone and date in the reception context share the same font
         // identity as the name, address and source text fields.
         assert_eq!(data_value_font(
@@ -1260,7 +1291,7 @@ pub(crate) fn address_detail_primary_galley(ui:&egui::Ui,text:&str,width:f32)->s
 }
 /// Postal code and building name are related secondary values, not status.
 pub fn address_detail_metadata(text:&str)->RichText{
-    RichText::new(text).size(FONT_FIELD_LABEL)
+    RichText::new(text).size(FONT_COMPACT_SECONDARY_TEXT)
         .line_height(Some(address_detail_line_heights().1))
         .color(text_ink(TextRole::Label,TextState::Normal))
 }

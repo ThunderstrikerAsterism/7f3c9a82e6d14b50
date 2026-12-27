@@ -157,8 +157,11 @@ pub(super) fn form_money_sentence_controls<'a>(ui:&mut Ui,label:impl Into<crate:
 }
 pub(super) fn readonly_row(ui:&mut Ui,label:&str,value:&str){
     crate::popup::modal_grid_row(ui,label,|line|{
-        let text=if value.is_empty(){typography::interview_hint("미확인")}else{typography::form_control_label(value)};
-        line.add(crate::ui_primitives::truncated_label(text));
+        if value.is_empty(){
+            line.add(crate::ui_primitives::truncated_label(typography::interview_hint("미확인")));
+        }else{
+            crate::ui_primitives::form_value(line,value);
+        }
     });
 }
 

@@ -123,13 +123,6 @@ mod shared_button_rendered_geometry_tests{
     }
     #[test]
     fn action_roles_keep_caption_and_following_slot_stable_across_states(){
-        fn glyph_bounds(shape:&egui::Shape,label:&str)->Option<Rect>{
-            match shape{
-                egui::Shape::Text(text) if text.galley.text()==label=>Some(text.visual_bounding_rect()),
-                egui::Shape::Vec(children)=>children.iter().find_map(|child|glyph_bounds(child,label)),
-                _=>None,
-            }
-        }
         for (label,role,height) in [("적용",ButtonRole::Standard,theme::ACTION_STANDARD_HEIGHT),
             ("확인",ButtonRole::Primary,theme::ACTION_PRIMARY_HEIGHT),
             ("삭제",ButtonRole::Danger,theme::ACTION_STANDARD_HEIGHT),
@@ -137,6 +130,7 @@ mod shared_button_rendered_geometry_tests{
             ("대리점 납품",ButtonRole::Emphasized,theme::ACTION_STANDARD_HEIGHT)]{
             let ctx=test_context();
             let mut baseline:Option<(Rect,Rect)>=None;
+            let mut text_baseline:Option<f32>=None;
             for enabled in [true,true,false,true]{
                 let mut actual=None;
                 let events=baseline.map_or_else(Vec::new,|(r,_)|vec![egui::Event::PointerMoved(r.center())]);
@@ -155,9 +149,13 @@ mod shared_button_rendered_geometry_tests{
                 assert_geometry_value(label,"width",rect.width(),120.0,1.0);
                 assert_geometry_value(label,"height",rect.height(),height,1.0);
                 assert_painted_caption(&output,label,rect);
-                let ink=output.shapes.iter().find_map(|paint|glyph_bounds(&paint.shape,label))
-                    .expect("visible glyph bounds");
-                assert_eq!(ink.center().y,rect.center().y,"{label}: visible ink vertical center");
+                let screen=Rect::from_min_size(egui::Pos2::ZERO,egui::vec2(1920.0,1080.0));
+                let labels=crate::ui_test_support::painted_labels(&output,screen);
+                let paint=labels.iter().find(|paint|paint.text==label).expect("visible glyph bounds");
+                assert!(rect.contains_rect(paint.ink),"caption must fit its native button");
+                let y=paint.baseline-rect.center().y;
+                if let Some(old)=text_baseline{assert!((y-old).abs()<=0.5,"caption baseline moved");}
+                else{text_baseline=Some(y);}
                 if let Some((old,following))=baseline{
                     assert_rect_geometry("button state",rect,old,0.5);
                     assert_rect_geometry("following widget",next,following,0.5);

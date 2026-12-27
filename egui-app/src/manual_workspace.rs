@@ -1626,6 +1626,12 @@ impl ManualWorkspace {
         self.selected_field=field.to_owned();
         self.focus_editor=true;
     }
+    #[cfg(test)]
+    pub(crate) fn assignment_test_snapshot(&self)->Value {
+        json!({"busy":self.busy(),"error":self.error,"selected":self.selected_recipient,
+            "source":self.assignment_gesture.active_source(),"model":self.model,
+            "itemDetail":self.item_detail.is_some(),"focus":self.focus_editor})
+    }
     fn busy(&self)->bool {self.receiver.is_some()}
 
     fn open_item_detail(&mut self,rid:&str,iid:&str,ctx:&Context){
@@ -2820,6 +2826,8 @@ impl ManualWorkspace {
                                                                         self.selected_item.as_deref()==Some(item_id) &&
                                                                         self.selected_field==field;
                                                                     let cell_rect=response.rect;
+                                                                    #[cfg(test)]
+                                                                    if index==0 && field=="quantity" {crate::ui_test_support::record("qa first manual quantity",cell_rect);}
                                                                     if selected&&field=="product"{
                                                                         crate::floating_notice::section(ctx,"reception.manual.product-guidance",cell_rect);
                                                                         crate::floating_notice::sync(ctx,"manual_product_guidance","reception.manual.product-guidance",

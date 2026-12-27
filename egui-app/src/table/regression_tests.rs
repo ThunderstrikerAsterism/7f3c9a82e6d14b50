@@ -317,7 +317,7 @@ mod management_toolbar_geometry_tests {
                     let original=ui.add_sized(
                         Vec2::new(260.0,theme::INPUT_HEIGHT),
                         reception_recipient_text_edit(
-                            &mut readonly,260.0,false,phone
+                            ui,&mut readonly,260.0,false,phone
                         ).interactive(false)
                     );
                     let before=ui.available_rect_before_wrap().min;

@@ -571,7 +571,7 @@ mod compact_card_rendering_tests{
                 let top=ui.cursor().top();
                 workflow_details(ui,|details|{
                     inset=details.cursor().top()-top;
-                    details.label(typography::table_cell("합성 수취인"));
+                    details.label(typography::form_control_label("합성 수취인"));
                 });
             });
         });

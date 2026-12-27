@@ -4153,6 +4153,95 @@ mod tests {
         }
     }
 
+
+    #[test]
+    fn basic_ui_product_category_keyboard_escape_and_commit_stay_with_owner(){
+        use egui::{Event,Key,Modifiers,PointerButton};
+        let key=|key,pressed|Event::Key{key,physical_key:Some(key),pressed,repeat:false,modifiers:Modifiers::NONE};
+        let click=|pos,pressed|Event::PointerButton{pos,button:PointerButton::Primary,pressed,modifiers:Modifiers::NONE};
+        for detail in [false,true]{
+            for dpi in [1.0_f32,1.25,1.5]{
+                let (mut manager,ctx,requests)=price_test_manager();
+                manager.price_mode=false;
+                manager.catalog.as_mut().unwrap()["categories"]=json!([
+                    {"id":"cat-a","name":"Category Alpha"},
+                    {"id":"cat-b","name":"Category Beta"}
+                ]);
+                if detail{manager.begin_edit(manager.products[0].clone());}
+                let screen=Rect::from_min_size(egui::Pos2::ZERO,Vec2::new(1760.0,1000.0));
+                let draw=|manager:&mut ProductManager,events:Vec<Event>|{
+                    let time=ctx.input(|i|i.time)+0.1;
+                    let mut raw=egui::RawInput{screen_rect:Some(screen),time:Some(time),predicted_dt:0.1,
+                        events,focused:true,..Default::default()};
+                    raw.viewports.get_mut(&raw.viewport_id).unwrap().native_pixels_per_point=Some(dpi);
+                    crate::ui_test_support::begin_component_geometry();
+                    let output=ctx.run(raw,|ctx|{
+                        crate::overlay::begin_frame(ctx);
+                        if detail{manager.show_detail(ctx,screen);}
+                        else{egui::CentralPanel::default().show(ctx,|ui|manager.show_page(ui));}
+                        crate::overlay::finish_frame(ctx);
+                    });
+                    let trace=crate::ui_test_support::finish_component_geometry(screen);
+                    let mut text=Vec::new();
+                    for shape in &output.shapes{collect_product_text(&shape.shape,&mut text);}
+                    (text,trace,ctx.memory(|m|m.focused()),egui::Popup::is_any_open(&ctx))
+                };
+                for _ in 0..5{let _=draw(&mut manager,vec![]);}
+                let base=draw(&mut manager,vec![]);
+                let caption=if detail{"카테고리 미지정"}else{"전체 카테고리"};
+                let trigger_pos=brand_test_label(&base.0,caption);
+                let trigger=base.1.iter().find(|s|s.role=="dropdown"&&s.rect.contains(trigger_pos))
+                    .expect("actual category trigger");
+                let id=trigger.control_id().unwrap();
+                let original=manager.selected.clone();
+                ctx.memory_mut(|m|m.request_focus(id));
+                assert_eq!(draw(&mut manager,vec![]).2,Some(id));
+                let _=draw(&mut manager,vec![key(Key::Enter,true)]);
+                let _=draw(&mut manager,vec![key(Key::Enter,false)]);
+                let open=draw(&mut manager,vec![]);
+                assert!(open.3,"keyboard category popup must open detail={detail} dpi={dpi}");
+                let search=brand_test_label(&open.0,"카테고리 이름 또는 경로 검색");
+                let _=draw(&mut manager,vec![Event::PointerMoved(search)]);
+                let _=draw(&mut manager,vec![click(search,true)]);
+                let _=draw(&mut manager,vec![click(search,false)]);
+                let filtered=draw(&mut manager,vec![Event::Text("Category Beta".into())]);
+                assert!(filtered.0.iter().any(|(s,_)|s=="Category Beta"));
+                assert!(!filtered.0.iter().any(|(s,_)|s=="Category Alpha"));
+                let _=draw(&mut manager,vec![key(Key::Escape,true)]);
+                let closed=draw(&mut manager,vec![key(Key::Escape,false)]);
+                assert!(!closed.3);
+                assert_eq!(closed.2,Some(id),"category cancellation must return original focus detail={detail} dpi={dpi}");
+                assert_eq!(manager.selected,original,"Escape must not close detail or edit draft");
+                assert!(manager.category.is_empty());
+                assert!(requests.try_recv().is_err(),"category navigation/cancellation must not mutate product");
+                let _=draw(&mut manager,vec![key(Key::Enter,true)]);
+                let _=draw(&mut manager,vec![key(Key::Enter,false)]);
+                let reopened=draw(&mut manager,vec![]);
+                assert!(reopened.3);
+                let option=brand_test_label(&reopened.0,"Category Beta");
+                let _=draw(&mut manager,vec![Event::PointerMoved(option)]);
+                let _=draw(&mut manager,vec![click(option,true)]);
+                let _=draw(&mut manager,vec![click(option,false)]);
+                for _ in 0..6{let _=draw(&mut manager,vec![]);}
+                if detail{assert_eq!(manager.selected,original,"navigation must not change draft before Apply");}
+                else{assert!(manager.category.is_empty());}
+                let settled=draw(&mut manager,vec![]);
+                let apply=brand_test_label(&settled.0,"적용");
+                let _=draw(&mut manager,vec![Event::PointerMoved(apply)]);
+                let _=draw(&mut manager,vec![click(apply,true)]);
+                let _=draw(&mut manager,vec![click(apply,false)]);
+                assert!(!draw(&mut manager,vec![]).3);
+                if detail{
+                    let draft=manager.selected.as_ref().unwrap();
+                    assert_eq!(draft["categories"].as_array().unwrap().last().unwrap(),"cat-b");
+                    assert_eq!(draft["variants"],original.as_ref().unwrap()["variants"]);
+                    assert_eq!(manager.original_selected.as_ref().unwrap()["categories"],original.as_ref().unwrap()["categories"]);
+                }else{assert_eq!(manager.category,"cat-b");}
+                assert!(requests.try_recv().is_err(),"Apply changes filter or draft, not stored product");
+            }
+        }
+    }
+
     #[test]
     fn price_editor_won_suffix_shares_read_only_right_alignment(){
         let cell=Rect::from_min_size(

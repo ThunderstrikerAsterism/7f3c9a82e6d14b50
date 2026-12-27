@@ -1334,7 +1334,12 @@ mod message_template_block_tests{
         assert!((with_status.height()-single.height()).abs()<0.5);
         let labels=crate::ui_test_support::painted_text_rects(&output,"상세주소 부족");
         assert_eq!(labels.len(),1);
-        assert!((labels[0].0.center().y-single.center().y).abs()<1.0);
+        let screen=egui::Rect::from_min_size(egui::Pos2::ZERO,egui::vec2(600.0,400.0));
+        let glyphs=crate::ui_test_support::painted_labels(&output,screen);
+        let single_text=glyphs.iter().find(|label|label.rect==labels[0].0).expect("title-only text");
+        let combined_text=glyphs.iter().find(|label|label.text.contains("    ")).expect("combined title/status text");
+        assert!((single_text.baseline-single.center().y-(combined_text.baseline-with_status.center().y)).abs()<=0.5);
+        assert!(single.contains_rect(single_text.ink)&&with_status.contains_rect(combined_text.ink));
         assert!(crate::ui_test_support::painted_text_rects(&output,"기본 문구").is_empty());
         assert!(crate::ui_test_support::painted_text_rects(&output,"수정됨").is_empty());
         let combined=output.shapes.iter().find_map(|paint| match &paint.shape {

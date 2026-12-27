@@ -238,8 +238,8 @@ fn action_with_palette(
             _ => 6.0,
         };
         ui.spacing_mut().button_padding = Vec2::new(padding_x, padding_y);
-        // Keep native size/interaction while centering the visible glyphs,
-        // not the font's asymmetric line box.
+        // Native hitbox and text share a fixed font-role baseline; changing
+        // the caption never moves the glyphs vertically.
         let caption_text=if let Some(start)=current_start.filter(|_|effective_enabled){
             let mut job=egui::text::LayoutJob::default();
             let font=typography::input_control_font();
@@ -268,9 +268,8 @@ fn action_with_palette(
         ui.add_enabled_ui(enabled,|ui|{
             let layout=button.atom_ui(ui);
             if let Some(slot)=layout.rect(caption).filter(|_|galley.mesh_bounds.is_positive()){
-                let ink=galley.mesh_bounds.center();
                 let pos=egui::pos2(slot.center().x-galley.size().x*0.5,
-                    layout.response.rect.center().y-ink.y);
+                    layout.response.rect.top()+typography::control_text_baseline_y(ui,layout.response.rect.height(),&galley));
                 ui.painter().galley(pos,galley,color);
             }
             let response=layout.response;

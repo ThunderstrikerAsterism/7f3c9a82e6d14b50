@@ -40,8 +40,7 @@ pub(crate) fn message_chooser_row(ui:&mut Ui,title:&str,status:&str,selected:boo
     }
     let galley=ui.fonts_mut(|fonts|fonts.layout_job(job));
     let overflow=galley.elided;
-    let bounds=galley.mesh_bounds;
-    let y=rect.center().y-if bounds.is_positive(){bounds.center().y}else{galley.size().y/2.0};
+    let y=rect.top()+typography::control_text_baseline_y(ui,rect.height(),&galley);
     painter.with_shared_clip(rect.shrink2(egui::vec2(theme::SPACE_12,0.0)))
         .galley(egui::pos2(rect.left()+theme::SPACE_12,y),galley,text_ink);
     crate::ui_primitives::overflow_tooltip(response,overflow,&caption)

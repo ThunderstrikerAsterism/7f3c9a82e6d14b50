@@ -260,18 +260,26 @@ impl ModelGroupManager {
                     }
         });
         let input_error=self.status.contains("그룹 이름") ||
-            self.status.contains("같은 이름");
+            self.status.contains("같은 이름") ||
+            self.status=="모델군 이름을 입력하세요." ||
+            self.status==bando_data_access::terminology::MODEL_GROUP_NAME_DUPLICATE;
+        let status=(!self.status.is_empty()).then_some(self.status.as_str());
+        // Each shared notice signal has a stable source, including when cleared.
+        // Otherwise correcting a validation error could clear the general error
+        // source while the original input notice is still visible.
         crate::floating_notice::sync(
-            ui.ctx(),"products.model.status",
-            if input_error{"products.model.input"}else{"products.model"},
+            ui.ctx(),"products.model.status","products.model",
             if self.status.contains("저장했습니다"){
                 crate::floating_notice::Tone::Success
-            }else if input_error{
-                crate::floating_notice::Tone::Validation
             }else{
                 crate::floating_notice::Tone::Error
             },
-            if self.status.is_empty(){None}else{Some(self.status.as_str())}
+            if input_error{None}else{status}
+        );
+        crate::floating_notice::sync(
+            ui.ctx(),"products.model.input.status","products.model.input",
+            crate::floating_notice::Tone::Validation,
+            if input_error{status}else{None}
         );
     }
 
@@ -303,7 +311,9 @@ impl ModelGroupManager {
                             crate::ui_primitives::form_field_label(form,"모델군 이름");
                             let width=form.available_width();
                             form.add_enabled_ui(writable&&!busy,|field|{
-                                crate::input::flexible_text_field(field,&mut name,width,"모델군 이름");
+                                let edit=crate::input::flexible_text_field(field,&mut name,width,"모델군 이름");
+                                crate::floating_notice::sized_text_caret(field,"products.model.input",&edit,
+                                    &name,typography::input_control_font(),false,8.0);
                             });
                         });
                         if name!=text(&g,"name"){
@@ -382,7 +392,7 @@ impl ModelGroupManager {
                                     form.add_enabled_ui(writable&&!busy,|entry|{
                                         let edit=crate::input::flexible_text_field(entry,&mut self.new_name,width,"새 모델군 이름");
                                         crate::floating_notice::sized_text_caret(entry,"products.model.input",&edit,
-                                            &self.new_name,typography::body_font(),false,8.0);
+                                            &self.new_name,typography::input_control_font(),false,8.0);
                                     });
                                     if crate::button::action(form,"그룹 생성",theme::ButtonRole::Primary,writable&&!busy).clicked(){
                                         crate::floating_notice::dispatch_pointer(form.ctx(),"products.model");
@@ -549,5 +559,240 @@ mod responsiveness_tests{
         catalog["products"][0]["deletedAt"]=json!("2026-11-20");
         manager.set_catalog(&catalog,&ctx);finish(&mut manager);
         assert!(!manager.eligible.contains("p"));
+    }
+
+    #[test]
+    fn basic_ui_model_group_name_validation_save_and_reopen(){
+        const CHILD:&str="ASTERISM_SYNTHETIC_MODEL_GROUP_NAME_CHILD";
+        if std::env::var_os(CHILD).is_none(){
+            let root=std::env::temp_dir().join(format!("asterism-model-group-name-{}",uuid::Uuid::new_v4()));
+            std::fs::create_dir(&root).unwrap();
+            let mut child=std::process::Command::new(std::env::current_exe().unwrap());
+            child.args(["--exact","model_group_manager::responsiveness_tests::basic_ui_model_group_name_validation_save_and_reopen","--nocapture"])
+                .env(CHILD,&root).env("LOCALAPPDATA",&root).env("APPDATA",&root).env("HOME",&root);
+            for (name,_) in std::env::vars_os(){
+                let key=name.to_string_lossy().to_ascii_uppercase();
+                if key.starts_with("BANDO_EGUI_")||key.starts_with("BANDO_HUB_"){child.env_remove(name);}
+            }
+            let result=child.output().unwrap();
+            let _=std::fs::remove_dir_all(&root);
+            assert!(result.status.success(),"{}\n{}",String::from_utf8_lossy(&result.stdout),String::from_utf8_lossy(&result.stderr));
+            assert!(String::from_utf8_lossy(&result.stdout).contains("MODEL_GROUP_NAME_ROUNDTRIP_OK"));
+            println!("{}",String::from_utf8_lossy(&result.stdout));
+            return;
+        }
+        use crate::gateway::LocalGateway;
+        use egui::{Event,Key,Modifiers,PointerButton};
+        use std::time::Instant;
+        let root=std::path::PathBuf::from(std::env::var_os(CHILD).unwrap());
+        let db=root.join("synthetic.sqlite");
+        crate::business_state::initialize_synthetic_review_db(&db).unwrap();
+        std::env::set_var("BANDO_EGUI_BUSINESS_DB",&db);
+        let gateway:Arc<dyn BandoGateway>=Arc::new(LocalGateway);
+        assert!(gateway.model_group_write_enabled());
+        let state=gateway.load_business_state().unwrap();
+        gateway.mutate_product(state["revision"].as_u64().unwrap(),"change_category",json!({
+            "categoryId":"","name":"QA Model Category","parentId":"catalog-root:BANDOSTAND","transfer":false
+        })).unwrap();
+        let state=gateway.load_business_state().unwrap();
+        let cid=text(state["categories"].as_array().unwrap().iter().find(|c|c["name"]=="QA Model Category").unwrap(),"id").to_owned();
+        let at=chrono::Utc::now().to_rfc3339();
+        for (code,name) in [("QA-MG-01","QA Model A"),("QA-MG-02","QA Model B"),("QA-MG-03","QA Model C"),("QA-MG-04","QA Model D")]{
+            let state=gateway.load_business_state().unwrap();
+            gateway.mutate_product(state["revision"].as_u64().unwrap(),"upsert_product",json!({"expectedEntity":null,
+                "product":{"id":"","code":code,"name":name,"subtitle":"","category":"QA Model Category",
+                    "categories":[cid],"catalog":"BANDOSTAND","origin":"FACTORY","defaultColor":"","active":true,
+                    "saleStatus":"\u{d310}\u{b9e4}\u{c911}","saleUnit":true,"colorStatus":"NOT_REQUIRED","createdAt":at,"updatedAt":at,
+                    "variants":[{"id":"","color":"","option":"","wholesale":1000,"semi":1500,"retail":3000,"url":"","source":"MANUAL"}]}})).unwrap();
+        }
+        let state=gateway.load_business_state().unwrap();
+        let ids:Vec<String>=["QA-MG-01","QA-MG-02"].into_iter().map(|code|{
+            text(state["products"].as_array().unwrap().iter().find(|p|p["code"]==code).unwrap(),"id").to_owned()
+        }).collect();
+        let group_id="qa-model-group-name";
+        let initial="QA Model Original";
+        let updated="QA Model aA 123 \u{d55c}\u{ae00}";
+        let sibling_id="qa-model-group-sibling";
+        let sibling_name="QA Model Sibling";
+        let sibling_ids:Vec<String>=["QA-MG-03","QA-MG-04"].into_iter().map(|code|{
+            text(state["products"].as_array().unwrap().iter().find(|p|p["code"]==code).unwrap(),"id").to_owned()
+        }).collect();
+        let groups=json!({
+            (group_id):{"name":initial,"productIds":ids,"representativeProductId":ids[0]},
+            (sibling_id):{"name":sibling_name,"productIds":sibling_ids,"representativeProductId":sibling_ids[0]}
+        });
+        let original_group=groups[group_id].clone();
+        let catalog=gateway.patch_model_groups(groups,state["settings"]["colorGuidanceGroups"].clone()).unwrap();
+        let before=gateway.load_business_state().unwrap();
+        let backups_before=gateway.settings_data("backups",None).unwrap();
+        let ctx=crate::ui_test_support::test_context();
+        let screen=Rect::from_min_size(egui::Pos2::ZERO,egui::vec2(1920.0,1080.0));
+        let mut manager=ModelGroupManager::default();
+        let draw=|manager:&mut ModelGroupManager,events:Vec<Event>,advance:f64|{
+            ctx.run(egui::RawInput{screen_rect:Some(screen),time:Some(ctx.input(|i|i.time)+advance),events,focused:true,..Default::default()},|ctx|{
+                crate::overlay::begin_frame(ctx);
+                crate::floating_notice::begin_page(ctx,"Products");
+                egui::CentralPanel::default().show(ctx,|ui|manager.show_page(ui,&catalog,Arc::clone(&gateway)));
+                manager.show_dialogs(ctx,screen,&catalog,Arc::clone(&gateway));
+                crate::floating_notice::show(ctx);
+                crate::overlay::finish_frame(ctx);
+            })
+        };
+        let click=|manager:&mut ModelGroupManager,pos:egui::Pos2|{
+            let _=draw(manager,vec![Event::PointerMoved(pos)],0.1);
+            let _=draw(manager,vec![Event::PointerButton{pos,button:PointerButton::Primary,pressed:true,modifiers:Modifiers::NONE}],0.1);
+            draw(manager,vec![Event::PointerButton{pos,button:PointerButton::Primary,pressed:false,modifiers:Modifiers::NONE}],0.1)
+        };
+        let find=|output:&egui::FullOutput,label:&str|{
+            crate::ui_test_support::painted_text_rects(output,label).into_iter()
+                .filter(|(r,c)|c.contains(r.center())).last().unwrap_or_else(||panic!("missing label {label}")).0.center()
+        };
+        for _ in 0..5{let _=draw(&mut manager,vec![],0.1);}
+        let list=draw(&mut manager,vec![],0.1);
+        let _=click(&mut manager,find(&list,initial));
+        assert!(manager.editor_open);
+        assert_eq!(manager.selected,group_id);
+        for _ in 0..5{let _=draw(&mut manager,vec![],0.1);}
+        let editor=draw(&mut manager,vec![],0.1);
+        let _=click(&mut manager,find(&editor,initial));
+        let key=|key,pressed,modifiers|Event::Key{key,physical_key:Some(key),pressed,repeat:false,modifiers};
+        let all=Modifiers{ctrl:true,command:true,..Default::default()};
+        let _=draw(&mut manager,vec![key(Key::A,true,all)],0.1);
+        let _=draw(&mut manager,vec![key(Key::A,false,all)],0.1);
+        let _=draw(&mut manager,vec![key(Key::Backspace,true,Modifiers::NONE)],0.1);
+        let _=draw(&mut manager,vec![key(Key::Backspace,false,Modifiers::NONE)],0.1);
+        assert_eq!(manager.draft[group_id]["name"],"");
+        let editor=draw(&mut manager,vec![],0.1);
+        let save="\u{bcc0}\u{acbd}\u{c0ac}\u{d56d} \u{c800}\u{c7a5}";
+        let _=click(&mut manager,find(&editor,save));
+        let deadline=Instant::now()+Duration::from_secs(10);
+        while manager.busy(){manager.poll(&ctx);assert!(Instant::now()<deadline);std::thread::sleep(Duration::from_millis(5));}
+        let err="\u{baa8}\u{b378}\u{ad70} \u{c774}\u{b984}\u{c744} \u{c785}\u{b825}\u{d558}\u{c138}\u{c694}.";
+        assert_eq!(manager.status,err);
+        assert!(manager.editor_open&&manager.dirty());
+        assert_eq!(gateway.load_business_state().unwrap(),before);
+        assert_eq!(gateway.settings_data("backups",None).unwrap(),backups_before);
+        // After a failed save the user edits the same field, not the model group ID.
+        let _=draw(&mut manager,vec![],0.3);
+        let frame=draw(&mut manager,vec![],0.6);
+        let notice_visible=|output:&egui::FullOutput|{
+            crate::ui_test_support::painted_text_rects(output,err).into_iter()
+                .any(|(r,c)|c.contains(r.center()))
+        };
+        assert!(notice_visible(&frame),"blank-name notice not painted");
+        let frame=draw(&mut manager,vec![],5.1);
+        println!("MODEL_GROUP_NOTICE_AT_5_SECONDS={}",notice_visible(&frame));
+        assert!(!notice_visible(&frame),"blank-name validation notice did not expire");
+        let hint="\u{baa8}\u{b378}\u{ad70} \u{c774}\u{b984}";
+        let _=click(&mut manager,find(&frame,hint));
+        let _=draw(&mut manager,vec![Event::Text(updated.into())],0.1);
+        assert_eq!(manager.draft[group_id]["name"],updated);
+        let cleared=draw(&mut manager,vec![],0.6);
+        assert!(!notice_visible(&cleared),"corrected name left the old notice painted");
+        println!("MODEL_GROUP_NOTICE_CLEAR_OK");
+        // Rearm the same validation after correction, then correct while visible.
+        let frame=draw(&mut manager,vec![],0.1);
+        let _=click(&mut manager,find(&frame,updated));
+        let _=draw(&mut manager,vec![key(Key::A,true,all)],0.1);
+        let _=draw(&mut manager,vec![key(Key::A,false,all)],0.1);
+        let _=draw(&mut manager,vec![key(Key::Backspace,true,Modifiers::NONE)],0.1);
+        let _=draw(&mut manager,vec![key(Key::Backspace,false,Modifiers::NONE)],0.1);
+        assert_eq!(manager.draft[group_id]["name"],"");
+        let frame=draw(&mut manager,vec![],0.1);
+        let _=click(&mut manager,find(&frame,save));
+        let deadline=Instant::now()+Duration::from_secs(10);
+        while manager.busy(){manager.poll(&ctx);assert!(Instant::now()<deadline);std::thread::sleep(Duration::from_millis(5));}
+        assert_eq!(manager.status,err);
+        let _=draw(&mut manager,vec![],0.3);
+        let frame=draw(&mut manager,vec![],0.6);
+        assert!(notice_visible(&frame),"repeated blank-name notice not painted");
+        let _=click(&mut manager,find(&frame,hint));
+        let _=draw(&mut manager,vec![Event::Text(updated.into())],0.1);
+        assert_eq!(manager.draft[group_id]["name"],updated);
+        let frame=draw(&mut manager,vec![],0.3);
+        assert!(!notice_visible(&frame),"blank-name notice did not clear on correction");
+        println!("MODEL_GROUP_BLANK_REARM_AND_IMMEDIATE_CLEAR_OK");
+        // Independent negative case: two distinct groups with case-insensitive
+        // duplicate names, entered through the same real editor.
+        let duplicate=sibling_name.to_ascii_lowercase();
+        let frame=draw(&mut manager,vec![],0.1);
+        let _=click(&mut manager,find(&frame,updated));
+        let _=draw(&mut manager,vec![key(Key::A,true,all)],0.1);
+        let _=draw(&mut manager,vec![key(Key::A,false,all)],0.1);
+        let _=draw(&mut manager,vec![Event::Text(duplicate.clone())],0.1);
+        assert_eq!(manager.draft[group_id]["name"],duplicate);
+        let frame=draw(&mut manager,vec![],0.1);
+        let _=click(&mut manager,find(&frame,save));
+        let deadline=Instant::now()+Duration::from_secs(10);
+        while manager.busy(){manager.poll(&ctx);assert!(Instant::now()<deadline);std::thread::sleep(Duration::from_millis(5));}
+        let duplicate_err=bando_data_access::terminology::MODEL_GROUP_NAME_DUPLICATE;
+        assert_eq!(manager.status,duplicate_err);
+        assert!(manager.editor_open&&manager.dirty());
+        assert_eq!(gateway.load_business_state().unwrap(),before);
+        assert_eq!(gateway.settings_data("backups",None).unwrap(),backups_before);
+        let _=draw(&mut manager,vec![],0.3);
+        let frame=draw(&mut manager,vec![],0.6);
+        let duplicate_visible=|output:&egui::FullOutput|{
+            crate::ui_test_support::painted_text_rects(output,duplicate_err).into_iter()
+                .any(|(r,c)|c.contains(r.center()))
+        };
+        assert!(duplicate_visible(&frame),"duplicate-name notice not painted");
+        let frame=draw(&mut manager,vec![],5.1);
+        println!("MODEL_GROUP_DUPLICATE_NOTICE_AT_5_SECONDS_BEFORE_CORRECTION={}",duplicate_visible(&frame));
+        assert!(!duplicate_visible(&frame),"duplicate-name validation notice did not expire");
+        let _=click(&mut manager,find(&frame,&duplicate));
+        let _=draw(&mut manager,vec![key(Key::A,true,all)],0.1);
+        let _=draw(&mut manager,vec![key(Key::A,false,all)],0.1);
+        let _=draw(&mut manager,vec![Event::Text(updated.into())],0.1);
+        assert_eq!(manager.draft[group_id]["name"],updated);
+        let cleared=draw(&mut manager,vec![],0.3);
+        assert!(!duplicate_visible(&cleared),"expired duplicate notice reappeared on correction");
+        // Rearm duplicate after correction; verify it clears before the 4s TTL.
+        let frame=draw(&mut manager,vec![],0.1);
+        let _=click(&mut manager,find(&frame,updated));
+        let _=draw(&mut manager,vec![key(Key::A,true,all)],0.1);
+        let _=draw(&mut manager,vec![key(Key::A,false,all)],0.1);
+        let _=draw(&mut manager,vec![Event::Text(duplicate.clone())],0.1);
+        assert_eq!(manager.draft[group_id]["name"],duplicate);
+        let frame=draw(&mut manager,vec![],0.1);
+        let _=click(&mut manager,find(&frame,save));
+        let deadline=Instant::now()+Duration::from_secs(10);
+        while manager.busy(){manager.poll(&ctx);assert!(Instant::now()<deadline);std::thread::sleep(Duration::from_millis(5));}
+        assert_eq!(manager.status,duplicate_err);
+        let _=draw(&mut manager,vec![],0.3);
+        let frame=draw(&mut manager,vec![],0.6);
+        assert!(duplicate_visible(&frame),"repeated duplicate-name notice not painted");
+        let _=click(&mut manager,find(&frame,&duplicate));
+        let _=draw(&mut manager,vec![key(Key::A,true,all)],0.1);
+        let _=draw(&mut manager,vec![key(Key::A,false,all)],0.1);
+        let _=draw(&mut manager,vec![Event::Text(updated.into())],0.1);
+        assert_eq!(manager.draft[group_id]["name"],updated);
+        let corrected=draw(&mut manager,vec![],0.3);
+        let stale_after_correction=duplicate_visible(&corrected);
+        println!("MODEL_GROUP_DUPLICATE_NOTICE_AFTER_CORRECTION={stale_after_correction}");
+        assert!(!stale_after_correction,"corrected duplicate name left old notice painted");
+        let later=draw(&mut manager,vec![],5.1);
+        println!("MODEL_GROUP_DUPLICATE_NOTICE_AFTER_5_SECONDS={}",duplicate_visible(&later));
+        assert!(!duplicate_visible(&later),"old duplicate notice reappeared");
+        let frame=draw(&mut manager,vec![],0.1);
+        let _=click(&mut manager,find(&frame,save));
+        let deadline=Instant::now()+Duration::from_secs(10);
+        let mut saved=None;
+        while manager.busy(){if let Some(next)=manager.poll(&ctx){saved=Some(next);}assert!(Instant::now()<deadline);std::thread::sleep(Duration::from_millis(5));}
+        assert!(saved.is_some(),"save failed: {}",manager.status);
+        assert!(!manager.dirty()&&!manager.editor_open);
+        let disk=Arc::new(LocalGateway).load_business_state().unwrap();
+        let actual=&disk["settings"]["colorGuidanceGroups"][group_id];
+        assert_eq!(actual["name"],updated);
+        assert_eq!(actual["productIds"],original_group["productIds"]);
+        assert_eq!(actual["representativeProductId"],original_group["representativeProductId"]);
+        assert_eq!(disk["products"],before["products"]);
+        assert_eq!(disk["orders"],before["orders"]);
+        assert_eq!(disk["settings"]["colorGuidanceGroups"][sibling_id],before["settings"]["colorGuidanceGroups"][sibling_id]);
+        let reopened=Arc::new(LocalGateway).load_catalog().unwrap();
+        let mut fresh=ModelGroupManager::default();
+        fresh.sync(&reopened);
+        assert_eq!(fresh.draft[group_id],*actual);
+        println!("MODEL_GROUP_NAME_ROUNDTRIP_OK");
     }
 }

@@ -147,7 +147,7 @@ pub(crate) fn paint_pointer_label(ui:&Ui,name:&str,count:&str){
     let max_width=bounds.width().min(320.0);
     let name_width=max_width-pad*3.0-count_w;
     if name_width<=0.0{return;}
-    let visible=typography::fit_category_path(ui,name,name_width,typography::CategoryPathFont::Body);
+    let visible=typography::fit_category_path(ui,name,name_width,typography::CategoryPathFont::Control);
     let name_galley=typography::management_control_text_galley(ui,&visible,theme::text_ink(theme::TextRole::Value,theme::TextState::Normal));
     let size=egui::vec2((name_galley.size().x+count_w+pad*3.0).min(max_width),
         name_galley.size().y.max(count_galley.size().y)+pad*2.0);

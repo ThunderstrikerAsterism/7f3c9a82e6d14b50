@@ -241,7 +241,7 @@
       "decision": "internalized",
       "original_owner": "theme.rs",
       "owner": "typography.rs",
-      "note": "canonical FONT_FIELD_LABEL (typography)"
+      "note": "former compact-label token; floating notices now own the 16pt control role"
     },
     "FREIGHT_SUMMARY_CARD_HEIGHT": {
       "decision": "restricted",
@@ -664,7 +664,7 @@
         "dropdown/mod.rs"
       ]
     },
-    "FONT_FIELD_LABEL": {
+    "FONT_COMPACT_SECONDARY_TEXT": {
       "decision": "foundation",
       "owner": "ui_tokens.rs",
       "note": "General shared composition / role token; not component-exclusive"

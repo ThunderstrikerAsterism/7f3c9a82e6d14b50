@@ -1258,7 +1258,7 @@ impl FreightManager {
                     ctx,area,"freight-create","배송 그룹 추가",
                     "배송 그룹명",&mut self.new_name,"그룹 이름 입력","배송 그룹 추가",self.write_receiver.is_none(),enabled,&["출고지"],|body|{
                         crate::popup::modal_labeled_row(body,"출고지",|row|{
-                            row.label(typography::body(&origin));
+                            crate::ui_primitives::form_value(row,&origin);
                         });
                     }
                 );
@@ -2401,7 +2401,7 @@ impl FreightManager {
         crate::popup::measured_form_grid(ui,preferred,60.0,|form|{
             for (label,value) in labels.into_iter().zip([at,verification]){
                 crate::popup::modal_labeled_row(form,label,|line|{
-                    line.add(crate::ui_primitives::truncated_label(typography::body(&value)));
+                    crate::ui_primitives::form_value(line,&value);
                 });
             }
         });
@@ -2655,7 +2655,7 @@ impl FreightManager {
             crate::settings_view::settings_layout::editor_sections(workspace,"amount-tariff-body",height,enabled,true,editor,|sections,editor|{
                 sections.section("운임 정책",|ui|{
                     crate::popup::modal_grid_row(ui,FormLabel::required("정책명",!editing&&editor.name.trim().is_empty()),|line|{
-                        if editor.id.is_some(){line.label(typography::body(&editor.name));}
+                        if editor.id.is_some(){crate::ui_primitives::form_value(line,&editor.name);}
                         else{let width=line.available_width();crate::input::flexible_text_field(line,&mut editor.name,width,"");}
                     });
                     crate::popup::modal_grid_row(ui,FormLabel::required("무료배송 기준",crate::input::parse_money_input(&editor.threshold).is_none()),|line|{
@@ -3045,12 +3045,15 @@ mod rate_toolbar_tests{
             for _ in 0..3{let _=draw(&mut editor,vec![]);}
             let (out,_)=draw(&mut editor,vec![]);
             assert!(painted_text_rects(&out,"정책명과 올바른 금액을 입력하세요.").is_empty());
-            let stars=painted_text_rects(&out,"*");
+            // The asterisk is a symbol with its own ink box; a font line
+            // rectangle does not express the visible star or label position.
+            let labels=crate::ui_test_support::painted_labels(&out,screen);
+            let stars:Vec<_>=labels.iter().filter(|paint|paint.text=="*").collect();
             assert_eq!(stars.len(),expected.len());
             for label in &expected{
-                let (label_rect,_)=painted_text_rects(&out,label).into_iter().next().expect("required tariff label");
-                assert!(stars.iter().any(|(star,_)|star.right()<=label_rect.left()+1.0
-                    &&(star.center().y-label_rect.center().y).abs()<3.0),"star must precede {label}");
+                let label_rect=labels.iter().find(|paint|paint.text==*label).expect("required tariff label").ink;
+                assert!(stars.iter().any(|star|star.ink.right()<=label_rect.left()+1.0
+                    &&(star.ink.center().y-label_rect.center().y).abs()<3.0),"star must visibly precede {label}");
             }
             let save=painted_text_rects(&out,"저장").into_iter().next().expect("save action").0.center();
             assert!(draw(&mut editor,vec![egui::Event::PointerMoved(save)]).1.is_none());

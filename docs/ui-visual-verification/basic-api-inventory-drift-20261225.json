@@ -1,0 +1,2571 @@
+{
+  "scope": "Current design API inventory advisories. Exact baseline comparison: 319 at HEAD 0540560, 317 remaining, 2 resolved, 0 added. Advisory does not establish functional defect or approval.",
+  "review_policy": "Review by owner, compare original user-approved behavior and callers, classify actual misuse separately. Do not approve or remove an API from lexical signature alone.",
+  "counts": {
+    "same_identifier_signature_change": 52,
+    "new_or_unrecorded_public_declaration": 220,
+    "retired_or_renamed_contract_declaration": 43,
+    "foundation_visibility_requires_explicit_review": 2
+  },
+  "owner_counts": {
+    "button/mod.rs": 21,
+    "card/mod.rs": 10,
+    "checkbox/mod.rs": 4,
+    "display_format.rs": 4,
+    "drag_drop.rs": 12,
+    "dropdown/mod.rs": 7,
+    "floating_notice.rs": 3,
+    "highlight/mod.rs": 10,
+    "highlight/native.rs": 1,
+    "input/mod.rs": 26,
+    "navigation.rs": 4,
+    "overlay.rs": 5,
+    "popup/mod.rs": 53,
+    "scrollbar/mod.rs": 4,
+    "table/mod.rs": 29,
+    "theme.rs": 76,
+    "typography.rs": 22,
+    "ui_layout.rs": 18,
+    "ui_layout/geometry.rs": 1,
+    "ui_layout/pixel_paint.rs": 1,
+    "ui_primitives.rs": 6
+  },
+  "findings": [
+    {
+      "owner": "button/mod.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | # [ derive ( Clone , Copy ) ] pub ( crate ) enum WorkflowFixedAction < ' a > { More , PreviousStage , Stage ( & ' a str ) , }",
+      "identifier": "WorkflowFixedAction",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "same_identifier_signature_change"
+    },
+    {
+      "owner": "button/mod.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub ( crate ) fn date_navigation_segment_button_with_fill ( ui : & mut Ui , width : f32 , enabled : bool , glyph : DateNavigationSegmentGlyph , feedback_fill : Option < Color32 > ) -> Response {",
+      "identifier": "date_navigation_segment_button_with_fill",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "button/mod.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub ( crate ) fn delivery_tabs ( ui : & mut Ui , labels : & [ ( & str , bool , bool ) ; 2 ] ) -> Option < usize > {",
+      "identifier": "delivery_tabs",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "button/mod.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub ( crate ) fn disclosure_preview_at ( ui : & Ui , hit : Rect , id : egui :: Id , center : egui :: Pos2 , open : bool , overflow : bool , full : & str ) -> Response {",
+      "identifier": "disclosure_preview_at",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "button/mod.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub ( crate ) fn dispatch_origin ( right : & mut Ui , label : & str , selected : bool , editable : bool , emphasis : Option < crate :: highlight :: Role > , left_segment : Option < bool > , min_width : f32 ) -> Response {",
+      "identifier": "dispatch_origin",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "same_identifier_signature_change"
+    },
+    {
+      "owner": "button/mod.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub ( crate ) fn header_actions_min_width ( ui : & Ui ) -> f32 {",
+      "identifier": "header_actions_min_width",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "button/mod.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub ( crate ) fn intake_method_tabs ( ui : & mut Ui , labels : & [ ( & str , bool , bool ) ; 4 ] ) -> Option < usize > {",
+      "identifier": "intake_method_tabs",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "button/mod.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub ( crate ) fn joined_choice_options ( ui : & mut Ui , labels : & [ ( & str , bool , bool ) ; 2 ] , min_width : f32 , keyboard_toggle : bool ) -> Option < usize > {",
+      "identifier": "joined_choice_options",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "button/mod.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub ( crate ) fn joined_choice_segment_width ( ui : & Ui , labels : [ & str ; 2 ] , padding_x : f32 ) -> f32 {",
+      "identifier": "joined_choice_segment_width",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "button/mod.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub ( crate ) fn management_pair_tabs_height_at ( ctx : & egui :: Context , style : & egui :: Style , width : f32 , labels : [ & str ; 2 ] ) -> f32 {",
+      "identifier": "management_pair_tabs_height_at",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "button/mod.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub ( crate ) fn management_tabs ( ui : & mut Ui , labels : & [ ( & str , bool , bool ) ] , reveal : Option < f32 > ) -> Option < usize > {",
+      "identifier": "management_tabs",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "same_identifier_signature_change"
+    },
+    {
+      "owner": "button/mod.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub ( crate ) fn management_tabs_height ( ) -> f32 {",
+      "identifier": "management_tabs_height",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "button/mod.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub ( crate ) fn navigation_intrinsic_width ( ui : & Ui , label : & str , role : ButtonRole ) -> f32 {",
+      "identifier": "navigation_intrinsic_width",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "button/mod.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub ( crate ) fn page_tabs ( ui : & mut Ui , labels : & [ ( & str , bool , bool ) ] ) -> Option < usize > {",
+      "identifier": "page_tabs",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "button/mod.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub ( crate ) fn path_action ( ui : & mut Ui , label : & str , current_start : usize , min_width : f32 , enabled : bool ) -> Response {",
+      "identifier": "path_action",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "button/mod.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub ( crate ) fn registry_action_width ( ui : & Ui , label : & str , role : ButtonRole , minimum : f32 ) -> f32 {",
+      "identifier": "registry_action_width",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "button/mod.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub ( crate ) fn three_standard_actions_fit ( ui : & Ui , width : f32 ) -> bool {",
+      "identifier": "three_standard_actions_fit",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "button/mod.rs",
+      "kind": "missing_or_changed_declaration",
+      "signature": "module | # [ derive ( Clone , Copy ) ] pub ( crate ) enum WorkflowFixedAction < ' a > { More , Stage ( & ' a str ) , }",
+      "identifier": "WorkflowFixedAction",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "same_identifier_signature_change"
+    },
+    {
+      "owner": "button/mod.rs",
+      "kind": "missing_or_changed_declaration",
+      "signature": "module | pub ( crate ) fn dispatch_origin ( right : & mut Ui , label : & str , selected : bool , editable : bool , emphasis : Option < crate :: highlight :: Role > ) -> Response {",
+      "identifier": "dispatch_origin",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "same_identifier_signature_change"
+    },
+    {
+      "owner": "button/mod.rs",
+      "kind": "missing_or_changed_declaration",
+      "signature": "module | pub ( crate ) fn icon_action_button ( ui : & mut Ui , label : & str , enabled : bool ) -> Response {",
+      "identifier": "icon_action_button",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "retired_or_renamed_contract_declaration"
+    },
+    {
+      "owner": "button/mod.rs",
+      "kind": "missing_or_changed_declaration",
+      "signature": "module | pub ( crate ) fn management_tabs ( ui : & mut Ui , labels : & [ ( & str , bool , bool ) ] ) -> Option < usize > {",
+      "identifier": "management_tabs",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "same_identifier_signature_change"
+    },
+    {
+      "owner": "card/mod.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub ( crate ) fn delivery_tabs ( ui : & mut Ui ) {",
+      "identifier": "delivery_tabs",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "card/mod.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub ( crate ) fn reception_section_with_delivery_state ( ui : & mut Ui , title : & str , minimum_height : f32 , show_delivery_switch : bool , header_right : impl FnOnce ( & mut Ui ) , content : impl FnOnce ( & mut Ui ) , ) {",
+      "identifier": "reception_section_with_delivery_state",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "card/mod.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub ( crate ) fn reveal_recipient_tab ( ui : & Ui ) {",
+      "identifier": "reveal_recipient_tab",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "card/mod.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub ( crate ) fn review_address_candidate ( ui : & mut Ui , postcode : & str , title : & str , metadata : & str ) {",
+      "identifier": "review_address_candidate",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "card/mod.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub ( crate ) fn review_address_candidate_heading ( ui : & mut Ui , count : usize ) {",
+      "identifier": "review_address_candidate_heading",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "card/mod.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub ( crate ) fn review_address_lead ( ui : & mut Ui , tone : ReviewTone , title : & str , reason : & str ) {",
+      "identifier": "review_address_lead",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "card/mod.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub ( crate ) fn review_address_shared_lot ( ui : & mut Ui , lot : & str ) {",
+      "identifier": "review_address_shared_lot",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "card/mod.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub ( crate ) fn sender_tab ( ui : & Ui ) -> bool {",
+      "identifier": "sender_tab",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "card/mod.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub ( crate ) fn workflow_group_card < R > ( ui : & mut Ui , selected : bool , preview : bool , target : Option < ( & str , & str ) > , body : impl FnOnce ( & mut Ui ) -> R ) -> egui :: InnerResponse < R > {",
+      "identifier": "workflow_group_card",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "same_identifier_signature_change"
+    },
+    {
+      "owner": "card/mod.rs",
+      "kind": "missing_or_changed_declaration",
+      "signature": "module | pub ( crate ) fn workflow_group_card < R > ( ui : & mut Ui , selected : bool , preview : bool , body : impl FnOnce ( & mut Ui ) -> R ) -> R {",
+      "identifier": "workflow_group_card",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "same_identifier_signature_change"
+    },
+    {
+      "owner": "checkbox/mod.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub ( crate ) fn checkbox_inline_width ( ui : & Ui , label : & str ) -> f32 {",
+      "identifier": "checkbox_inline_width",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "checkbox/mod.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub ( crate ) fn compact_choice_group ( ui : & mut Ui , id : impl std :: hash :: Hash , selected : & mut [ bool ] , labels : & [ & str ] , enabled : bool ) {",
+      "identifier": "compact_choice_group",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "checkbox/mod.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub ( crate ) fn compact_choice_layout ( ctx : & egui :: Context , style : & egui :: Style , available : f32 , labels : & [ & str ] ) -> ( usize , f32 , f32 ) {",
+      "identifier": "compact_choice_layout",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "checkbox/mod.rs",
+      "kind": "missing_or_changed_declaration",
+      "signature": "module | pub ( crate ) fn compact_group < R > ( ui : & mut Ui , render : impl FnOnce ( & mut Ui ) -> R ) -> R {",
+      "identifier": "compact_group",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "retired_or_renamed_contract_declaration"
+    },
+    {
+      "owner": "display_format.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub ( crate ) fn dispatch_location_label ( settings : & serde_json :: Value , id : & str ) -> String {",
+      "identifier": "dispatch_location_label",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "display_format.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub ( crate ) fn publish_dispatch_labels ( ctx : & eframe :: egui :: Context , settings : & serde_json :: Value ) {",
+      "identifier": "publish_dispatch_labels",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "display_format.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub ( crate ) fn reception_dispatch_choices ( ctx : & eframe :: egui :: Context , sales_channel_id : Option < & str > ) -> Vec < ( String , String ) > {",
+      "identifier": "reception_dispatch_choices",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "display_format.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub ( crate ) fn reception_dispatch_name ( ctx : & eframe :: egui :: Context , id : & str ) -> String {",
+      "identifier": "reception_dispatch_name",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "drag_drop.rs",
+      "kind": "unapproved_declaration",
+      "signature": "impl < T : Eq > UniqueDropTarget < T > | pub ( crate ) fn finish ( self ) -> Option < T > {",
+      "identifier": "finish",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "drag_drop.rs",
+      "kind": "unapproved_declaration",
+      "signature": "impl < T : Eq > UniqueDropTarget < T > | pub ( crate ) fn is_unique ( & self ) -> bool {",
+      "identifier": "is_unique",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "drag_drop.rs",
+      "kind": "unapproved_declaration",
+      "signature": "impl < T : Eq > UniqueDropTarget < T > | pub ( crate ) fn new ( ) -> Self {",
+      "identifier": "new",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "drag_drop.rs",
+      "kind": "unapproved_declaration",
+      "signature": "impl < T : Eq > UniqueDropTarget < T > | pub ( crate ) fn observe ( & mut self , target : T ) {",
+      "identifier": "observe",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "drag_drop.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub ( crate ) fn vertical_splitter ( ui : & Ui , rect : Rect , id : Id ) -> VerticalSplitter {",
+      "identifier": "vertical_splitter",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "drag_drop.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub ( crate ) struct UniqueDropTarget < T > {",
+      "identifier": "UniqueDropTarget",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "drag_drop.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub ( crate ) struct VerticalSplitter {",
+      "identifier": "VerticalSplitter",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "drag_drop.rs",
+      "kind": "unapproved_declaration",
+      "signature": "struct VerticalSplitter | pub active : bool",
+      "identifier": "VerticalSplitter",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "drag_drop.rs",
+      "kind": "unapproved_declaration",
+      "signature": "struct VerticalSplitter | pub began : bool",
+      "identifier": "VerticalSplitter",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "drag_drop.rs",
+      "kind": "unapproved_declaration",
+      "signature": "struct VerticalSplitter | pub ended : bool",
+      "identifier": "VerticalSplitter",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "drag_drop.rs",
+      "kind": "unapproved_declaration",
+      "signature": "struct VerticalSplitter | pub motion : Option < f32 >",
+      "identifier": "VerticalSplitter",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "drag_drop.rs",
+      "kind": "unapproved_declaration",
+      "signature": "struct VerticalSplitter | pub response : Response",
+      "identifier": "VerticalSplitter",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "dropdown/mod.rs",
+      "kind": "unapproved_declaration",
+      "signature": "impl < ' a > SentencePrefix < ' a > | pub ( crate ) fn galley ( self , ui : & Ui , ink : Color32 ) -> std :: sync :: Arc < egui :: Galley > {",
+      "identifier": "galley",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "dropdown/mod.rs",
+      "kind": "unapproved_declaration",
+      "signature": "impl < ' a > SentencePrefix < ' a > | pub ( crate ) fn text ( self ) -> & ' a str {",
+      "identifier": "text",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "dropdown/mod.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | # [ derive ( Clone , Copy ) ] pub ( crate ) enum SentencePrefix < ' a > { Plain ( & ' a str ) , Question ( & ' a str ) }",
+      "identifier": "SentencePrefix",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "dropdown/mod.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub ( crate ) fn caption_trigger_width ( ui : & Ui , labels : & [ & str ] , minimum : f32 ) -> f32 {",
+      "identifier": "caption_trigger_width",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "dropdown/mod.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub ( crate ) fn management_dropdown_with_emphasis ( ui : & mut Ui , label : & str , width : f32 , enabled : bool , emphasis : Option < crate :: highlight :: Role > , options : impl FnOnce ( & mut Ui ) , ) -> Response {",
+      "identifier": "management_dropdown_with_emphasis",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "dropdown/mod.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub ( crate ) fn management_input_suggestions ( ui : & mut Ui , current : & mut String , width : f32 , registry_margin : Option < egui :: Margin > , choices : impl Fn ( & str ) -> Vec < & ' static str > , ) -> Response {",
+      "identifier": "management_input_suggestions",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "dropdown/mod.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub ( crate ) fn management_sentence_text < ' a > ( ui : & mut Ui , prefix : impl Into < SentencePrefix < ' a > > ) {",
+      "identifier": "management_sentence_text",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "floating_notice.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub ( crate ) fn clear_source ( ctx : & Context , source : & ' static str ) {",
+      "identifier": "clear_source",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "floating_notice.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub ( crate ) fn copy_text ( ctx : & Context , source : & ' static str , label : & str , text : Result < String , String > ) -> bool {",
+      "identifier": "copy_text",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "floating_notice.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub ( crate ) fn copy_text_before_follow_up ( ctx : & Context , source : & ' static str , label : & str , text : Result < String , String > ) -> bool {",
+      "identifier": "copy_text_before_follow_up",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "highlight/mod.rs",
+      "kind": "unapproved_declaration",
+      "signature": "impl < const N : usize > FieldHighlights < N > | pub ( crate ) fn recipient_editor_owns ( self , index : usize ) -> bool {",
+      "identifier": "N",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "highlight/mod.rs",
+      "kind": "unapproved_declaration",
+      "signature": "impl < const N : usize > FieldHighlights < N > | pub ( crate ) fn recipient_read_role ( self , index : usize , review : bool ) -> Option < Role > {",
+      "identifier": "N",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "highlight/mod.rs",
+      "kind": "unapproved_declaration",
+      "signature": "impl < const N : usize > FieldHighlights < N > | pub ( crate ) fn shows_delivery_contact_requirement ( self ) -> bool {",
+      "identifier": "N",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "highlight/mod.rs",
+      "kind": "unapproved_declaration",
+      "signature": "impl < const N : usize > FieldHighlights < N > | pub ( crate ) fn states ( self , index : usize , review : bool ) -> States {",
+      "identifier": "N",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "highlight/mod.rs",
+      "kind": "unapproved_declaration",
+      "signature": "impl < const N : usize > FieldHighlights < N > | pub ( crate ) fn with_delivery_contact_requirement ( mut self , show : bool ) -> Self {",
+      "identifier": "N",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "highlight/mod.rs",
+      "kind": "unapproved_declaration",
+      "signature": "impl < const N : usize > FieldHighlights < N > | pub ( crate ) fn without_field_marks ( mut self , index : usize ) -> Self {",
+      "identifier": "N",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "highlight/mod.rs",
+      "kind": "unapproved_declaration",
+      "signature": "impl < const N : usize > FieldHighlights < N > | pub ( crate ) fn without_required ( mut self , index : usize ) -> Self {",
+      "identifier": "N",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "highlight/mod.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub ( crate ) fn form_input_frame ( rect : Rect , fill : Color32 , rest : Stroke , required : bool , focused : bool ) -> egui :: Shape {",
+      "identifier": "form_input_frame",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "highlight/mod.rs",
+      "kind": "missing_or_changed_declaration",
+      "signature": "module | pub ( crate ) fn card_stripe_rect ( rect : Rect ) -> Rect {",
+      "identifier": "card_stripe_rect",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "retired_or_renamed_contract_declaration"
+    },
+    {
+      "owner": "highlight/mod.rs",
+      "kind": "missing_or_changed_declaration",
+      "signature": "module | pub ( crate ) fn paint_stripe ( painter : & Painter , rect : Rect , role : Role ) {",
+      "identifier": "paint_stripe",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "retired_or_renamed_contract_declaration"
+    },
+    {
+      "owner": "highlight/native.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub ( crate ) fn fixed_text_edit_geometry < R > ( ui : & mut Ui , draw : impl FnOnce ( & mut Ui ) -> R ) -> R {",
+      "identifier": "fixed_text_edit_geometry",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "input/mod.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | # [ derive ( Clone , Copy ) ] pub ( crate ) enum FixedHyphenPattern { BusinessNumber , CalendarDate }",
+      "identifier": "FixedHyphenPattern",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "input/mod.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub ( crate ) fn automatic_hyphen_delete ( before : & str , raw : & str , index : usize , backspace : bool ) -> Option < ( String , usize ) > {",
+      "identifier": "automatic_hyphen_delete",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "input/mod.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub ( crate ) fn contact_pair_missing ( phone : & str , mobile : & str ) -> bool {",
+      "identifier": "contact_pair_missing",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "input/mod.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub ( crate ) fn fixed_hyphen_field ( ui : & mut Ui , value : & mut String , width : f32 , pattern : FixedHyphenPattern , required : bool ) -> Response {",
+      "identifier": "fixed_hyphen_field",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "input/mod.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub ( crate ) fn flexible_text_field ( ui : & mut Ui , value : & mut dyn egui :: TextBuffer , width : f32 , placeholder : & str ) -> Response {",
+      "identifier": "flexible_text_field",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "same_identifier_signature_change"
+    },
+    {
+      "owner": "input/mod.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub ( crate ) fn flexible_text_field_with_required ( ui : & mut Ui , value : & mut dyn egui :: TextBuffer , width : f32 , placeholder : & str , required : bool ) -> Response {",
+      "identifier": "flexible_text_field_with_required",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "input/mod.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub ( crate ) fn formatted_phone_input ( raw : & str ) -> Option < String > {",
+      "identifier": "formatted_phone_input",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "input/mod.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub ( crate ) fn normalize_hyphen_edit ( ui : & Ui , value : & mut String , before : & str , before_cursor : Option < ( egui :: Id , egui :: text :: CCursorRange ) > , response : & Response , format : impl Fn ( & str ) -> Option < String > , delete_separator : impl Fn ( & str , & str , usize , bool ) -> Option < ( String , usize ) > ) {",
+      "identifier": "normalize_hyphen_edit",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "input/mod.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub ( crate ) fn phone_field ( ui : & mut Ui , value : & mut String , width : f32 , enabled : Option < bool > ) -> Response {",
+      "identifier": "phone_field",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "input/mod.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub ( crate ) fn reception_item_numeric_text_slots ( cell : Rect , kind : ReceptionNumericCell , unit_width : f32 ) -> ( Rect , Rect ) {",
+      "identifier": "reception_item_numeric_text_slots",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "input/mod.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub ( crate ) fn reception_party_text_field ( ui : & mut Ui , value : & mut String , width : f32 , enabled : bool , phone_number : bool ) -> Response {",
+      "identifier": "reception_party_text_field",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "input/mod.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub ( crate ) fn reception_recipient_inline_cell_editor ( ui : & mut Ui , cell : Rect , visible : Rect , value : & mut String , request_focus : bool , click_at : Option < egui :: Pos2 > , phone_number : bool , active : impl Into < RecipientEditorState > ) -> Response {",
+      "identifier": "reception_recipient_inline_cell_editor",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "same_identifier_signature_change"
+    },
+    {
+      "owner": "input/mod.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub ( crate ) fn registry_text_field ( ui : & mut Ui , value : & mut String , width : f32 , margin : egui :: Margin ) -> Response {",
+      "identifier": "registry_text_field",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "input/mod.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub ( crate ) fn separator_cursor_before_edit ( ui : & Ui ) -> Option < ( egui :: Id , egui :: text :: CCursorRange ) > {",
+      "identifier": "separator_cursor_before_edit",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "input/mod.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub ( crate ) fn separator_history_shortcut_only ( ui : & Ui ) -> bool {",
+      "identifier": "separator_history_shortcut_only",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "input/mod.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub ( crate ) fn singleline_editor < ' a > ( value : & ' a mut dyn egui :: TextBuffer , font : impl Into < egui :: FontSelection > , width : f32 , align : Align , margin : egui :: Margin ) -> egui :: TextEdit < ' a > {",
+      "identifier": "singleline_editor",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "same_identifier_signature_change"
+    },
+    {
+      "owner": "input/mod.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub ( crate ) fn suggestion_ime_state ( ctx : & egui :: Context , focused : bool , was_composing : bool ) -> ( bool , bool ) {",
+      "identifier": "suggestion_ime_state",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "input/mod.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub ( crate ) fn suggestion_text_field ( ui : & mut Ui , value : & mut String , width : f32 , registry_margin : Option < egui :: Margin > , id : egui :: Id , ime_guard : bool ) -> Response {",
+      "identifier": "suggestion_text_field",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "input/mod.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub ( crate ) fn suggestion_text_field_with_hint ( ui : & mut Ui , value : & mut String , width : f32 , id : egui :: Id , ime_guard : bool , hint : & str , required : bool ) -> Response {",
+      "identifier": "suggestion_text_field_with_hint",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "input/mod.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub ( crate ) fn template_editor_surface < R > ( ui : & mut Ui , width : f32 , render : impl FnOnce ( & mut Ui ) -> ( R , bool ) ) -> egui :: InnerResponse < R > {",
+      "identifier": "template_editor_surface",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "input/mod.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub ( crate ) struct RecipientEditorState ( crate :: highlight :: States ) ;",
+      "identifier": "RecipientEditorState",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "same_identifier_signature_change"
+    },
+    {
+      "owner": "input/mod.rs",
+      "kind": "missing_or_changed_declaration",
+      "signature": "module | pub ( crate ) fn flexible_text_field ( ui : & mut Ui , value : & mut String , width : f32 , placeholder : & str ) -> Response {",
+      "identifier": "flexible_text_field",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "same_identifier_signature_change"
+    },
+    {
+      "owner": "input/mod.rs",
+      "kind": "missing_or_changed_declaration",
+      "signature": "module | pub ( crate ) fn reception_recipient_inline_cell_editor ( ui : & mut Ui , cell : Rect , value : & mut String , request_focus : bool , click_at : Option < egui :: Pos2 > , phone_number : bool , active : impl Into < RecipientEditorState > ) -> Response {",
+      "identifier": "reception_recipient_inline_cell_editor",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "same_identifier_signature_change"
+    },
+    {
+      "owner": "input/mod.rs",
+      "kind": "missing_or_changed_declaration",
+      "signature": "module | pub ( crate ) fn singleline_editor < ' a > ( value : & ' a mut String , font : impl Into < egui :: FontSelection > , width : f32 , align : Align , margin : egui :: Margin ) -> egui :: TextEdit < ' a > {",
+      "identifier": "singleline_editor",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "same_identifier_signature_change"
+    },
+    {
+      "owner": "input/mod.rs",
+      "kind": "missing_or_changed_declaration",
+      "signature": "module | pub ( crate ) fn template_editor_frame ( ) -> egui :: Frame {",
+      "identifier": "template_editor_frame",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "retired_or_renamed_contract_declaration"
+    },
+    {
+      "owner": "input/mod.rs",
+      "kind": "missing_or_changed_declaration",
+      "signature": "module | pub ( crate ) struct RecipientEditorState {",
+      "identifier": "RecipientEditorState",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "same_identifier_signature_change"
+    },
+    {
+      "owner": "navigation.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub ( crate ) fn excel_export_date_controls_width ( ui : & Ui ) -> f32 {",
+      "identifier": "excel_export_date_controls_width",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "navigation.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub ( crate ) fn range_date_picker_with_notice ( ui : & mut Ui , all_dates : bool , date : & mut String , month : & mut NaiveDate , id : & ' static str , notice : & ' static str ) -> bool {",
+      "identifier": "range_date_picker_with_notice",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "navigation.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub ( crate ) fn reception_recipient_navigator_with_feedback ( ui : & mut Ui , name : & str , index : usize , total : usize , navigation_enabled : bool , manual_feedback : Option < f32 > ) -> Option < usize > {",
+      "identifier": "reception_recipient_navigator_with_feedback",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "navigation.rs",
+      "kind": "missing_or_changed_declaration",
+      "signature": "module | pub ( crate ) const EXCEL_EXPORT_DATE_CONTROLS_WIDTH : f32 =",
+      "identifier": "EXCEL_EXPORT_DATE_CONTROLS_WIDTH",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "retired_or_renamed_contract_declaration"
+    },
+    {
+      "owner": "overlay.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub ( crate ) fn dismiss_input_menu ( ctx : & Context , id : Id ) {",
+      "identifier": "dismiss_input_menu",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "overlay.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub ( crate ) fn input_menu_id ( owner : & Response ) -> Id {",
+      "identifier": "input_menu_id",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "overlay.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub ( crate ) fn input_menu_open ( ctx : & Context , id : Id ) -> bool {",
+      "identifier": "input_menu_open",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "overlay.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub ( crate ) fn menu_popup_frame ( ctx : & Context ) -> egui :: Frame {",
+      "identifier": "menu_popup_frame",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "overlay.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub ( crate ) fn show_input_menu < R > ( owner : & Response , has_choices : bool , content : impl FnOnce ( & mut Ui ) -> R ) -> Option < egui :: InnerResponse < R > > {",
+      "identifier": "show_input_menu",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "popup/mod.rs",
+      "kind": "unapproved_declaration",
+      "signature": "impl ModalEditorWorkspace < ' _ > | # [ cfg ( test ) ] pub ( crate ) fn body < R > ( & mut self , max_height : f32 , contents : impl FnOnce ( & mut Ui ) -> ( R , ModalEditorBodyGeometry ) , ) -> R {",
+      "identifier": "body",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "same_identifier_signature_change"
+    },
+    {
+      "owner": "popup/mod.rs",
+      "kind": "unapproved_declaration",
+      "signature": "impl ModalEditorWorkspace < ' _ > | pub ( crate ) fn fixed_body < R > ( & mut self , height : f32 , contents : impl FnOnce ( & mut Ui ) -> ( R , ModalEditorBodyGeometry ) , ) -> R {",
+      "identifier": "fixed_body",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "popup/mod.rs",
+      "kind": "unapproved_declaration",
+      "signature": "impl ModalEditorWorkspace < ' _ > | pub ( crate ) fn fixed_form_region < R > ( & mut self , id : & str , height : f32 , contents : impl FnOnce ( & mut Ui ) -> R ) -> R {",
+      "identifier": "fixed_form_region",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "popup/mod.rs",
+      "kind": "unapproved_declaration",
+      "signature": "impl ModalEditorWorkspace < ' _ > | pub ( crate ) fn toolbar_body_region < R > ( & mut self , area_height : f32 , contents : impl FnOnce ( & mut Ui , f32 ) -> R ) -> R {",
+      "identifier": "toolbar_body_region",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "popup/mod.rs",
+      "kind": "unapproved_declaration",
+      "signature": "impl ModalFormStack < ' _ > | pub ( crate ) fn named_memo_field ( & mut self , label : & str , value : & mut String , hint : & str , enabled : bool ) -> Response {",
+      "identifier": "named_memo_field",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "popup/mod.rs",
+      "kind": "unapproved_declaration",
+      "signature": "impl ModalMasterNotice | pub ( crate ) fn layout ( & self , bounds : Rect ) -> ModalMasterLayout {",
+      "identifier": "layout",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "popup/mod.rs",
+      "kind": "unapproved_declaration",
+      "signature": "impl ModalMasterNotice | pub ( crate ) fn new ( ui : & Ui , master_width : f32 , text : egui :: RichText ) -> Self {",
+      "identifier": "new",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "popup/mod.rs",
+      "kind": "unapproved_declaration",
+      "signature": "impl ModalMasterNotice | pub ( crate ) fn reserve ( & self ) -> f32 {",
+      "identifier": "reserve",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "popup/mod.rs",
+      "kind": "unapproved_declaration",
+      "signature": "impl ModalSectionFlow | pub ( crate ) fn begin ( & mut self , ui : & mut Ui ) {",
+      "identifier": "begin",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "popup/mod.rs",
+      "kind": "unapproved_declaration",
+      "signature": "impl ModalSectionStack < ' _ > | pub ( crate ) fn interview_next ( & mut self , enabled : bool , show_leading : bool , leading : impl FnOnce ( & mut Ui ) ) -> bool {",
+      "identifier": "interview_next",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "popup/mod.rs",
+      "kind": "unapproved_declaration",
+      "signature": "impl ModalSectionStack < ' _ > | pub ( crate ) fn interview_question < R > ( & mut self , current : bool , contents : impl FnOnce ( & mut Ui ) -> R ) -> R {",
+      "identifier": "interview_question",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "popup/mod.rs",
+      "kind": "unapproved_declaration",
+      "signature": "impl ModalSectionStack < ' _ > | pub ( crate ) fn navigation_tabs ( & mut self , labels : & [ ( & str , bool , bool ) ] , reveal : Option < f32 > ) -> Option < usize > {",
+      "identifier": "navigation_tabs",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "popup/mod.rs",
+      "kind": "unapproved_declaration",
+      "signature": "impl ModalSectionStack < ' _ > | pub ( crate ) fn set_interview_reveal ( & mut self , enabled : bool ) {",
+      "identifier": "set_interview_reveal",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "popup/mod.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | # [ derive ( Default ) ] pub ( crate ) struct ModalSectionFlow {",
+      "identifier": "ModalSectionFlow",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "popup/mod.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub ( crate ) const MODAL_NAVIGATION_TAB_BODY_GAP : f32 =",
+      "identifier": "MODAL_NAVIGATION_TAB_BODY_GAP",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "popup/mod.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub ( crate ) fn active_form_label_width ( ui : & Ui ) -> Option < f32 > {",
+      "identifier": "active_form_label_width",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "popup/mod.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub ( crate ) fn compact_worksheet_label_width < ' a > ( ui : & Ui , labels : impl IntoIterator < Item = & ' a str > , max_width : f32 ) -> f32 {",
+      "identifier": "compact_worksheet_label_width",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "popup/mod.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub ( crate ) fn interview_multi_title ( ui : & mut Ui , title : & str ) {",
+      "identifier": "interview_multi_title",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "popup/mod.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub ( crate ) fn interview_title ( ui : & mut Ui , title : & str ) {",
+      "identifier": "interview_title",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "popup/mod.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub ( crate ) fn measured_form_grid < R > ( ui : & mut Ui , preferred : f32 , minimum_control_width : f32 , contents : impl FnOnce ( & mut Ui ) -> R , ) -> R {",
+      "identifier": "measured_form_grid",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "popup/mod.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub ( crate ) fn measured_form_grid_geometry ( body_width : f32 , minimum_control_width : f32 , preferred : f32 ) -> ( f32 , f32 ) {",
+      "identifier": "measured_form_grid_geometry",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "popup/mod.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub ( crate ) fn measured_form_label_width < ' a > ( ctx : & egui :: Context , labels : impl IntoIterator < Item = & ' a str > , required_gutter : bool , ) -> f32 {",
+      "identifier": "measured_form_label_width",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "popup/mod.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub ( crate ) fn measured_labeled_row < ' a , R > ( ui : & mut Ui , label : impl Into < crate :: ui_primitives :: FormLabel < ' a > > , minimum_control_width : f32 , control : impl FnOnce ( & mut Ui ) -> R ) -> R {",
+      "identifier": "measured_labeled_row",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "popup/mod.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub ( crate ) fn modal_available_body_height ( work_area_height : f32 , has_footer : bool ) -> f32 {",
+      "identifier": "modal_available_body_height",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "popup/mod.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub ( crate ) fn modal_body_pair_with_gap < S > ( ui : & mut Ui , state : & mut S , minimum_pane_width : f32 , gap : f32 , left : impl FnOnce ( & mut Ui , & mut S ) , right : impl FnOnce ( & mut Ui , & mut S ) , ) {",
+      "identifier": "modal_body_pair_with_gap",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "popup/mod.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub ( crate ) fn modal_bounded_content_width ( work_width : f32 , preferred : f32 ) -> f32 {",
+      "identifier": "modal_bounded_content_width",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "popup/mod.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub ( crate ) fn modal_form_pair < S > ( ui : & mut Ui , state : & mut S , left : impl FnOnce ( & mut Ui , & mut S ) , right : impl FnOnce ( & mut Ui , & mut S ) ) {",
+      "identifier": "modal_form_pair",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "same_identifier_signature_change"
+    },
+    {
+      "owner": "popup/mod.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub ( crate ) fn modal_framed_table_followup ( ui : & mut Ui ) {",
+      "identifier": "modal_framed_table_followup",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "popup/mod.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub ( crate ) fn modal_labeled_row < ' a , R > ( ui : & mut Ui , label : impl Into < crate :: ui_primitives :: FormLabel < ' a > > , control : impl FnOnce ( & mut Ui ) -> R ) -> R {",
+      "identifier": "modal_labeled_row",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "same_identifier_signature_change"
+    },
+    {
+      "owner": "popup/mod.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub ( crate ) fn modal_master_footer_in_rect ( ui : & mut Ui , layout : & ModalMasterLayout , notice : & ModalMasterNotice , validation : Option < egui :: RichText > , actions : impl FnOnce ( & mut Ui ) ) {",
+      "identifier": "modal_master_footer_in_rect",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "same_identifier_signature_change"
+    },
+    {
+      "owner": "popup/mod.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub ( crate ) fn modal_named_memo_field ( ui : & mut Ui , label : & str , value : & mut String , hint : & str , enabled : bool ) -> Response {",
+      "identifier": "modal_named_memo_field",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "popup/mod.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub ( crate ) fn modal_section_stack < R > ( ui : & mut Ui , contents : impl FnOnce ( & mut ModalSectionStack < ' _ > ) -> R ) -> R {",
+      "identifier": "modal_section_stack",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "popup/mod.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub ( crate ) fn show_name_confirmation_with_fields ( ctx : & egui :: Context , area : Rect , id : & ' static str , title : & str , label : & str , value : & mut String , hint : & str , action_label : & str , can_cancel : bool , enabled : bool , extra_labels : & [ & str ] , fields : impl FnOnce ( & mut Ui ) ) -> ConfirmDecision {",
+      "identifier": "show_name_confirmation_with_fields",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "popup/mod.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub ( crate ) fn show_settings_save_confirmation ( ctx : & egui :: Context , area : Rect , id : & ' static str , title : & str , message : & str , save_label : & str , enabled : bool , can_save : bool ) -> ChangeDecision {",
+      "identifier": "show_settings_save_confirmation",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "popup/mod.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub ( crate ) fn worksheet_contact_labeled_grid < R > ( ui : & mut Ui , label_width : f32 , contents : impl FnOnce ( & mut Ui ) -> R ) -> R {",
+      "identifier": "worksheet_contact_labeled_grid",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "popup/mod.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub ( crate ) fn worksheet_inline_labeled_control < ' a , R > ( line : & mut Ui , label : impl Into < crate :: ui_primitives :: FormLabel < ' a > > , label_width : f32 , control : impl FnOnce ( & mut Ui ) -> R ) -> R {",
+      "identifier": "worksheet_inline_labeled_control",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "same_identifier_signature_change"
+    },
+    {
+      "owner": "popup/mod.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub ( crate ) fn worksheet_labeled_grid < R > ( ui : & mut Ui , label_width : f32 , contents : impl FnOnce ( & mut Ui ) -> R ) -> R {",
+      "identifier": "worksheet_labeled_grid",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "popup/mod.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub ( crate ) fn worksheet_labeled_grid_row < ' a , R > ( ui : & mut Ui , label : impl Into < crate :: ui_primitives :: FormLabel < ' a > > , label_width : f32 , control : impl FnOnce ( & mut Ui ) -> R ) -> R {",
+      "identifier": "worksheet_labeled_grid_row",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "popup/mod.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub ( crate ) struct ModalMasterNotice {",
+      "identifier": "ModalMasterNotice",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "popup/mod.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub ( crate ) struct ModalSectionStack < ' a > {",
+      "identifier": "ModalSectionStack",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "popup/mod.rs",
+      "kind": "unapproved_declaration",
+      "signature": "struct ModalEditorBodyGeometry | pub ( crate ) lower_section : Option < Rect >",
+      "identifier": "ModalEditorBodyGeometry",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "popup/mod.rs",
+      "kind": "missing_or_changed_declaration",
+      "signature": "impl ModalEditorWorkspace < ' _ > | pub ( crate ) fn body < R > ( & mut self , max_height : f32 , contents : impl FnOnce ( & mut Ui ) -> ( R , ModalEditorBodyGeometry ) , ) -> R {",
+      "identifier": "body",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "same_identifier_signature_change"
+    },
+    {
+      "owner": "popup/mod.rs",
+      "kind": "missing_or_changed_declaration",
+      "signature": "impl ModalFormStack < ' _ > | pub ( crate ) fn named_text_field ( & mut self , label : & str , value : & mut String , hint : & str , enabled : bool ) -> Response {",
+      "identifier": "named_text_field",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "retired_or_renamed_contract_declaration"
+    },
+    {
+      "owner": "popup/mod.rs",
+      "kind": "missing_or_changed_declaration",
+      "signature": "module | pub ( crate ) fn modal_form_pair < S > ( ui : & mut Ui , state : & mut S , label_width : f32 , left : impl FnOnce ( & mut Ui , & mut S ) , right : impl FnOnce ( & mut Ui , & mut S ) ) {",
+      "identifier": "modal_form_pair",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "same_identifier_signature_change"
+    },
+    {
+      "owner": "popup/mod.rs",
+      "kind": "missing_or_changed_declaration",
+      "signature": "module | pub ( crate ) fn modal_grid_geometry ( body_width : f32 , minimum_control_width : f32 ) -> ( f32 , f32 ) {",
+      "identifier": "modal_grid_geometry",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "retired_or_renamed_contract_declaration"
+    },
+    {
+      "owner": "popup/mod.rs",
+      "kind": "missing_or_changed_declaration",
+      "signature": "module | pub ( crate ) fn modal_labeled_row < R > ( ui : & mut Ui , label : & str , control : impl FnOnce ( & mut Ui ) -> R ) -> R {",
+      "identifier": "modal_labeled_row",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "same_identifier_signature_change"
+    },
+    {
+      "owner": "popup/mod.rs",
+      "kind": "missing_or_changed_declaration",
+      "signature": "module | pub ( crate ) fn modal_labeled_row_with_width < ' a , R > ( ui : & mut Ui , label : impl Into < crate :: ui_primitives :: FormLabel < ' a > > , label_width : f32 , control : impl FnOnce ( & mut Ui ) -> R ) -> R {",
+      "identifier": "modal_labeled_row_with_width",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "retired_or_renamed_contract_declaration"
+    },
+    {
+      "owner": "popup/mod.rs",
+      "kind": "missing_or_changed_declaration",
+      "signature": "module | pub ( crate ) fn modal_list_max_height ( body : & Ui , work_area_height : f32 , preferred : f32 , has_footer : bool ) -> f32 {",
+      "identifier": "modal_list_max_height",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "retired_or_renamed_contract_declaration"
+    },
+    {
+      "owner": "popup/mod.rs",
+      "kind": "missing_or_changed_declaration",
+      "signature": "module | pub ( crate ) fn modal_master_footer_in_rect ( ui : & mut Ui , rect : Rect , actions : impl FnOnce ( & mut Ui ) ) {",
+      "identifier": "modal_master_footer_in_rect",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "same_identifier_signature_change"
+    },
+    {
+      "owner": "popup/mod.rs",
+      "kind": "missing_or_changed_declaration",
+      "signature": "module | pub ( crate ) fn modal_master_layout ( bounds : Rect , header_height : f32 , footer_height : f32 , gap : f32 ) -> ModalMasterLayout {",
+      "identifier": "modal_master_layout",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "retired_or_renamed_contract_declaration"
+    },
+    {
+      "owner": "popup/mod.rs",
+      "kind": "missing_or_changed_declaration",
+      "signature": "module | pub ( crate ) fn show_name_confirmation ( ctx : & egui :: Context , area : Rect , id : & ' static str , title : & str , label : & str , value : & mut String , hint : & str , action_label : & str , enabled : bool ) -> ConfirmDecision {",
+      "identifier": "show_name_confirmation",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "retired_or_renamed_contract_declaration"
+    },
+    {
+      "owner": "popup/mod.rs",
+      "kind": "missing_or_changed_declaration",
+      "signature": "module | pub ( crate ) fn worksheet_inline_labeled_control < R > ( line : & mut Ui , label : & str , label_width : f32 , control : impl FnOnce ( & mut Ui ) -> R ) -> R {",
+      "identifier": "worksheet_inline_labeled_control",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "same_identifier_signature_change"
+    },
+    {
+      "owner": "popup/mod.rs",
+      "kind": "missing_or_changed_declaration",
+      "signature": "struct ModalMasterLayout | pub ( crate ) footer : Rect",
+      "identifier": "ModalMasterLayout",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "retired_or_renamed_contract_declaration"
+    },
+    {
+      "owner": "scrollbar/mod.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub ( crate ) fn contact_row_viewport < R > ( ui : & mut Ui , id : & str , render : impl FnOnce ( & mut Ui ) -> R ) -> R {",
+      "identifier": "contact_row_viewport",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "scrollbar/mod.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub ( crate ) fn fixed_form_content_width ( width : f32 ) -> f32 {",
+      "identifier": "fixed_form_content_width",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "scrollbar/mod.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub ( crate ) fn fixed_form_viewport < R > ( ui : & mut Ui , id : & str , height : f32 , render : impl FnOnce ( & mut Ui ) -> R ) -> R {",
+      "identifier": "fixed_form_viewport",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "scrollbar/mod.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub ( crate ) fn single_strip_viewport < R > ( ui : & mut Ui , id : & str , render : impl FnOnce ( & mut Ui ) -> R ) -> R {",
+      "identifier": "single_strip_viewport",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "table/mod.rs",
+      "kind": "unapproved_declaration",
+      "signature": "impl < const N : usize > RegistryColumns < N > | pub ( crate ) fn with_registry_action_minimum ( mut self , button_width : f32 , count : usize ) -> Self {",
+      "identifier": "N",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "table/mod.rs",
+      "kind": "unapproved_declaration",
+      "signature": "impl RegistryInputHighlights | pub ( crate ) fn paint_registry_inputs ( self , ctx : & egui :: Context , viewport : Rect ) {",
+      "identifier": "paint_registry_inputs",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "table/mod.rs",
+      "kind": "unapproved_declaration",
+      "signature": "impl RowTone | pub ( crate ) fn in_sequence ( index : usize , count : usize , tone : impl Fn ( usize ) -> Self ) -> Self {",
+      "identifier": "in_sequence",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "table/mod.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | # [ cfg ( test ) ] pub ( crate ) fn reception_items_header ( ui : & mut Ui , remove_slot : bool ) -> Rect {",
+      "identifier": "reception_items_header",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "same_identifier_signature_change"
+    },
+    {
+      "owner": "table/mod.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | # [ derive ( Clone , Copy ) ] pub ( crate ) enum RowTone { Alternating , Interactive ( bool ) , SelectedIf ( bool ) , SelectedRun ( SelectionCaps ) }",
+      "identifier": "RowTone",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "same_identifier_signature_change"
+    },
+    {
+      "owner": "table/mod.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | # [ derive ( Clone , Copy ) ] pub ( crate ) struct SelectionCaps {",
+      "identifier": "SelectionCaps",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "table/mod.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | # [ derive ( Default ) ] pub ( crate ) struct RegistryInputHighlights {",
+      "identifier": "RegistryInputHighlights",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "table/mod.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub ( crate ) const fn registry_summary_footer_height ( ) -> f32 {",
+      "identifier": "fn",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "table/mod.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub ( crate ) enum InlineHeader < ' a > { ReceptionMoney { editable : bool , rail : & ' a ReceptionInlineRail } , # [ cfg ( test ) ] ReceptionDocked { editable : bool , rail : & ' a ReceptionInlineRail } , # [ cfg ( test ) ] ReceptionVat { editable : bool , rail : Option < & ' a ReceptionInlineRail > , all : Option < & ' a mut bool > , enabled : bool } , }",
+      "identifier": "InlineHeader",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "same_identifier_signature_change"
+    },
+    {
+      "owner": "table/mod.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub ( crate ) fn freight_settings_cell < R > ( ui : & mut Ui , cell : Rect , id : impl std :: hash :: Hash , draw : impl FnOnce ( & mut Ui ) -> R ) -> R {",
+      "identifier": "freight_settings_cell",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "same_identifier_signature_change"
+    },
+    {
+      "owner": "table/mod.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub ( crate ) fn joined_choice_cell ( ui : & mut Ui , id : impl std :: hash :: Hash , cell : Rect , row_clip : Rect , choices : & [ ( & str , bool , bool ) ; 2 ] , ) -> Option < usize > {",
+      "identifier": "joined_choice_cell",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "table/mod.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub ( crate ) fn joined_choice_cell_min_width ( ui : & Ui , labels : [ & str ; 2 ] ) -> f32 {",
+      "identifier": "joined_choice_cell_min_width",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "table/mod.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub ( crate ) fn received_file_table < ' a > ( ui : & mut Ui , files : impl Iterator < Item = ( & ' a str , String ) > , enabled : bool ) -> Option < & ' a str > {",
+      "identifier": "received_file_table",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "table/mod.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub ( crate ) fn reception_charge_value ( ui : & Ui , cell : Rect , amount : Option < i64 > , review : bool ) {",
+      "identifier": "reception_charge_value",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "table/mod.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub ( crate ) fn registry_edit_cell ( ui : & mut Ui , cells : & [ Rect ] , index : usize , id : impl std :: hash :: Hash , highlights : & mut RegistryInputHighlights , draw : impl FnOnce ( & mut Ui , f32 , egui :: Margin ) -> egui :: Response ) -> egui :: Response {",
+      "identifier": "registry_edit_cell",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "same_identifier_signature_change"
+    },
+    {
+      "owner": "table/mod.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub ( crate ) fn registry_fitted_text_cell ( ui : & Ui , rect : Rect , value : & str , id : impl std :: hash :: Hash ) {",
+      "identifier": "registry_fitted_text_cell",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "table/mod.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub ( crate ) fn registry_summary_footer < const N : usize > ( ui : & mut Ui , table : Option < Rect > , labels : [ & str ; N ] , amounts : [ Option < i64 > ; N ] , ) {",
+      "identifier": "registry_summary_footer",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "table/mod.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub ( crate ) fn registry_table_framed_rows < const N : usize > ( ui : & mut Ui , id : impl std :: hash :: Hash , labels : [ & str ; N ] , columns : impl Into < RegistryColumns < N > > , reserved_rows : usize , count : usize , tone : impl Fn ( usize ) -> RowTone , draw : impl FnMut ( & mut Ui , [ Rect ; N ] , usize , Rect ) , ) -> Rect {",
+      "identifier": "registry_table_framed_rows",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "table/mod.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub ( crate ) fn registry_table_reserved_rows_with_budget < const N : usize > ( ui : & mut Ui , id : impl std :: hash :: Hash , labels : [ & str ; N ] , columns : impl Into < RegistryColumns < N > > , reserved_rows : usize , body_budget : Option < f32 > , count : usize , reveal : Option < usize > , tone : impl Fn ( usize ) -> RowTone , draw : impl FnMut ( & mut Ui , [ Rect ; N ] , usize , Rect ) , ) -> Rect {",
+      "identifier": "registry_table_reserved_rows_with_budget",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "table/mod.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub ( crate ) fn worksheet_money_amount ( ui : & Ui , rect : Rect , value : Option < i64 > , state : theme :: TextState ) {",
+      "identifier": "worksheet_money_amount",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "table/mod.rs",
+      "kind": "unapproved_declaration",
+      "signature": "struct ReceptionItemRowLayout | pub ( crate ) charge : Option < Rect >",
+      "identifier": "ReceptionItemRowLayout",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "table/mod.rs",
+      "kind": "unapproved_declaration",
+      "signature": "struct TableScrollOutput < R > | pub ( crate ) geometry : TableBody",
+      "identifier": "TableScrollOutput",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "same_identifier_signature_change"
+    },
+    {
+      "owner": "table/mod.rs",
+      "kind": "missing_or_changed_declaration",
+      "signature": "module | # [ derive ( Clone , Copy ) ] pub ( crate ) enum RowTone { Alternating , Interactive ( bool ) , SelectedIf ( bool ) }",
+      "identifier": "RowTone",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "same_identifier_signature_change"
+    },
+    {
+      "owner": "table/mod.rs",
+      "kind": "missing_or_changed_declaration",
+      "signature": "module | pub ( crate ) enum InlineHeader < ' a > { ReceptionDocked { editable : bool , rail : & ' a ReceptionInlineRail } , ReceptionVat { editable : bool , rail : Option < & ' a ReceptionInlineRail > , all : Option < & ' a mut bool > , enabled : bool } , }",
+      "identifier": "InlineHeader",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "same_identifier_signature_change"
+    },
+    {
+      "owner": "table/mod.rs",
+      "kind": "missing_or_changed_declaration",
+      "signature": "module | pub ( crate ) fn freight_settings_cell < R > ( ui : & mut Ui , cell : Rect , id : impl std :: hash :: Hash , has_rule : bool , draw : impl FnOnce ( & mut Ui ) -> R ) -> R {",
+      "identifier": "freight_settings_cell",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "same_identifier_signature_change"
+    },
+    {
+      "owner": "table/mod.rs",
+      "kind": "missing_or_changed_declaration",
+      "signature": "module | pub ( crate ) fn reception_items_header ( ui : & mut Ui , remove_slot : bool ) -> Rect {",
+      "identifier": "reception_items_header",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "same_identifier_signature_change"
+    },
+    {
+      "owner": "table/mod.rs",
+      "kind": "missing_or_changed_declaration",
+      "signature": "module | pub ( crate ) fn registry_edit_cell < R > ( ui : & mut Ui , cell : Rect , id : impl std :: hash :: Hash , draw : impl FnOnce ( & mut Ui , f32 ) -> R ) -> R {",
+      "identifier": "registry_edit_cell",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "same_identifier_signature_change"
+    },
+    {
+      "owner": "table/mod.rs",
+      "kind": "missing_or_changed_declaration",
+      "signature": "module | pub ( crate ) fn sender_location_owner_status ( ui : & Ui , left : Rect , width : f32 , status : & str , id : impl std :: hash :: Hash ) {",
+      "identifier": "sender_location_owner_status",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "retired_or_renamed_contract_declaration"
+    },
+    {
+      "owner": "table/mod.rs",
+      "kind": "missing_or_changed_declaration",
+      "signature": "struct TableScrollOutput | pub ( crate ) geometry : TableBody",
+      "identifier": "TableScrollOutput",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "same_identifier_signature_change"
+    },
+    {
+      "owner": "theme.rs",
+      "kind": "unapproved_declaration",
+      "signature": "impl ReviewTone | pub ( crate ) const fn review_card_palette ( self ) -> ( Color32 , Color32 , Color32 , Color32 ) {",
+      "identifier": "fn",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "theme.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | # [ derive ( Clone , Copy ) ] pub ( crate ) enum TableRule { Row , Column }",
+      "identifier": "TableRule",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "theme.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | # [ derive ( Clone , Copy ) ] pub enum ButtonRole { Primary , Progression , Standard , TableSecondary , Emphasized , Quiet , # [ cfg ( test ) ] Ghost , Danger , Navigation , ActiveNavigation , ManagementTab , ActiveManagementTab , ActivePageTab , KakaoControl , ActiveKakaoControl , }",
+      "identifier": "ButtonRole",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "same_identifier_signature_change"
+    },
+    {
+      "owner": "theme.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub ( crate ) const JOINED_SELECTOR_OUTER_HEIGHT : f32 =",
+      "identifier": "JOINED_SELECTOR_OUTER_HEIGHT",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "theme.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub ( crate ) const MAIN_NAVIGATION_STRIP_HEIGHT : f32 =",
+      "identifier": "MAIN_NAVIGATION_STRIP_HEIGHT",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "theme.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub ( crate ) const NAVIGATION_STRIP_INSET : i8 =",
+      "identifier": "NAVIGATION_STRIP_INSET",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "theme.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub ( crate ) const fn interview_question_fill ( current : bool ) -> Color32 {",
+      "identifier": "fn",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "theme.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub ( crate ) const fn management_table_row_fill ( index : usize ) -> Color32 {",
+      "identifier": "fn",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "theme.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub ( crate ) const fn review_address_candidate_surface ( ) -> SurfacePalette {",
+      "identifier": "fn",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "theme.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub ( crate ) const fn review_address_status_surface ( ) -> SurfacePalette {",
+      "identifier": "fn",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "theme.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub ( crate ) const fn review_address_support_ink ( ) -> Color32 {",
+      "identifier": "fn",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "theme.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub ( crate ) const fn shortcut_keycap_bevel_inks ( ) -> ( Color32 , Color32 ) {",
+      "identifier": "fn",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "theme.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub ( crate ) const fn workflow_card_palette ( selected : bool , preview : bool ) -> SurfacePalette {",
+      "identifier": "fn",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "theme.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub ( crate ) fn paint_management_table_rule ( painter : & egui :: Painter , rect : egui :: Rect , rule : TableRule ) {",
+      "identifier": "paint_management_table_rule",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "theme.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub ( crate ) fn reception_delivery_tabs_compact_width ( ) -> f32 {",
+      "identifier": "reception_delivery_tabs_compact_width",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "theme.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub ( crate ) fn workspace_shell_margin ( ) -> egui :: Margin {",
+      "identifier": "workspace_shell_margin",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "theme.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub const INPUT_HIGHLIGHT_STROKE_WIDTH : f32 =",
+      "identifier": "INPUT_HIGHLIGHT_STROKE_WIDTH",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "theme.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub const MANAGEMENT_AUXILIARY_BODY_GAP : f32 =",
+      "identifier": "MANAGEMENT_AUXILIARY_BODY_GAP",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "theme.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub const MANAGEMENT_HEADER_CONTENT_GAP : f32 =",
+      "identifier": "MANAGEMENT_HEADER_CONTENT_GAP",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "theme.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub const MANAGEMENT_TITLE_TAB_GAP : f32 =",
+      "identifier": "MANAGEMENT_TITLE_TAB_GAP",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "theme.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub const MANAGEMENT_TITLE_TOP_INSET : f32 =",
+      "identifier": "MANAGEMENT_TITLE_TOP_INSET",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "theme.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub const PRODUCT_PICKER_DIALOG_WIDTH : f32 =",
+      "identifier": "PRODUCT_PICKER_DIALOG_WIDTH",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "theme.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub const PRODUCT_PICKER_LINK_WIDTH : f32 =",
+      "identifier": "PRODUCT_PICKER_LINK_WIDTH",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "theme.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub const PRODUCT_PICKER_MIN_TEXT_WIDTH : f32 =",
+      "identifier": "PRODUCT_PICKER_MIN_TEXT_WIDTH",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "theme.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub const PRODUCT_TABLE_CHANNEL_WIDTH : f32 =",
+      "identifier": "PRODUCT_TABLE_CHANNEL_WIDTH",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "theme.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub const PRODUCT_TABLE_DISPATCH_WIDTH : f32 =",
+      "identifier": "PRODUCT_TABLE_DISPATCH_WIDTH",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "theme.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub const RECEPTION_VAT_MODAL_WIDTH : f32 =",
+      "identifier": "RECEPTION_VAT_MODAL_WIDTH",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "theme.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub const RECEPTION_VAT_MONEY_WIDTH : f32 =",
+      "identifier": "RECEPTION_VAT_MONEY_WIDTH",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "theme.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub const RECEPTION_VAT_QUANTITY_WIDTH : f32 =",
+      "identifier": "RECEPTION_VAT_QUANTITY_WIDTH",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "theme.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub const RECEPTION_VAT_TABLE_MIN_WIDTH : f32 =",
+      "identifier": "RECEPTION_VAT_TABLE_MIN_WIDTH",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "theme.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub const SETTINGS_ACCOUNT_ACTION_BUTTON_WIDTH : f32 =",
+      "identifier": "SETTINGS_ACCOUNT_ACTION_BUTTON_WIDTH",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "theme.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub const SETTINGS_ACCOUNT_ACTION_COLUMN_WIDTH : f32 =",
+      "identifier": "SETTINGS_ACCOUNT_ACTION_COLUMN_WIDTH",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "theme.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub const SETTINGS_BUSINESS_COLUMNS : [ f32 ; 3 ] =",
+      "identifier": "SETTINGS_BUSINESS_COLUMNS",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "theme.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub const SETTINGS_BUSINESS_IDENTITY_FIELD_WIDTH : f32 =",
+      "identifier": "SETTINGS_BUSINESS_IDENTITY_FIELD_WIDTH",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "theme.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub const SETTINGS_CARD_STACK_GAP : f32 =",
+      "identifier": "SETTINGS_CARD_STACK_GAP",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "theme.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub const SETTINGS_CHANNEL_COLUMNS : [ f32 ; 4 ] =",
+      "identifier": "SETTINGS_CHANNEL_COLUMNS",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "theme.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub const SETTINGS_CLIENT_NAME_FIELD_WIDTH : f32 =",
+      "identifier": "SETTINGS_CLIENT_NAME_FIELD_WIDTH",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "theme.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub const SETTINGS_CLIENT_TAG_INPUT_WIDTH : f32 =",
+      "identifier": "SETTINGS_CLIENT_TAG_INPUT_WIDTH",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "theme.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub const SETTINGS_DISPATCH_ACTION_BUTTON_WIDTH : f32 =",
+      "identifier": "SETTINGS_DISPATCH_ACTION_BUTTON_WIDTH",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "theme.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub const SETTINGS_DISPATCH_ADDRESS_SEARCH_WIDTH : f32 =",
+      "identifier": "SETTINGS_DISPATCH_ADDRESS_SEARCH_WIDTH",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "theme.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub const SETTINGS_DISPATCH_COLUMNS : [ f32 ; 4 ] =",
+      "identifier": "SETTINGS_DISPATCH_COLUMNS",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "theme.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub const SETTINGS_FOOTER_GAP : f32 =",
+      "identifier": "SETTINGS_FOOTER_GAP",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "theme.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub const SETTINGS_FORM_MAX_WIDTH : f32 =",
+      "identifier": "SETTINGS_FORM_MAX_WIDTH",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "theme.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub const SETTINGS_PRICE_TIER_NAME_WIDTH : f32 =",
+      "identifier": "SETTINGS_PRICE_TIER_NAME_WIDTH",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "theme.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub const SETTINGS_REGISTRY_MAX_WIDTH : f32 =",
+      "identifier": "SETTINGS_REGISTRY_MAX_WIDTH",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "theme.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub const SETTINGS_SENDER_COLUMNS : [ f32 ; 4 ] =",
+      "identifier": "SETTINGS_SENDER_COLUMNS",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "theme.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub const SETTLEMENT_ORDER_COL_WIDTHS : [ f32 ; 9 ] =",
+      "identifier": "SETTLEMENT_ORDER_COL_WIDTHS",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "same_identifier_signature_change"
+    },
+    {
+      "owner": "theme.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub const WORKFLOW_MENU_WIDTH : f32 =",
+      "identifier": "WORKFLOW_MENU_WIDTH",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "theme.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub const WORKFLOW_SUMMARY_AMOUNT_BASELINE : f32 =",
+      "identifier": "WORKFLOW_SUMMARY_AMOUNT_BASELINE",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "theme.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub const WORKFLOW_SUMMARY_HEIGHT : f32 =",
+      "identifier": "WORKFLOW_SUMMARY_HEIGHT",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "theme.rs",
+      "kind": "missing_or_changed_declaration",
+      "signature": "module | # [ derive ( Clone , Copy ) ] pub enum ButtonRole { Primary , Standard , TableSecondary , Emphasized , Quiet , # [ cfg ( test ) ] Ghost , Danger , Navigation , ActiveNavigation , ManagementTab , ActiveManagementTab , KakaoControl , ActiveKakaoControl , }",
+      "identifier": "ButtonRole",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "same_identifier_signature_change"
+    },
+    {
+      "owner": "theme.rs",
+      "kind": "missing_or_changed_declaration",
+      "signature": "module | pub const MODAL_FORM_LABEL_WIDTH : f32 =",
+      "identifier": "MODAL_FORM_LABEL_WIDTH",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "retired_or_renamed_contract_declaration"
+    },
+    {
+      "owner": "theme.rs",
+      "kind": "missing_or_changed_declaration",
+      "signature": "module | pub const MODAL_FORM_WIDE_LABEL_WIDTH : f32 =",
+      "identifier": "MODAL_FORM_WIDE_LABEL_WIDTH",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "retired_or_renamed_contract_declaration"
+    },
+    {
+      "owner": "theme.rs",
+      "kind": "missing_or_changed_declaration",
+      "signature": "module | pub const RECEPTION_VAT_LIST_SCREEN_RESERVE : f32 =",
+      "identifier": "RECEPTION_VAT_LIST_SCREEN_RESERVE",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "retired_or_renamed_contract_declaration"
+    },
+    {
+      "owner": "theme.rs",
+      "kind": "missing_or_changed_declaration",
+      "signature": "module | pub const RECEPTION_VAT_LIST_VISIBLE_ROWS : usize =",
+      "identifier": "RECEPTION_VAT_LIST_VISIBLE_ROWS",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "retired_or_renamed_contract_declaration"
+    },
+    {
+      "owner": "theme.rs",
+      "kind": "missing_or_changed_declaration",
+      "signature": "module | pub const RECIPIENT_MOBILE_LABEL_WIDTH : f32 =",
+      "identifier": "RECIPIENT_MOBILE_LABEL_WIDTH",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "retired_or_renamed_contract_declaration"
+    },
+    {
+      "owner": "theme.rs",
+      "kind": "missing_or_changed_declaration",
+      "signature": "module | pub const RECIPIENT_PHONE_LABEL_WIDTH : f32 =",
+      "identifier": "RECIPIENT_PHONE_LABEL_WIDTH",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "retired_or_renamed_contract_declaration"
+    },
+    {
+      "owner": "theme.rs",
+      "kind": "missing_or_changed_declaration",
+      "signature": "module | pub const SETTINGS_ACCOUNT_DELETE_WIDTH : f32 =",
+      "identifier": "SETTINGS_ACCOUNT_DELETE_WIDTH",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "retired_or_renamed_contract_declaration"
+    },
+    {
+      "owner": "theme.rs",
+      "kind": "missing_or_changed_declaration",
+      "signature": "module | pub const SETTINGS_ACCOUNT_LIST_MAX_HEIGHT : f32 =",
+      "identifier": "SETTINGS_ACCOUNT_LIST_MAX_HEIGHT",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "retired_or_renamed_contract_declaration"
+    },
+    {
+      "owner": "theme.rs",
+      "kind": "missing_or_changed_declaration",
+      "signature": "module | pub const SETTINGS_ACCOUNT_LIST_MIN_HEIGHT : f32 =",
+      "identifier": "SETTINGS_ACCOUNT_LIST_MIN_HEIGHT",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "retired_or_renamed_contract_declaration"
+    },
+    {
+      "owner": "theme.rs",
+      "kind": "missing_or_changed_declaration",
+      "signature": "module | pub const SETTINGS_ACCOUNT_PANEL_FIXED_HEIGHT : f32 =",
+      "identifier": "SETTINGS_ACCOUNT_PANEL_FIXED_HEIGHT",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "retired_or_renamed_contract_declaration"
+    },
+    {
+      "owner": "theme.rs",
+      "kind": "missing_or_changed_declaration",
+      "signature": "module | pub const SETTINGS_ACCOUNT_ROW_MIN_WIDTH : f32 =",
+      "identifier": "SETTINGS_ACCOUNT_ROW_MIN_WIDTH",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "retired_or_renamed_contract_declaration"
+    },
+    {
+      "owner": "theme.rs",
+      "kind": "missing_or_changed_declaration",
+      "signature": "module | pub const SETTINGS_ACCOUNT_STACKED_EXTRA_HEIGHT : f32 =",
+      "identifier": "SETTINGS_ACCOUNT_STACKED_EXTRA_HEIGHT",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "retired_or_renamed_contract_declaration"
+    },
+    {
+      "owner": "theme.rs",
+      "kind": "missing_or_changed_declaration",
+      "signature": "module | pub const SETTINGS_BASIC_LEFT_PANE_WIDTH : f32 =",
+      "identifier": "SETTINGS_BASIC_LEFT_PANE_WIDTH",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "retired_or_renamed_contract_declaration"
+    },
+    {
+      "owner": "theme.rs",
+      "kind": "missing_or_changed_declaration",
+      "signature": "module | pub const SETTINGS_BASIC_SAVE_RESERVE : f32 =",
+      "identifier": "SETTINGS_BASIC_SAVE_RESERVE",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "retired_or_renamed_contract_declaration"
+    },
+    {
+      "owner": "theme.rs",
+      "kind": "missing_or_changed_declaration",
+      "signature": "module | pub const SETTINGS_BASIC_SPLIT_MIN_WIDTH : f32 =",
+      "identifier": "SETTINGS_BASIC_SPLIT_MIN_WIDTH",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "retired_or_renamed_contract_declaration"
+    },
+    {
+      "owner": "theme.rs",
+      "kind": "missing_or_changed_declaration",
+      "signature": "module | pub const SETTINGS_SENDER_ADDRESS_WIDTH : f32 =",
+      "identifier": "SETTINGS_SENDER_ADDRESS_WIDTH",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "retired_or_renamed_contract_declaration"
+    },
+    {
+      "owner": "theme.rs",
+      "kind": "missing_or_changed_declaration",
+      "signature": "module | pub const SETTINGS_SENDER_PHONE_WIDTH : f32 =",
+      "identifier": "SETTINGS_SENDER_PHONE_WIDTH",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "retired_or_renamed_contract_declaration"
+    },
+    {
+      "owner": "theme.rs",
+      "kind": "missing_or_changed_declaration",
+      "signature": "module | pub const SETTLEMENT_DATE_FIELD_WIDTH : f32 =",
+      "identifier": "SETTLEMENT_DATE_FIELD_WIDTH",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "retired_or_renamed_contract_declaration"
+    },
+    {
+      "owner": "theme.rs",
+      "kind": "missing_or_changed_declaration",
+      "signature": "module | pub const SETTLEMENT_ORDER_COL_WIDTHS : [ f32 ; 8 ] =",
+      "identifier": "SETTLEMENT_ORDER_COL_WIDTHS",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "same_identifier_signature_change"
+    },
+    {
+      "owner": "theme.rs",
+      "kind": "missing_or_changed_declaration",
+      "signature": "module | pub const WORKFLOW_MANAGE_WIDTH : f32 =",
+      "identifier": "WORKFLOW_MANAGE_WIDTH",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "retired_or_renamed_contract_declaration"
+    },
+    {
+      "owner": "theme.rs",
+      "kind": "missing_or_changed_declaration",
+      "signature": "module | pub const WORKFLOW_SELECTED_STRIPE : f32 =",
+      "identifier": "WORKFLOW_SELECTED_STRIPE",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "retired_or_renamed_contract_declaration"
+    },
+    {
+      "owner": "theme.rs",
+      "kind": "missing_or_changed_declaration",
+      "signature": "module | pub const WORKFLOW_SHIPPING_WIDTH : f32 =",
+      "identifier": "WORKFLOW_SHIPPING_WIDTH",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "retired_or_renamed_contract_declaration"
+    },
+    {
+      "owner": "theme.rs",
+      "kind": "missing_or_changed_declaration",
+      "signature": "module | pub const WORKFLOW_SUMMARY_BOTTOM_INSET : f32 =",
+      "identifier": "WORKFLOW_SUMMARY_BOTTOM_INSET",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "retired_or_renamed_contract_declaration"
+    },
+    {
+      "owner": "theme.rs",
+      "kind": "missing_or_changed_declaration",
+      "signature": "module | pub const WORKFLOW_TRASH_WIDTH : f32 =",
+      "identifier": "WORKFLOW_TRASH_WIDTH",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "retired_or_renamed_contract_declaration"
+    },
+    {
+      "owner": "theme.rs",
+      "kind": "missing_or_changed_declaration",
+      "signature": "module | pub const WORKFLOW_UNDO_WIDTH : f32 =",
+      "identifier": "WORKFLOW_UNDO_WIDTH",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "retired_or_renamed_contract_declaration"
+    },
+    {
+      "owner": "typography.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | # [ derive ( Clone , Copy , Debug , Eq , PartialEq ) ] pub enum DataValueContext { Table , Control , Form , Reception , CompactCard , Summary , # [ cfg ( test ) ] CompactCaption , ReceptionTotal }",
+      "identifier": "DataValueContext",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "same_identifier_signature_change"
+    },
+    {
+      "owner": "typography.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub ( crate ) const FONT_CONTROL : f32 =",
+      "identifier": "FONT_CONTROL",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "typography.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub ( crate ) const FONT_DATE_TOOL_GLYPH : f32 =",
+      "identifier": "FONT_DATE_TOOL_GLYPH",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "typography.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub ( crate ) const FONT_JOINED_SELECTOR : f32 =",
+      "identifier": "FONT_JOINED_SELECTOR",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "typography.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub ( crate ) fn calendar_selector_label ( text : & str , ink : Color32 , bold : bool ) -> RichText {",
+      "identifier": "calendar_selector_label",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "typography.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub ( crate ) fn date_control_font ( ) -> FontId {",
+      "identifier": "date_control_font",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "typography.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub ( crate ) fn dialog_body ( text : & str ) -> RichText {",
+      "identifier": "dialog_body",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "typography.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub ( crate ) fn field_label_galley_at ( ctx : & egui :: Context , text : & str ) -> std :: sync :: Arc < egui :: Galley > {",
+      "identifier": "field_label_galley_at",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "typography.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub ( crate ) fn form_control_label ( text : & str ) -> RichText {",
+      "identifier": "form_control_label",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "typography.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub ( crate ) fn input_control_font ( ) -> FontId {",
+      "identifier": "input_control_font",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "typography.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub ( crate ) fn interview_heading ( text : & str ) -> RichText {",
+      "identifier": "interview_heading",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "typography.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub ( crate ) fn interview_hint ( text : & str ) -> RichText {",
+      "identifier": "interview_hint",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "typography.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub ( crate ) fn joined_selector_label ( text : & str , ink : Color32 ) -> RichText {",
+      "identifier": "joined_selector_label",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "typography.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub ( crate ) fn management_date_text_margin ( ctx : & egui :: Context ) -> egui :: Margin {",
+      "identifier": "management_date_text_margin",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "same_identifier_signature_change"
+    },
+    {
+      "owner": "typography.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub ( crate ) fn management_question_text_galley ( ui : & egui :: Ui , text : & str , color : Color32 ) -> std :: sync :: Arc < egui :: Galley > {",
+      "identifier": "management_question_text_galley",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "typography.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub ( crate ) fn registry_input_galley ( ui : & egui :: Ui , text : & dyn egui :: TextBuffer , _wrap_width : f32 ) -> std :: sync :: Arc < egui :: Galley > {",
+      "identifier": "registry_input_galley",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "typography.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub ( crate ) fn registry_input_text_margin ( leading : i8 , trailing : i8 ) -> egui :: Margin {",
+      "identifier": "registry_input_text_margin",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "typography.rs",
+      "kind": "missing_or_changed_declaration",
+      "signature": "module | # [ derive ( Clone , Copy , Debug , Eq , PartialEq ) ] pub enum DataValueContext { Table , Form , Reception , CompactCard , Summary , # [ cfg ( test ) ] CompactCaption , ReceptionTotal }",
+      "identifier": "DataValueContext",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "same_identifier_signature_change"
+    },
+    {
+      "owner": "typography.rs",
+      "kind": "missing_or_changed_declaration",
+      "signature": "module | pub const FONT_PRIMARY_ACTION : f32 =",
+      "identifier": "FONT_PRIMARY_ACTION",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "retired_or_renamed_contract_declaration"
+    },
+    {
+      "owner": "typography.rs",
+      "kind": "missing_or_changed_declaration",
+      "signature": "module | pub const FONT_STANDARD_ACTION : f32 =",
+      "identifier": "FONT_STANDARD_ACTION",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "retired_or_renamed_contract_declaration"
+    },
+    {
+      "owner": "typography.rs",
+      "kind": "missing_or_changed_declaration",
+      "signature": "module | pub const MANAGEMENT_DROPDOWN_TEXT_OPTICAL_Y : f32 =",
+      "identifier": "MANAGEMENT_DROPDOWN_TEXT_OPTICAL_Y",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "retired_or_renamed_contract_declaration"
+    },
+    {
+      "owner": "typography.rs",
+      "kind": "missing_or_changed_declaration",
+      "signature": "module | pub fn management_date_text_margin ( ) -> egui :: Margin {",
+      "identifier": "management_date_text_margin",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "same_identifier_signature_change"
+    },
+    {
+      "owner": "ui_layout.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | # [ derive ( Clone , Copy ) ] pub ( crate ) enum TagBlockLayout { Standard , Compact }",
+      "identifier": "TagBlockLayout",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "ui_layout.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub ( crate ) fn interview_multiselect_footer ( ui : & mut Ui , id : & str , complete : & mut bool , ready : bool ) {",
+      "identifier": "interview_multiselect_footer",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "ui_layout.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub ( crate ) fn management_scroll_page < R > ( ui : & mut Ui , id : impl std :: hash :: Hash , body : impl FnOnce ( & mut Ui ) -> R ) -> R {",
+      "identifier": "management_scroll_page",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "ui_layout.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub ( crate ) fn paint_navigation_artwork ( ui : & Ui , mark : ( egui :: TextureId , Rect ) , wordmark : ( egui :: TextureId , Rect ) , mark_uv_left : f32 , ) {",
+      "identifier": "paint_navigation_artwork",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "ui_layout.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub ( crate ) fn search_detail_form ( ui : & mut Ui , postcode : & str , base : & str , building : & str , error : Option < & str > , detail : & mut String , detail_id : egui :: Id , editable : bool , ime_guard : bool , required : bool , button_width : f32 ) -> ( bool , egui :: Response ) {",
+      "identifier": "search_detail_form",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "same_identifier_signature_change"
+    },
+    {
+      "owner": "ui_layout.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub ( crate ) fn search_result_row ( ui : & mut Ui , postcode : & str , building : & str , similar : bool , lines : & [ SearchResultLine < ' _ > ] , enabled : bool , first : bool ) -> Vec < egui :: Response > {",
+      "identifier": "search_result_row",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "same_identifier_signature_change"
+    },
+    {
+      "owner": "ui_layout.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub ( crate ) fn tag_block_editor ( ui : & mut Ui , tags : & [ String ] , input : & mut String , hint : & str , layout : TagBlockLayout ) -> TagBlockEdit {",
+      "identifier": "tag_block_editor",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "same_identifier_signature_change"
+    },
+    {
+      "owner": "ui_layout.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub ( crate ) struct SearchResultLine < ' a > {",
+      "identifier": "SearchResultLine",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "ui_layout.rs",
+      "kind": "unapproved_declaration",
+      "signature": "struct SearchResultLine < ' a > | pub ( crate ) address : & ' a str",
+      "identifier": "SearchResultLine",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "ui_layout.rs",
+      "kind": "unapproved_declaration",
+      "signature": "struct SearchResultLine < ' a > | pub ( crate ) caption : & ' a str",
+      "identifier": "SearchResultLine",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "ui_layout.rs",
+      "kind": "unapproved_declaration",
+      "signature": "struct SearchResultLine < ' a > | pub ( crate ) id : egui :: Id",
+      "identifier": "SearchResultLine",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "ui_layout.rs",
+      "kind": "unapproved_declaration",
+      "signature": "struct SearchResultLine < ' a > | pub ( crate ) primary : bool",
+      "identifier": "SearchResultLine",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "ui_layout.rs",
+      "kind": "unapproved_declaration",
+      "signature": "struct SearchResultLine < ' a > | pub ( crate ) selected : bool",
+      "identifier": "SearchResultLine",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "ui_layout.rs",
+      "kind": "missing_or_changed_declaration",
+      "signature": "module | pub ( crate ) fn fixed_result_viewport_with_stable_rail < R > ( ui : & mut Ui , id : & str , height : f32 , render : impl FnOnce ( & mut Ui , f32 ) -> R ) -> ( Rect , R ) {",
+      "identifier": "fixed_result_viewport_with_stable_rail",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "retired_or_renamed_contract_declaration"
+    },
+    {
+      "owner": "ui_layout.rs",
+      "kind": "missing_or_changed_declaration",
+      "signature": "module | pub ( crate ) fn management_save_page ( ui : & mut Ui , id : impl std :: hash :: Hash , has_save : bool , body : impl FnOnce ( & mut Ui ) -> bool ) -> bool {",
+      "identifier": "management_save_page",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "retired_or_renamed_contract_declaration"
+    },
+    {
+      "owner": "ui_layout.rs",
+      "kind": "missing_or_changed_declaration",
+      "signature": "module | pub ( crate ) fn search_detail_form ( ui : & mut Ui , postcode : & str , base : & str , building : & str , detail : & mut String , detail_id : egui :: Id , editable : bool , ime_guard : bool , required : bool , button_width : f32 ) -> ( bool , egui :: Response ) {",
+      "identifier": "search_detail_form",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "same_identifier_signature_change"
+    },
+    {
+      "owner": "ui_layout.rs",
+      "kind": "missing_or_changed_declaration",
+      "signature": "module | pub ( crate ) fn search_result_row ( ui : & mut Ui , postcode : & str , building : & str , similar : bool , lines : & [ SearchResultLine < ' _ > ] , enabled : bool , first : bool ) - > Vec < egui :: Response > {",
+      "identifier": "search_result_row",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "same_identifier_signature_change"
+    },
+    {
+      "owner": "ui_layout.rs",
+      "kind": "missing_or_changed_declaration",
+      "signature": "module | pub ( crate ) fn tag_block_editor ( ui : & mut Ui , tags : & [ String ] , input : & mut String , hint : & str ) -> TagBlockEdit {",
+      "identifier": "tag_block_editor",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "same_identifier_signature_change"
+    },
+    {
+      "owner": "ui_layout/geometry.rs",
+      "kind": "foundational_visibility",
+      "signature": "unapproved public API or visibility; update the owner contract explicitly",
+      "identifier": null,
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "foundation_visibility_requires_explicit_review"
+    },
+    {
+      "owner": "ui_layout/pixel_paint.rs",
+      "kind": "foundational_visibility",
+      "signature": "unapproved public API or visibility; update the owner contract explicitly",
+      "identifier": null,
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "foundation_visibility_requires_explicit_review"
+    },
+    {
+      "owner": "ui_primitives.rs",
+      "kind": "unapproved_declaration",
+      "signature": "impl < ' a > FormLabel < ' a > | pub ( crate ) fn caption ( self ) -> & ' a str {",
+      "identifier": "caption",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "ui_primitives.rs",
+      "kind": "unapproved_declaration",
+      "signature": "impl < ' a > FormLabel < ' a > | pub ( crate ) fn has_required_gutter ( self ) -> bool {",
+      "identifier": "has_required_gutter",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "ui_primitives.rs",
+      "kind": "unapproved_declaration",
+      "signature": "impl < ' a > FormLabel < ' a > | pub ( crate ) fn with_required_hint ( mut self , hint : & ' a str ) -> Self {",
+      "identifier": "with_required_hint",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "ui_primitives.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub ( crate ) fn joined_selector_surface < R > ( ui : & mut Ui , id_salt : impl std :: hash :: Hash , width : f32 , add_segments : impl FnOnce ( & mut Ui , Rect ) -> R ) -> ( Rect , R ) {",
+      "identifier": "joined_selector_surface",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "ui_primitives.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub ( crate ) fn section_divider_geometry ( ui : & mut Ui ) -> ( Rect , Rect ) {",
+      "identifier": "section_divider_geometry",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    },
+    {
+      "owner": "ui_primitives.rs",
+      "kind": "unapproved_declaration",
+      "signature": "module | pub ( crate ) fn settings_card_title ( ui : & mut Ui , title : & str , count : Option < usize > ) {",
+      "identifier": "settings_card_title",
+      "status": "unchanged_from_0540560_pending_semantic_review",
+      "candidate": "new_or_unrecorded_public_declaration"
+    }
+  ]
+}

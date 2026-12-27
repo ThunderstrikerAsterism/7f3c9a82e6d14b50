@@ -171,10 +171,10 @@ impl ItemEditor{
         crate::popup::measured_form_grid(ui,label_width,60.0,|ui|{
         crate::popup::modal_form_row_spacing(ui);
         crate::popup::modal_labeled_row(ui,"상품명",|row|{
-            row.label(typography::subsection_heading(name));
+            row.add(crate::ui_primitives::truncated_label(typography::form_control_label(name).strong()));
         });
         crate::popup::modal_labeled_row(ui,"카테고리",|row|{
-            row.label(typography::body(category));
+            crate::ui_primitives::form_value(row,category);
         });
         crate::popup::modal_labeled_row(ui,"가격",|row|{
             row.label(typography::data_value_text(

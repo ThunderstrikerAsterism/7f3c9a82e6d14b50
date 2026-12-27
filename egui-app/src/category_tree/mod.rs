@@ -310,14 +310,14 @@ fn tree_row(ui:&mut Ui,item:CategoryTreeRow<'_>,product:bool,enabled:bool,dragga
     if name_end>name_x{
         painter.with_shared_clip(Rect::from_min_max(egui::pos2(name_x,rect.top()),
             egui::pos2(name_end,rect.bottom()))).galley(
-            egui::pos2(name_x,rect.center().y-name_galley.mesh_bounds.center().y),
+            egui::pos2(name_x,rect.top()+typography::control_text_baseline_y(ui,rect.height(),&name_galley)),
             name_galley,theme::text_ink(theme::TextRole::Value,theme::TextState::Normal));
     }
     let summary_x=(name_end+CATALOG_TREE_GAP).min(right);
     if !item.summary.is_empty()&&right>summary_x{
         painter.with_shared_clip(Rect::from_min_max(egui::pos2(summary_x,rect.top()),
             egui::pos2(right,rect.bottom()))).galley(
-            egui::pos2(summary_x,rect.center().y-summary_galley.mesh_bounds.center().y),
+            egui::pos2(summary_x,rect.top()+typography::control_text_baseline_y(ui,rect.height(),&summary_galley)),
             summary_galley,theme::text_ink(theme::TextRole::Label,theme::TextState::Normal));
     }
     if summary!=item.summary{

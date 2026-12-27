@@ -1624,6 +1624,9 @@ struct BandoEgui {
     ocr_processing_preview: Option<(egui::TextureHandle,usize,usize)>,
     clipboard_cancel: Arc<AtomicBool>,
     clipboard_receiver: Option<Receiver<(OrderType, Result<ClipboardReceipt, String>)>>,
+    // Tests inject only the acquisition result, never an approved/replaced source.
+    #[cfg(test)]
+    synthetic_intake_receiver: Option<Receiver<(OrderType, Result<ClipboardReceipt, String>)>>,
     clipboard_error: Option<String>,
     ocr_review: Option<OcrReview>,
     discard_ocr_confirm: bool,
@@ -1990,6 +1993,8 @@ impl BandoEgui {
             ocr_processing_preview: None,
             clipboard_cancel: Arc::new(AtomicBool::new(false)),
             clipboard_receiver: None,
+            #[cfg(test)]
+            synthetic_intake_receiver: None,
             clipboard_error: None,
             ocr_review: None,
             discard_ocr_confirm: false,
@@ -6589,6 +6594,11 @@ fn vat_recipient_list_height(count:usize,work_area_height:f32)->f32{
         self.ocr_preview_receiver=Some(preview_rx);
         self.ocr_processing_preview=None;
         self.clipboard_receiver=Some(rx);
+        #[cfg(test)]
+        if let Some(receiver)=self.synthetic_intake_receiver.take(){
+            self.clipboard_receiver=Some(receiver);
+            return;
+        }
         ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
         let worker_context=ctx.clone();
         std::thread::spawn(move||{
@@ -6641,6 +6651,11 @@ fn vat_recipient_list_height(count:usize,work_area_height:f32)->f32{
         self.ocr_preview_receiver=Some(preview_rx);
         self.ocr_processing_preview=None;
         self.clipboard_receiver = Some(rx);
+        #[cfg(test)]
+        if let Some(receiver)=self.synthetic_intake_receiver.take(){
+            self.clipboard_receiver=Some(receiver);
+            return;
+        }
         // Clipboard image decoding and PaddleOCR never block the UI thread.
         std::thread::spawn(move || {
             let result=clipboard_intake::read_with_sequence()
@@ -11872,20 +11887,23 @@ fn vat_recipient_list_height(count:usize,work_area_height:f32)->f32{
                                             ("같은 최초 발주서의 묶음 선택",None)
                                         ]));
                                     let previous=target.clone();
-                                    crate::popup::modal_labeled_row(ui,"다시 묶을 대상",|line|{
-                                        crate::dropdown::management_dropdown_values(
-                                            line,&caption,
-                                            line.available_width().max(1.0),!applying,
-                                            !targets.iter().any(|g|g.id==target),|list|{
-                                                crate::dropdown::management_dropdown_option(
-                                                    list,&mut target,String::new(),"대상 선택");
-                                                for other in &targets{
-                                                    crate::dropdown::management_dropdown_option_values(
-                                                        list,&mut target,other.id.clone(),
-                                                        &other.management_target_label()
-                                                    );
-                                                }
-                                            })
+                                    let preferred=crate::popup::measured_form_label_width(ui.ctx(),["다시 묶을 대상"],false);
+                                    crate::popup::measured_form_grid(ui,preferred,60.0,|ui|{
+                                        crate::popup::modal_grid_row(ui,"다시 묶을 대상",|line|{
+                                            crate::dropdown::management_dropdown_values(
+                                                line,&caption,
+                                                line.available_width().max(1.0),!applying,
+                                                !targets.iter().any(|g|g.id==target),|list|{
+                                                    crate::dropdown::management_dropdown_option(
+                                                        list,&mut target,String::new(),"대상 선택");
+                                                    for other in &targets{
+                                                        crate::dropdown::management_dropdown_option_values(
+                                                            list,&mut target,other.id.clone(),
+                                                            &other.management_target_label()
+                                                        );
+                                                    }
+                                                })
+                                        });
                                     });
                                     if target!=previous{ack=false;}
                                     crate::checkbox::checkbox(

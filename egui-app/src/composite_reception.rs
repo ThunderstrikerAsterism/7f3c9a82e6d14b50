@@ -131,7 +131,7 @@ fn reception_recipient_emphasis<'a>(
         let rect=Rect::from_min_size(ui.cursor().min,Vec2::new(width,theme::INPUT_HEIGHT));
         crate::highlight::field_background(ui,rect,role,true);
     }
-    let edit=reception_recipient_text_edit(value,width,role==Some(Role::LinkedPreview),phone);
+    let edit=reception_recipient_text_edit(ui,value,width,role==Some(Role::LinkedPreview),phone);
     if let Some(role)=role{
         let ink=crate::highlight::palette(role).ink.unwrap_or(theme::text_ink(theme::TextRole::Value,theme::TextState::Normal));
         edit.frame(false).text_color(ink)
@@ -211,7 +211,7 @@ pub(crate) fn sender_fields(ui:&mut Ui,value:&mut Party,base:&mut String,parts:&
                 crate::input::reception_party_text_field(line,detail,line.available_width(),enabled&&has,false);
             });
             worksheet_labeled_grid_row(body,"적용 기준",w,|line|{
-                line.label(typography::caption(if editing{"현재 건 수정"}else{source}));
+                line.label(typography::form_control_label(if editing{"현재 건 수정"}else{source}));
                 if editable&&parcel{
                     line.with_layout(Layout::right_to_left(Align::Center),|right|{
                         crate::ui_layout::apply_spacing_role(right,crate::ui_layout::SpacingRole::Toolbar);
@@ -818,7 +818,7 @@ pub fn reception_item_origin_action_editable(ui:&mut Ui,dispatch_origin:Option<&
         };
         let read_origin=|ui:&mut Ui,label:&str,selected:bool|{
             let emphasis=crate::highlight::freight_role(false,selected&&crate::one_touch::stage(ui).freight());
-            let response=ui.label(typography::caption(label));
+            let response=crate::ui_primitives::form_value(ui,label);
             if let Some(role)=emphasis{
                 let bounds=crate::one_touch::value_rect(response.rect,ui.clip_rect());
                 crate::highlight::field_outline(ui,bounds,role);
@@ -893,14 +893,17 @@ mod delivery_layout_tests{
     }
 
     #[test]
-    fn linked_reception_item_centers_visible_text_inside_its_row_highlight(){
+    fn linked_reception_item_preserves_native_baseline_inside_its_row_highlight(){
         use crate::highlight::{FieldHighlights,Role};
         for scale in [1.0,1.25,1.5]{
             let ctx=test_context();
-            ctx.set_pixels_per_point(scale);
             let label="BD 950 / 미니형 마이크 스탠드";
             let mut row_top=0.0;
-            let output=ctx.run(RawInput{screen_rect:Some(Rect::from_min_size(egui::Pos2::ZERO,Vec2::new(1000.0,650.0))),..Default::default()},|ctx|{
+            let screen=Rect::from_min_size(egui::Pos2::ZERO,Vec2::new(1000.0,650.0));
+            let mut raw=RawInput{screen_rect:Some(screen),..Default::default()};
+            raw.viewports.get_mut(&raw.viewport_id).unwrap().native_pixels_per_point=Some(scale);
+            let _=ctx.run(raw.clone(),|ctx|{CentralPanel::default().show(ctx,|_|{});});
+            let output=ctx.run(raw.clone(),|ctx|{
                 CentralPanel::default().show(ctx,|ui|{
                     row_top=ui.cursor().top();
                     reception_item_money_row(ui,label,"2개",ReceptionLineMoney::default(),
@@ -918,9 +921,21 @@ mod delivery_layout_tests{
             let tolerance=0.5/output.pixels_per_point;
             assert!((frame.center().y-(row_top+theme::RECEPTION_ITEMS_ROW_HEIGHT/2.0)).abs()<=tolerance,
                 "outline not centered in row at {scale}: {frame:?}");
-            assert!((ink.center().y-frame.center().y).abs()<=tolerance,
-                "glyphs not centered in outline at {scale}: {ink:?} vs {frame:?}");
+            // The outline owns row-center; text owns the invariant native
+            // read/edit baseline. Compare identical linked/unlinked text.
+            assert!(screen.expand(tolerance).contains_rect(frame),"highlight exceeds the viewport at {scale}: {frame:?}");
             assert!(frame.contains_rect(ink));
+            let plain=ctx.run(raw,|ctx|{
+                CentralPanel::default().show(ctx,|ui|{
+                    reception_item_money_row(ui,label,"2\u{ac1c}",ReceptionLineMoney::default(),
+                        FieldHighlights::new([false;3],[false;3],[false;3]),false,true);
+                });
+            });
+            let linked=crate::ui_test_support::painted_labels(&output,screen);
+            let plain=crate::ui_test_support::painted_labels(&plain,screen);
+            let a=linked.iter().find(|paint|paint.text==label).unwrap();
+            let b=plain.iter().find(|paint|paint.text==label).unwrap();
+            assert!((a.baseline-b.baseline).abs()<=tolerance,"highlight moved native baseline at {scale}");
         }
     }
     #[test]

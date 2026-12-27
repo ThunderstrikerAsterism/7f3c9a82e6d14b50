@@ -298,7 +298,7 @@ impl ProductExcelUi {
                     workspace.body_region(|ui|crate::ui_layout::fixed_result_viewport(
                         ui,"product-excel-review-body",
                         crate::popup::modal_editor_body_max_height(work_area.height()),|ui|{
-                        ui.label(typography::table_cell(&self.filename));
+                        ui.label(typography::form_control_label(&self.filename));
                         ui.horizontal_wrapped(|counts|{
                             for (title,value) in [
                                 ("신규",adds),("수정",updates),("변경 없음",unchanged),
@@ -383,7 +383,7 @@ impl ProductExcelUi {
                     cancel=decision.header(confirm_title,"취소",!self.busy()
                     );
                     decision.body(|modal|{
-                        modal.label(typography::table_cell(&format!(
+                        modal.label(typography::dialog_body(&format!(
                             "신규 {entity} {adds}개, {entity} 수정 {updates}개를 반영할까요? 검토에서 제외된 행은 그대로 유지합니다."
                         )));
                     });

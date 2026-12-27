@@ -24,11 +24,9 @@ fn paint_editable_cell_text(
     let galley=ui.painter().layout_no_wrap(label.to_owned(),font,ink);
     let overflow=label!=full || text_exceeds_rect(galley.size(),clip.intersect(ui.clip_rect()));
     let mut origin=reception_item_value_origin(clip,galley.size(),right);
-    origin.y=match y_adjust{
-        Some(offset)=>origin.y+offset,
-        None if galley.mesh_bounds.is_positive()=>clip.center().y-galley.mesh_bounds.center().y,
-        None=>origin.y,
-    };
+    // The native exact-rectangle editor centers the fixed line box.
+    // The read-only view must use the same baseline, not ink bounds.
+    origin.y+=y_adjust.unwrap_or(0.0);
     ui.painter().with_shared_clip(clip).galley(origin,galley,ink);
     overflow
 }

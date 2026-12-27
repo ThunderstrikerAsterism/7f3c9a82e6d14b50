@@ -3,6 +3,15 @@
 use eframe::egui::{self,Context,Id,LayerId,Order,Response,Ui};
 use std::collections::{HashMap,HashSet};
 
+#[derive(Clone,Copy,PartialEq,Eq)]
+struct SelectionFocusOwner{
+    trigger:Id,
+    popup:Id,
+    layer:LayerId,
+    page_epoch:u64,
+    modal:Option<LayerId>,
+}
+
 #[derive(Clone,Default)]
 struct FrameScope {
     pass:u64,
@@ -14,6 +23,8 @@ struct FrameScope {
     popup_at_start:bool,
     popup_trigger:Option<(egui::Rect,Option<LayerId>)>,
     escape_claimed:bool,
+    keyboard_selection:Option<SelectionFocusOwner>,
+    selection_restore:Option<SelectionFocusOwner>,
 }
 fn with_scope<R>(ctx:&Context,f:impl FnOnce(&mut FrameScope)->R)->R{
     let pass=ctx.cumulative_pass_nr();
@@ -25,7 +36,8 @@ fn with_scope<R>(ctx:&Context,f:impl FnOnce(&mut FrameScope)->R)->R{
         });
         if state.pass!=pass{
             state=FrameScope{pass,popup_at_start,page:state.page,page_epoch:state.page_epoch,
-                popup_owners:std::mem::take(&mut state.popup_owners),..Default::default()};
+                popup_owners:std::mem::take(&mut state.popup_owners),
+                keyboard_selection:state.keyboard_selection,..Default::default()};
         }
         let out=f(&mut state);
         data.insert_temp(id,state);
@@ -49,7 +61,8 @@ pub fn begin_page(ctx:&Context,page:&'static str)->bool{
     let changed=with_scope(ctx,|s|{
         let changed=s.page.is_some_and(|old|old!=page);
         s.page=Some(page);
-        if changed{s.page_epoch=s.page_epoch.wrapping_add(1);s.popup_owners.clear();s.seen_popups.clear();s.modals.clear();}
+        if changed{s.page_epoch=s.page_epoch.wrapping_add(1);s.popup_owners.clear();s.seen_popups.clear();s.modals.clear();
+            s.keyboard_selection=None;s.selection_restore=None;}
         changed
     });
     if changed{egui::Popup::close_all(ctx);}
@@ -109,6 +122,46 @@ pub fn show_menu<R>(owner:&Response,align:Option<egui::RectAlign>,
     let popup=if let Some(align)=align{popup.align(align)}else{popup};
     popup.show(|ui|{record_popup(owner,ui);content(ui)})
 }
+/// Selection-specific keyboard cancel policy. Generic action menus and input
+/// suggestions remain unaffected. Only a live keyboard-opened selection can
+/// nominate its own trigger for end-of-pass restoration.
+pub(crate) fn show_selection_menu<R>(owner:&Response,clip:egui::Rect,
+    content:impl FnOnce(&mut Ui)->R)->Option<egui::InnerResponse<R>>{
+    let ctx=&owner.ctx;
+    let popup=egui::Popup::default_response_id(owner);
+    let was_open=egui::Popup::is_id_open(ctx,popup);
+    let live=owner.enabled()&&clip.contains_rect(owner.rect)
+        &&ctx.memory(|m|m.allows_interaction(owner.layer_id));
+    let info=SelectionFocusOwner{trigger:owner.id,popup,layer:owner.layer_id,
+        page_epoch:page_epoch(ctx),modal:response_owner(owner)};
+    let keyboard_trigger=owner.clicked()&&owner.has_focus();
+    let (keyboard_open,escape_only)=ctx.input(|i|{
+        let pointer=i.pointer.any_pressed()||i.pointer.any_released()||i.pointer.any_down();
+        (keyboard_trigger&&!pointer
+            &&(i.key_pressed(egui::Key::Enter)||i.key_pressed(egui::Key::Space)),
+         i.key_pressed(egui::Key::Escape)&&!pointer
+            &&!i.key_pressed(egui::Key::Enter)&&!i.key_pressed(egui::Key::Space)
+            &&!i.key_pressed(egui::Key::Tab))
+    });
+    let result=show_menu(owner,None,content);
+    let open=egui::Popup::is_id_open(ctx,popup);
+    with_scope(ctx,|s|{
+        if !was_open&&open&&keyboard_open&&live{
+            s.keyboard_selection=Some(info);
+        }else if s.keyboard_selection.is_some_and(|previous|previous.popup==popup){
+            if !open{
+                if live&&was_open&&s.popup_at_start&&escape_only
+                    &&s.keyboard_selection==Some(info){
+                    s.selection_restore=Some(info);
+                }
+                s.keyboard_selection=None;
+            }else if !live||s.keyboard_selection!=Some(info){
+                s.keyboard_selection=None;
+            }
+        }
+    });
+    result
+}
 /// An editable field may open its own suggestions on a text change.
 /// Keep popup lifetime, ownership and outside-click handling in this module.
 pub(crate) fn input_menu_open(ctx:&Context,id:Id)->bool{
@@ -148,6 +201,34 @@ pub fn finish_frame(ctx:&Context){
         stale
     });
     for popup in stale{egui::Popup::close_id(ctx,popup.id);}
+    // The active modal/page can change after the trigger was rendered.
+    // Restore only after all overlays have settled, without stealing focus.
+    let (candidate,keyboard)=with_scope(ctx,|s|{
+        let candidate=s.selection_restore.take().filter(|owner|
+            owner.page_epoch==s.page_epoch&&owner.modal==s.modals.last().copied()
+            &&owner_in_scope(s,owner.layer)==owner.modal);
+        (candidate,s.keyboard_selection)
+    });
+    if let Some(owner)=candidate{
+        if !egui::Popup::is_any_open(ctx){
+            ctx.memory_mut(|m|{
+                if m.focused().is_none()&&m.allows_interaction(owner.layer){
+                    m.request_focus(owner.trigger);
+                }
+            });
+        }
+    }
+    if let Some(owner)=keyboard{
+        // Drop the keyboard owner on an orphan or a focus transfer outside
+        // its own selection surface.
+        let open=egui::Popup::is_id_open(ctx,owner.popup);
+        let focused=ctx.memory(|m|m.focused());
+        let focus_is_other=focused.is_some_and(|id|id!=owner.trigger
+            &&ctx.read_response(id).is_none_or(|r|r.layer_id.id!=owner.popup));
+        if !open||focus_is_other{
+            with_scope(ctx,|s|if s.keyboard_selection==Some(owner){s.keyboard_selection=None;});
+        }
+    }
 }
 pub enum AreaRole{Backdrop{nested:bool},Preview,Notice,Help}
 pub fn area(id:Id,role:AreaRole)->egui::Area{

@@ -95,6 +95,10 @@ pub struct ClipboardMonitor {
     kind:ClipboardKind,
 }
 impl ClipboardMonitor {
+    #[cfg(test)]
+    pub(crate) fn set_synthetic_kind(&mut self,kind:ClipboardKind){
+        self.kind=kind;
+    }
     pub fn kind(&self)->ClipboardKind{
         #[cfg(windows)]
         if let Some(watcher)=self.watcher.as_ref(){

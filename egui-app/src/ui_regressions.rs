@@ -677,7 +677,7 @@ mod common_action_tooltip_tests{
         let roles:[(&str,fn(&str)->egui::RichText);4]=[
             ("modal title",typography::modal_title),
             ("modal description",typography::caption),
-            ("table cell",typography::table_cell),
+            ("form control value",typography::form_control_label),
             ("body / shipment / folder / warning",typography::body),
         ];
         let _=ctx.run(egui::RawInput{
@@ -5156,5 +5156,873 @@ mod shared_placeholder_color_contract_tests{
         let mut hits=Vec::new();
         scan(&root,&root,&mut hits);
         assert!(hits.is_empty(),"placeholder ownership violations:\n{}",hits.join("\n"));
+    }
+}
+
+
+// Cross-component invariants must hold for translated/user-entered text, not
+// merely the Korean caption used by a particular screen.
+#[test]
+fn basic_ui_shared_controls_keep_fixed_baselines_across_dynamic_labels(){
+    let mut failures=Vec::new();
+    let mut largest_content_delta=0.0_f32;
+    let mut largest_handoff_delta=0.0_f32;
+    let corpus=["a","A","gypq","12345","DEV 01","\u{d55c}\u{ae00}"];
+    for dpi in [1.0_f32,1.25,1.5]{
+        for width in [1920.0,1100.0]{
+            let screen=Rect::from_min_size(egui::Pos2::ZERO,Vec2::new(width,600.0));
+            for mode in 0..5{
+                let ctx=test_context();
+                let mut anchor:Option<(f32,Rect)>=None;
+                for label in corpus{
+                    let mut bounds=Rect::NOTHING;
+                    let mut draft=label.to_owned();
+                    let mut render=||{
+                        let mut raw=egui::RawInput{screen_rect:Some(screen),..Default::default()};
+                        raw.viewports.get_mut(&raw.viewport_id).unwrap().native_pixels_per_point=Some(dpi);
+                        ctx.run(raw,|ctx|{
+                            egui::CentralPanel::default().show(ctx,|ui|{
+                                bounds=match mode{
+                                    0=>crate::button::action_with_min_width(ui,label,theme::ButtonRole::Standard,true,180.0).rect,
+                                    1=>crate::category_tree::category_tree_row(ui,crate::category_tree::CategoryTreeRow{
+                                        name:label,summary:"",depth:0,ancestor_guides:&[],is_last:true,
+                                        root:false,has_children:false,open:false,selected:false
+                                    }).rect,
+                                    2=>crate::composite_client::message_chooser_row(ui,label,"",false).rect,
+                                    3=>crate::dropdown::management_dropdown(ui,label,180.0,true,|_|{}).rect,
+                                    _=>{
+                                        let row=crate::composite_reception::reception_item_row(ui,label,"1\u{ac1c}","53,000\u{c6d0}",[false;3],true,true);
+                                        row.product.rect
+                                    }
+                                };
+                            });
+                        })
+                    };
+                    let _=render();let _=render();
+                    let out=render();
+                    let labels=crate::ui_test_support::painted_labels(&out,screen);
+                    let glyph=labels.iter().find(|v|v.text==label).unwrap_or_else(||panic!("mode {mode} missing {label}"));
+                    let baseline=glyph.baseline-bounds.center().y;
+                    if let Some((expected,old))=anchor{
+                        largest_content_delta=largest_content_delta.max((baseline-expected).abs()*dpi);
+                        if (baseline-expected).abs()*dpi>0.05{
+                            failures.push(format!("mode {mode} DPI {dpi} width {width} {label}: baseline delta {:.2}px",(baseline-expected)*dpi));
+                        }
+                        assert!((bounds.height()-old.height()).abs()<=0.5,"shared row height changed");
+                    }else{anchor=Some((baseline,bounds));}
+                    if mode==4{
+                        let mut raw=egui::RawInput{screen_rect:Some(screen),..Default::default()};
+                        raw.viewports.get_mut(&raw.viewport_id).unwrap().native_pixels_per_point=Some(dpi);
+                        let edit=ctx.run(raw,|ctx|{
+                            egui::CentralPanel::default().show(ctx,|ui|{
+                                let row=crate::composite_reception::reception_item_row(ui,label,"1\u{ac1c}","53,000\u{c6d0}",[false;3],true,true);
+                                crate::input::reception_inline_cell_editor(ui,row.product.rect,&mut draft,true,Some(row.product.rect.center()));
+                            });
+                        });
+                        let values=crate::ui_test_support::painted_labels(&edit,screen);
+                        let edited=values.iter().filter(|v|v.text==label).last().expect("actual overlay text");
+                        largest_handoff_delta=largest_handoff_delta.max((edited.baseline-glyph.baseline).abs()*dpi);
+                        if (edited.baseline-glyph.baseline).abs()*dpi>1.05{
+                            failures.push(format!("product read/edit {label} DPI {dpi}: baseline delta {:.2}px",(edited.baseline-glyph.baseline)*dpi));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    println!("basic UI dynamic label audit: {} mismatches; content max {largest_content_delta:.9}px; read/edit max {largest_handoff_delta:.9}px",failures.len());
+    assert!(failures.is_empty(),"{}",failures.join("\n"));
+}
+
+
+#[test]
+fn basic_ui_native_hit_targets_and_permissions_survive_resize(){
+    for dpi in [1.0_f32,1.25,1.5]{
+        let ctx=test_context();
+        let mut action_count=0;
+        let mut checked=false;
+        let mut selected=0;
+        let mut draw=|events:Vec<egui::Event>,enabled:bool,width:f32|{
+            let mut button=Rect::NOTHING;
+            let mut checkbox=Rect::NOTHING;
+            let mut trigger=Rect::NOTHING;
+            let mut option=None;
+            let mut ids=None;
+            let mut raw=egui::RawInput{
+                screen_rect:Some(Rect::from_min_size(egui::Pos2::ZERO,Vec2::new(width,600.0))),
+                events,focused:true,..Default::default()
+            };
+            raw.viewports.get_mut(&raw.viewport_id).unwrap().native_pixels_per_point=Some(dpi);
+            let _=ctx.run(raw,|ctx|{
+                egui::CentralPanel::default().show(ctx,|ui|{
+                    let response=crate::button::action_with_min_width(ui,"Apply",theme::ButtonRole::Standard,enabled,160.0);
+                    if response.clicked(){action_count+=1;}
+                    button=response.rect;
+                    let check=crate::checkbox::checkbox_list_row(ui,"shared-basic-check",&mut checked,"Test 01",enabled,theme::INPUT_HEIGHT);
+                    checkbox=check.rect;
+                    let label=if selected==0{"Choice A"}else{"Choice B"};
+                    let choice=crate::dropdown::management_dropdown(ui,label,160.0,enabled,|menu|{
+                        crate::dropdown::management_dropdown_option(menu,&mut selected,0,"Choice A");
+                        option=Some(crate::dropdown::management_dropdown_option(menu,&mut selected,1,"Choice B").rect);
+                    });
+                    trigger=choice.rect;
+                    ids=Some((response.id,check.id,choice.id));
+                });
+            });
+            (button,checkbox,trigger,option,action_count,checked,selected,ids.unwrap())
+        };
+        let press=|pos,pressed|egui::Event::PointerButton{pos,button:egui::PointerButton::Primary,pressed,modifiers:egui::Modifiers::NONE};
+        for width in [1920.0,1100.0,1920.0]{
+            let _=draw(vec![],true,width);
+            let base=draw(vec![],true,width);
+            let initial_count=base.4;
+            let initial_check=base.5;
+            // Every target has its own nonoverlapping hitbox; hover or press alone
+            // must not change application data, release commits exactly once.
+            assert!(base.0.bottom()<=base.1.top()&&base.1.bottom()<=base.2.top());
+            for target in [base.0,base.1,base.2]{
+                let pos=target.center();
+                let disabled=draw(vec![egui::Event::PointerMoved(pos)],false,width);
+                assert_eq!((disabled.0,disabled.1,disabled.2),(base.0,base.1,base.2));
+                let _=draw(vec![press(pos,true)],false,width);
+                let blocked=draw(vec![press(pos,false)],false,width);
+                assert_eq!((blocked.4,blocked.5,blocked.6),(initial_count,initial_check,base.6));
+                assert!(blocked.3.is_none(),"disabled selector must not open");
+            }
+            let _=draw(vec![egui::Event::PointerMoved(base.0.center())],true,width);
+            let _=draw(vec![press(base.0.center(),true)],true,width);
+            let result=draw(vec![press(base.0.center(),false)],true,width);
+            assert_eq!(result.4,initial_count+1,"enabled button must activate exactly once");
+            let _=draw(vec![egui::Event::PointerMoved(base.1.center())],true,width);
+            let _=draw(vec![press(base.1.center(),true)],true,width);
+            let result=draw(vec![press(base.1.center(),false)],true,width);
+            assert_eq!(result.5,!initial_check,"enabled checkbox must toggle exactly once");
+            let _=draw(vec![egui::Event::PointerMoved(base.2.center())],true,width);
+            let _=draw(vec![press(base.2.center(),true)],true,width);
+            let _=draw(vec![press(base.2.center(),false)],true,width);
+            let popup=draw(vec![],true,width);
+            let option=popup.3.expect("enabled dropdown must open actual menu");
+            assert!((popup.0.height()-base.0.height()).abs()<=0.5);
+            let _=draw(vec![egui::Event::PointerMoved(option.center())],true,width);
+            let _=draw(vec![press(option.center(),true)],true,width);
+            let selected=draw(vec![press(option.center(),false)],true,width);
+            assert_eq!(selected.6,1,"native dropdown option must update value");
+            let closed=draw(vec![],true,width);
+            assert!(closed.3.is_none(),"menu must close after a selection");
+            assert_eq!((closed.0,closed.1,closed.2),(base.0,base.1,base.2));
+            // Native keyboard activation must not depend on pointer location.
+            let key=|key,pressed|egui::Event::Key{key,physical_key:Some(key),pressed,repeat:false,modifiers:egui::Modifiers::NONE};
+            ctx.memory_mut(|memory|memory.request_focus(closed.7.0));
+            let _=draw(vec![],true,width);
+            let _=draw(vec![key(egui::Key::Enter,true)],true,width);
+            let entered=draw(vec![key(egui::Key::Enter,false)],true,width);
+            assert_eq!(entered.4,closed.4+1,"focused button keyboard activation");
+            ctx.memory_mut(|memory|memory.request_focus(entered.7.1));
+            let _=draw(vec![],true,width);
+            let _=draw(vec![key(egui::Key::Space,true)],true,width);
+            let toggled=draw(vec![key(egui::Key::Space,false)],true,width);
+            assert_eq!(toggled.5,!entered.5,"focused checkbox keyboard activation");
+        }
+    }
+}
+
+
+#[test]
+fn basic_ui_native_hint_mask_selection_and_long_input_stay_in_slot(){
+    use egui::{Event,Key,Modifiers,Align};
+    let screen=Rect::from_min_size(egui::Pos2::ZERO,Vec2::new(800.0,400.0));
+    let key=|key,modifiers| Event::Key{key,physical_key:Some(key),pressed:true,repeat:false,modifiers};
+    let all=Modifiers{ctrl:true,command:true,..Modifiers::NONE};
+    let hint="Search item 01";
+    let sample="aAg9";
+    let pasted="aAg9\u{c804}0123456789".repeat(5);
+    for scale in [1.0_f32,1.25,1.5]{
+        for width in [110.0_f32,260.0]{
+            for masked in [false,true]{
+                let ctx=test_context();
+                let mut value=String::new();
+                let mut draw=|events:Vec<Event>|{
+                    let mut raw=egui::RawInput{screen_rect:Some(screen),events,focused:true,..Default::default()};
+                    raw.viewports.get_mut(&raw.viewport_id).unwrap().native_pixels_per_point=Some(scale);
+                    let mut control=None;
+                    let output=ctx.run(raw,|ctx|{
+                        egui::CentralPanel::default().show(ctx,|ui|{
+                            let response=if masked{
+                                // Exactly the shared editor and length limit used in license registration.
+                                let edit=crate::input::form_singleline_editor(ui,&mut value,
+                                    crate::typography::input_control_font(),width,Align::LEFT)
+                                    .password(true).char_limit(43);
+                                crate::input::allocate_singleline_field(ui,Vec2::new(width,theme::INPUT_HEIGHT),edit,Some(true))
+                            }else{
+                                crate::input::flexible_text_field(ui,&mut value,width,hint)
+                            };
+                            response.request_focus();
+                            let next=ui.allocate_exact_size(Vec2::new(80.0,20.0),egui::Sense::hover()).0;
+                            control=Some((response.rect,next));
+                        });
+                    });
+                    let (rect,next)=control.unwrap();
+                    let expected=if value.is_empty(){if masked{String::new()}else{hint.to_owned()}}
+                        else if masked{std::iter::repeat_n(egui::epaint::text::PASSWORD_REPLACEMENT_CHAR,value.chars().count()).collect()}
+                        else{value.clone()};
+                    let painted=crate::ui_test_support::painted_labels(&output,screen);
+                    if masked&&!value.is_empty(){
+                        assert!(painted.iter().all(|item|item.text!=value),"masked field exposed raw text");
+                    }
+                    let paint=painted.iter().find(|item|item.text==expected);
+                    if !expected.is_empty(){
+                        let paint=paint.expect("plain hint/value or masked glyphs must be painted");
+                        assert_eq!(paint.font.as_ref(),Some(&crate::typography::input_control_font()));
+                        assert!(paint.ink.top()>=rect.top()-0.5&&paint.ink.bottom()<=rect.bottom()+0.5,
+                            "vertical clipping/movement at scale {scale} masked={masked}");
+                    }
+                    let copied=output.platform_output.commands.iter().any(|c|matches!(c,egui::OutputCommand::CopyText(_)));
+                    (value.clone(),rect,next,paint.map(|p|p.baseline),output.platform_output.ime.map(|i|i.cursor_rect),copied)
+                };
+                let _=draw(vec![]);
+                let empty=draw(vec![]);
+                let typed=draw(vec![Event::Text(sample.into())]);
+                assert_eq!(typed.0,sample);
+                let plain_baseline=typed.3.unwrap();
+                let baseline_cursor=typed.4.expect("focused native caret");
+                let assert_geometry=|result:&(String,Rect,Rect,Option<f32>,Option<Rect>,bool)|{
+                    assert_eq!((result.1,result.2),(empty.1,empty.2),"field/following slot moved");
+                    if let Some(baseline)=result.3{assert!((baseline-plain_baseline).abs()*scale<=1.05,
+                        "hint/mask/value baseline drift {baseline} vs {plain_baseline} at {scale}");}
+                    if let Some(cursor)=result.4{assert!((cursor.top()-baseline_cursor.top()).abs()*scale<=1.05,
+                        "caret moved vertically");}
+                };
+                assert_geometry(&empty);
+                assert_geometry(&typed);
+                let selected=draw(vec![key(Key::A,all)]);
+                assert_geometry(&selected);
+                let copy=draw(vec![Event::Copy]);
+                assert_eq!(copy.5,!masked,"copy must respect mask");
+                assert_eq!(copy.0,sample);
+                let long=draw(vec![Event::Paste(pasted.clone())]);
+                if masked{assert_eq!(long.0,pasted.chars().take(43).collect::<String>());}
+                else{assert_eq!(long.0,pasted);}
+                assert_geometry(&long);
+                assert_geometry(&draw(vec![]));
+                let _=draw(vec![key(Key::A,all)]);
+                let cleared=draw(vec![key(Key::Backspace,Modifiers::NONE)]);
+                assert!(cleared.0.is_empty(),"select-all/backspace must clear field");
+                assert_geometry(&cleared);
+                assert_geometry(&draw(vec![]));
+            }
+        }
+    }
+}
+
+#[test]
+fn basic_ui_dropdown_at_viewport_edges_can_select_and_dismiss(){
+    for scale in [1.0_f32,1.25,1.5]{
+        for bottom in [false,true]{
+            let ctx=test_context();
+            let screen=Rect::from_min_size(egui::Pos2::ZERO,Vec2::new(420.0,340.0));
+            let mut chosen=0;
+            let mut draw=|events:Vec<egui::Event>|{
+                let mut raw=egui::RawInput{screen_rect:Some(screen),events,focused:true,..Default::default()};
+                raw.viewports.get_mut(&raw.viewport_id).unwrap().native_pixels_per_point=Some(scale);
+                let mut owner=None;
+                let mut rows=Vec::new();
+                let _=ctx.run(raw,|ctx|{
+                    crate::overlay::begin_frame(ctx);
+                    egui::CentralPanel::default().show(ctx,|ui|{
+                        if bottom{ui.add_space(275.0);}
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center),|ui|{
+                            let label=if chosen==0{"Choice A"}else{"Choice B long caption"};
+                            let response=crate::dropdown::management_dropdown(ui,label,120.0,true,|menu|{
+                                rows.push(crate::dropdown::management_dropdown_option(menu,&mut chosen,0,"Choice A").rect);
+                                rows.push(crate::dropdown::management_dropdown_option(menu,&mut chosen,1,"Choice B long caption").rect);
+                            });
+                            owner=Some((response.rect,response.id));
+                        });
+                    });
+                    crate::overlay::finish_frame(ctx);
+                });
+                (owner.unwrap(),rows,chosen)
+            };
+            let click=|pos,pressed|egui::Event::PointerButton{pos,button:egui::PointerButton::Primary,pressed,modifiers:egui::Modifiers::NONE};
+            let _=draw(vec![]);
+            let base=draw(vec![]);
+            let trigger=base.0.0;
+            assert!(screen.contains_rect(trigger),"trigger outside viewport");
+            for cancel in [true,false]{
+                let p=trigger.center();
+                let _=draw(vec![egui::Event::PointerMoved(p)]);
+                let _=draw(vec![click(p,true)]);
+                let _=draw(vec![click(p,false)]);
+                let _=draw(vec![]);
+                let open=draw(vec![]);
+                assert_eq!(open.1.len(),2,"menu did not open");
+                for row in &open.1{
+                    assert!(screen.expand(1.0).contains_rect(*row),"option outside viewport: {row:?}");
+                    assert!(!row.intersects(trigger),"popup option covers trigger {row:?}");
+                }
+                if bottom{assert!(open.1.last().unwrap().bottom()<=trigger.top()+1.0,"menu must flip above bottom edge");}
+                if cancel{
+                    let outside=egui::pos2(20.0,screen.center().y);
+                    let _=draw(vec![egui::Event::PointerMoved(outside)]);
+                    let _=draw(vec![click(outside,true)]);
+                    let _=draw(vec![click(outside,false)]);
+                    let closed=draw(vec![]);
+                    assert!(closed.1.is_empty(),"outside click must close popup");
+                    assert_eq!(closed.2,0);
+                }else{
+                    let choice=open.1[1].center();
+                    let _=draw(vec![egui::Event::PointerMoved(choice)]);
+                    let _=draw(vec![click(choice,true)]);
+                    let _=draw(vec![click(choice,false)]);
+                    let closed=draw(vec![]);
+                    assert!(closed.1.is_empty(),"selection must close popup");
+                    assert_eq!(closed.2,1,"visible option must change value");
+                    assert_eq!(closed.0.0,trigger,"selection changed trigger geometry");
+                }
+            }
+        }
+    }
+}
+
+
+#[test]
+fn basic_ui_native_multiline_paste_undo_redo_preserves_value_and_slot(){
+    use egui::{Event,Key,Modifiers};
+    let screen=Rect::from_min_size(egui::Pos2::ZERO,Vec2::new(600.0,340.0));
+    let ctrl=Modifiers{ctrl:true,command:true,..Modifiers::NONE};
+    let key=|key,modifiers|Event::Key{key,physical_key:Some(key),pressed:true,repeat:false,modifiers};
+    let before="Original aAg9 \u{c804}";
+    let pasted="First\nSecond\r\nThird\u{c800}";
+    let expected=pasted.replace(['\r','\n']," ");
+    for dpi in [1.0_f32,1.25,1.5]{
+        for width in [110.0_f32,260.0]{
+            let ctx=test_context();
+            let mut value=before.to_owned();
+            let mut time=0.0;
+            let mut draw=|events:Vec<Event>|{
+                time+=0.6;
+                let mut raw=egui::RawInput{screen_rect:Some(screen),events,focused:true,time:Some(time),..Default::default()};
+                raw.viewports.get_mut(&raw.viewport_id).unwrap().native_pixels_per_point=Some(dpi);
+                let mut measured=None;
+                let output=ctx.run(raw,|ctx|{
+                    egui::CentralPanel::default().show(ctx,|ui|{
+                        let field=crate::input::flexible_text_field(ui,&mut value,width,"Initial hint");
+                        field.request_focus();
+                        let next=ui.allocate_exact_size(Vec2::new(80.0,20.0),egui::Sense::hover()).0;
+                        measured=Some((field.rect,next,field.id));
+                    });
+                });
+                let (rect,next,id)=measured.unwrap();
+                let selection=egui::TextEdit::load_state(&ctx,id).and_then(|state|state.cursor.char_range()).map(|range|(range.primary.index,range.secondary.index));
+                let labels=crate::ui_test_support::painted_labels(&output,screen);
+                let baseline=labels.iter().find(|label|label.text==value).map(|label|label.baseline);
+                (value.clone(),rect,next,selection,baseline,output.platform_output.ime.map(|i|i.cursor_rect))
+            };
+            let _=draw(vec![]);
+            let stable=draw(vec![]);
+            let selected=draw(vec![key(Key::A,ctrl)]);
+            let range=selected.3.unwrap();
+            assert_eq!((range.0.min(range.1),range.0.max(range.1)),(0,before.chars().count()));
+            // Establish the pre-paste selection as a native undo point.
+            let _=draw(vec![]);
+            let _=draw(vec![]);
+            let inserted=draw(vec![Event::Paste(pasted.into())]);
+            assert_eq!(inserted.0,expected,"single-line paste must preserve text after newline as spaces");
+            let _=draw(vec![]);
+            let _=draw(vec![]);
+            let undone=draw(vec![key(Key::Z,ctrl)]);
+            assert_eq!(undone.0,before,"undo must restore exact pre-paste value");
+            let restored=undone.3.unwrap();
+            assert_eq!((restored.0.min(restored.1),restored.0.max(restored.1)),(0,before.chars().count()),"undo must restore pre-paste selection");
+            let redone=draw(vec![key(Key::Y,ctrl)]);
+            assert_eq!(redone.0,expected,"redo must restore exact pasted value");
+            assert_eq!(redone.3,inserted.3,"redo must restore post-paste caret");
+            for frame in [selected,inserted,undone,redone,draw(vec![])]{
+                assert_eq!((frame.1,frame.2),(stable.1,stable.2),"input or neighboring control moved");
+                assert!((frame.4.unwrap()-stable.4.unwrap()).abs()*dpi<=1.05,"baseline changed");
+                assert!((frame.5.unwrap().top()-stable.5.unwrap().top()).abs()*dpi<=1.05,"caret moved vertically");
+            }
+        }
+    }
+}
+
+#[test]
+fn basic_ui_native_dropdown_keyboard_escape_keeps_selection(){
+    for dpi in [1.0_f32,1.25,1.5]{
+        for width in [420.0_f32,1100.0]{
+            let ctx=test_context();
+            let screen=Rect::from_min_size(egui::Pos2::ZERO,Vec2::new(width,340.0));
+            let mut chosen=0;
+            let mut draw=|events:Vec<egui::Event>|{
+                let mut raw=egui::RawInput{screen_rect:Some(screen),events,focused:true,..Default::default()};
+                raw.viewports.get_mut(&raw.viewport_id).unwrap().native_pixels_per_point=Some(dpi);
+                let mut owner=None;
+                let mut rows=Vec::new();
+                let mut neighbor=None;
+                let mut after=None;
+                let _=ctx.run(raw,|ctx|{
+                    crate::overlay::begin_frame(ctx);
+                    egui::CentralPanel::default().show(ctx,|ui|{
+                        let previous=crate::button::action_with_min_width(ui,"Previous",theme::ButtonRole::Standard,true,120.0);
+                        neighbor=Some(previous.id);
+                        ui.add_space(230.0);
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center),|ui|{
+                            let response=crate::dropdown::management_dropdown(ui,"Choice A",120.0,true,|menu|{
+                                rows.push(crate::dropdown::management_dropdown_option(menu,&mut chosen,0,"Choice A").rect);
+                                rows.push(crate::dropdown::management_dropdown_option(menu,&mut chosen,1,"Choice B").rect);
+                            });
+                            owner=Some((response.id,response.rect));
+                            after=Some(crate::button::action_with_min_width(ui,"Next",theme::ButtonRole::Standard,true,80.0).id);
+                        });
+                    });
+                    crate::overlay::finish_frame(ctx);
+                });
+                (owner.unwrap(),rows,chosen,ctx.memory(|m|m.focused()),neighbor.unwrap(),after.unwrap())
+            };
+            let key=|key,pressed|egui::Event::Key{key,physical_key:Some(key),pressed,repeat:false,modifiers:egui::Modifiers::NONE};
+            let _=draw(vec![]);
+            let base=draw(vec![]);
+            ctx.memory_mut(|memory|memory.request_focus(base.4));
+            let _=draw(vec![]);
+            let _=draw(vec![key(egui::Key::Tab,true)]);
+            let tabbed=draw(vec![key(egui::Key::Tab,false)]);
+            assert_eq!(tabbed.3,Some(base.0.0),"Tab from prior control must reach dropdown");
+            let _=draw(vec![key(egui::Key::Enter,true)]);
+            let _=draw(vec![key(egui::Key::Enter,false)]);
+            let open=draw(vec![]);
+            assert_eq!(open.1.len(),2,"keyboard Enter must open dropdown");
+            assert!(open.1.iter().all(|row|screen.expand(1.0).contains_rect(*row)));
+            assert!(open.1.last().unwrap().bottom()<=base.0.1.top()+1.0);
+            let _=draw(vec![key(egui::Key::Escape,true)]);
+            let closed=draw(vec![key(egui::Key::Escape,false)]);
+            assert!(closed.1.is_empty(),"Escape must close dropdown");
+            assert_eq!(closed.2,base.2,"Escape may not change selection");
+            assert_eq!(closed.0,base.0,"Escape changed trigger position or ID");
+            assert_eq!(closed.3,Some(base.0.0),"Escape must restore the live keyboard-opened trigger");
+            let _=draw(vec![key(egui::Key::Tab,true)]);
+            let after=draw(vec![key(egui::Key::Tab,false)]);
+            assert_eq!(after.3,Some(base.5),"Tab after Escape must continue to the next control");
+        }
+    }
+}
+
+#[test]
+fn basic_ui_native_tab_hint_ime_and_mask_boundary(){
+    use egui::{Event,Key,Modifiers,ImeEvent,Align};
+    let screen=Rect::from_min_size(egui::Pos2::ZERO,Vec2::new(800.0,400.0));
+    let hint="Search item 01";
+    let key=|key,pressed,modifiers|Event::Key{key,physical_key:Some(key),pressed,repeat:false,modifiers};
+    let ctrl=Modifiers{ctrl:true,command:true,..Modifiers::NONE};
+    for dpi in [1.0_f32,1.25,1.5]{
+        for width in [110.0_f32,260.0]{
+            for masked in [false,true]{
+                let ctx=test_context();
+                let mut value=String::new();
+                let mut draw=|events:Vec<Event>|{
+                    let mut raw=egui::RawInput{screen_rect:Some(screen),events,focused:true,..Default::default()};
+                    raw.viewports.get_mut(&raw.viewport_id).unwrap().native_pixels_per_point=Some(dpi);
+                    let mut measured=None;
+                    let output=ctx.run(raw,|ctx|{
+                        egui::CentralPanel::default().show(ctx,|ui|{
+                            let prev=crate::button::action_with_min_width(ui,"Previous",theme::ButtonRole::Standard,true,120.0);
+                            let field=if masked{
+                                let edit=crate::input::form_singleline_editor(ui,&mut value,crate::typography::input_control_font(),width,Align::LEFT)
+                                    .password(true).char_limit(43);
+                                crate::input::allocate_singleline_field(ui,Vec2::new(width,theme::INPUT_HEIGHT),edit,Some(true))
+                            }else{
+                                crate::input::flexible_text_field(ui,&mut value,width,hint)
+                            };
+                            let next=ui.allocate_exact_size(Vec2::new(80.0,20.0),egui::Sense::hover()).0;
+                            measured=Some((prev.id,field.id,field.rect,next));
+                        });
+                    });
+                    let (prev,id,rect,next)=measured.unwrap();
+                    let labels=crate::ui_test_support::painted_labels(&output,screen);
+                    let hint_visible=labels.iter().any(|label|label.text==hint);
+                    let copies:Vec<_>=output.platform_output.commands.iter().filter_map(|command|match command{
+                        egui::OutputCommand::CopyText(text)=>Some(text.clone()),_=>None
+                    }).collect();
+                    let selection=egui::TextEdit::load_state(&ctx,id).and_then(|state|state.cursor.char_range()).map(|range|(range.primary.index,range.secondary.index));
+                    if masked&&!value.is_empty(){
+                        assert!(labels.iter().all(|label|label.text!=value),"masked field exposes raw value");
+                    }
+                    (value.clone(),prev,id,rect,next,ctx.memory(|m|m.focused()),hint_visible,copies,selection,output.platform_output.ime.map(|i|i.cursor_rect))
+                };
+                let _=draw(vec![]);
+                let base=draw(vec![]);
+                ctx.memory_mut(|m|m.request_focus(base.1));
+                let _=draw(vec![]);
+                let _=draw(vec![key(Key::Tab,true,Modifiers::NONE)]);
+                let tabbed=draw(vec![key(Key::Tab,false,Modifiers::NONE)]);
+                assert_eq!(tabbed.5,Some(base.2),"keyboard Tab did not focus editor");
+                assert!(tabbed.0.is_empty());
+                assert_eq!(tabbed.6,!masked,"empty hint visibility");
+                let _=draw(vec![key(Key::A,true,ctrl)]);
+                let copied=draw(vec![Event::Copy]);
+                assert!(copied.7.iter().all(|s|s.is_empty()),"empty placeholder must not be copied");
+                let base_cursor=tabbed.9.unwrap();
+                let check=|frame:&(String,egui::Id,egui::Id,Rect,Rect,Option<egui::Id>,bool,Vec<String>,Option<(usize,usize)>,Option<Rect>)|{
+                    assert_eq!((frame.2,frame.3,frame.4),(base.2,base.3,base.4),"field or neighboring slot moved");
+                    assert_eq!(frame.5,Some(base.2),"editor lost focus");
+                    assert!((frame.9.unwrap().top()-base_cursor.top()).abs()*dpi<=1.05,"caret moved vertically");
+                };
+                if masked{
+                    let typed=draw(vec![Event::Text("aAg9".into())]);
+                    assert_eq!(typed.0,"aAg9");
+                    check(&typed);
+                    let home=draw(vec![key(Key::Home,true,Modifiers::NONE)]);
+                    assert_eq!(home.8,Some((0,0)));
+                    let deleted=draw(vec![key(Key::Delete,true,Modifiers::NONE)]);
+                    assert_eq!(deleted.0,"Ag9");
+                    let end=draw(vec![key(Key::End,true,Modifiers::NONE)]);
+                    assert_eq!(end.8,Some((3,3)));
+                    let back=draw(vec![key(Key::Backspace,true,Modifiers::NONE)]);
+                    assert_eq!(back.0,"Ag");
+                    check(&home);check(&deleted);check(&end);check(&back);
+                    let _=draw(vec![key(Key::A,true,ctrl)]);
+                    let max=draw(vec![Event::Paste("Q".repeat(42))]);
+                    assert_eq!(max.0.len(),42);
+                    let pre=draw(vec![Event::Ime(ImeEvent::Enabled),Event::Ime(ImeEvent::Preedit("\u{c800}".into()))]);
+                    let change=draw(vec![Event::Ime(ImeEvent::Preedit("\u{c804}".into()))]);
+                    let commit=draw(vec![Event::Ime(ImeEvent::Commit("\u{c804}".into()))]);
+                    assert_eq!(commit.0,format!("{}\u{c804}","Q".repeat(42)),"IME commit must preserve the prefix at the limit");
+                    let blocked=draw(vec![Event::Text("X".into())]);
+                    assert_eq!(blocked.0,commit.0,"character limit must prevent overflow");
+                    for frame in [&max,&pre,&change,&commit,&blocked]{check(frame);}
+                    let remaining=draw(vec![key(Key::Backspace,true,Modifiers::NONE)]);
+                    assert_eq!(remaining.0,"Q".repeat(42));
+                    let pre_many=draw(vec![Event::Ime(ImeEvent::Enabled),Event::Ime(ImeEvent::Preedit("\u{c800}\u{ac00}".into()))]);
+                    let update_many=draw(vec![Event::Ime(ImeEvent::Preedit("\u{c804}\u{ac01}".into()))]);
+                    let commit_many=draw(vec![Event::Ime(ImeEvent::Commit("\u{c804}\u{ac01}".into()))]);
+                    assert_eq!(commit_many.0,format!("{}\u{c804}","Q".repeat(42)),"over-capacity IME must retain existing prefix and enforce the limit");
+                    let full_pre=draw(vec![Event::Ime(ImeEvent::Enabled),Event::Ime(ImeEvent::Preedit("\u{c800}\u{ac00}".into()))]);
+                    let full_commit=draw(vec![Event::Ime(ImeEvent::Commit("\u{c804}\u{ac01}".into()))]);
+                    assert_eq!(full_commit.0,commit_many.0,"full input must not lose existing characters");
+                    for frame in [&remaining,&pre_many,&update_many,&commit_many,&full_pre,&full_commit]{check(frame);}
+                }else{
+                    let pre=draw(vec![Event::Ime(ImeEvent::Enabled),Event::Ime(ImeEvent::Preedit("\u{c800}".into()))]);
+                    let change=draw(vec![Event::Ime(ImeEvent::Preedit("\u{c804}".into()))]);
+                    let commit=draw(vec![Event::Ime(ImeEvent::Commit("\u{c804}".into()))]);
+                    assert_eq!(commit.0,"\u{c804}");
+                    for frame in [&pre,&change,&commit]{assert!(!frame.6,"hint overlapped composition");check(frame);}
+                    let _=draw(vec![key(Key::A,true,ctrl)]);
+                    let copied=draw(vec![Event::Copy]);
+                    assert_eq!(copied.7,vec!["\u{c804}".to_owned()],"copy must contain only committed text");
+                    check(&copied);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn basic_ui_selection_escape_never_restores_invalid_owner(){
+    use egui::{Event,Key,Modifiers,PointerButton};
+    let screen=Rect::from_min_size(egui::Pos2::ZERO,Vec2::new(800.0,400.0));
+    let key=|key,pressed|Event::Key{key,physical_key:Some(key),pressed,repeat:false,modifiers:Modifiers::NONE};
+    let click=|pos,pressed|Event::PointerButton{pos,button:PointerButton::Primary,pressed,modifiers:Modifiers::NONE};
+    for dpi in [1.0_f32,1.25,1.5]{
+        for scenario in ["disabled","removed","page","modal","pointer_open","outside","other_focus","generic"]{
+            let ctx=test_context();
+            let mut chosen=0;
+            let mut draw=|events:Vec<Event>,boundary:bool|{
+                let mut raw=egui::RawInput{screen_rect:Some(screen),events,focused:true,..Default::default()};
+                raw.viewports.get_mut(&raw.viewport_id).unwrap().native_pixels_per_point=Some(dpi);
+                let mut owner=None;
+                let mut other=None;
+                let mut rows=0;
+                let _=ctx.run(raw,|ctx|{
+                    crate::overlay::begin_frame(ctx);
+                    crate::overlay::begin_page(ctx,"SelectionTest");
+                    egui::CentralPanel::default().show(ctx,|ui|{
+                        let previous=crate::button::action_with_min_width(ui,"Previous",theme::ButtonRole::Standard,true,120.0);
+                        if !boundary||scenario!="removed"{
+                            let enabled=!(boundary&&scenario=="disabled");
+                            let options=|menu:&mut egui::Ui|{
+                                rows+=1;
+                                crate::dropdown::management_dropdown_option(menu,&mut chosen,0,"Choice A");
+                                crate::dropdown::management_dropdown_option(menu,&mut chosen,1,"Choice B");
+                            };
+                            let trigger=if scenario=="generic"{
+                                let trigger=crate::dropdown::management_dropdown_trigger(ui,"Generic",140.0,enabled,None);
+                                crate::overlay::show_menu(&trigger,None,options);
+                                trigger
+                            }else{
+                                crate::dropdown::management_dropdown(ui,"Choice A",140.0,enabled,options)
+                            };
+                            owner=Some((trigger.id,trigger.rect));
+                        }
+                        let next=crate::button::action_with_min_width(ui,"Other",theme::ButtonRole::Standard,true,120.0);
+                        other=Some((previous.id,next.id,next.rect));
+                        if boundary&&scenario=="other_focus"{next.request_focus();}
+                    });
+                    if boundary&&scenario=="page"{crate::overlay::begin_page(ctx,"OtherPage");}
+                    if boundary&&scenario=="modal"{
+                        crate::overlay::register_modal(ctx,egui::LayerId::new(egui::Order::Foreground,egui::Id::new("child")));
+                    }
+                    crate::overlay::finish_frame(ctx);
+                });
+                (owner,other.unwrap(),rows,chosen,ctx.memory(|m|m.focused()),egui::Popup::is_any_open(&ctx))
+            };
+            let _=draw(vec![],false);
+            let base=draw(vec![],false);
+            let (id,rect)=base.0.unwrap();
+            if scenario=="pointer_open"{
+                let p=rect.center();
+                let _=draw(vec![Event::PointerMoved(p)],false);
+                let _=draw(vec![click(p,true)],false);
+                let _=draw(vec![click(p,false)],false);
+            }else{
+                ctx.memory_mut(|m|m.request_focus(base.1.0));
+                let _=draw(vec![],false);
+                let _=draw(vec![key(Key::Tab,true)],false);
+                let focused=draw(vec![key(Key::Tab,false)],false);
+                assert_eq!(focused.4,Some(id),"{scenario}: Tab must reach trigger");
+                let _=draw(vec![key(Key::Enter,true)],false);
+                let _=draw(vec![key(Key::Enter,false)],false);
+            }
+            let open=draw(vec![],false);
+            assert!(open.5&&open.2>0,"{scenario}: popup must open before boundary");
+            let closed=if scenario=="outside"{
+                let p=egui::pos2(700.0,350.0);
+                let _=draw(vec![Event::PointerMoved(p)],false);
+                let _=draw(vec![click(p,true)],false);
+                draw(vec![click(p,false)],false)
+            }else{
+                let _=draw(vec![key(Key::Escape,true)],true);
+                draw(vec![key(Key::Escape,false)],true)
+            };
+            assert!(!closed.5,"{scenario}: popup did not close");
+            assert_eq!(closed.3,0,"{scenario}: cancellation changed selection");
+            assert_ne!(closed.4,Some(id),"{scenario}: invalid/pointer owner must not regain focus");
+            if scenario=="other_focus"{assert_eq!(closed.4,Some(closed.1.1),"explicit new focus was stolen");}
+        }
+    }
+}
+
+#[test]
+fn basic_ui_searchable_selection_escape_restores_trigger_from_search(){
+    use egui::{Event,Key,Modifiers,PointerButton};
+    let screen=Rect::from_min_size(egui::Pos2::ZERO,Vec2::new(800.0,400.0));
+    let key=|key,pressed|Event::Key{key,physical_key:Some(key),pressed,repeat:false,modifiers:Modifiers::NONE};
+    let click=|pos,pressed|Event::PointerButton{pos,button:PointerButton::Primary,pressed,modifiers:Modifiers::NONE};
+    for dpi in [1.0_f32,1.25,1.5]{
+        let ctx=test_context();
+        let mut selected="a".to_owned();
+        let options=[crate::dropdown::ManagementSearchChoice::new("a".into(),"Choice A".into(),"Alpha".into()),
+            crate::dropdown::ManagementSearchChoice::new("b".into(),"Choice B".into(),"Beta".into())];
+        let mut draw=|events:Vec<Event>|{
+            let mut raw=egui::RawInput{screen_rect:Some(screen),events,focused:true,..Default::default()};
+            raw.viewports.get_mut(&raw.viewport_id).unwrap().native_pixels_per_point=Some(dpi);
+            let mut ids=None;
+            crate::ui_test_support::begin_component_geometry();
+            let output=ctx.run(raw,|ctx|{
+                crate::overlay::begin_frame(ctx);
+                egui::CentralPanel::default().show(ctx,|ui|{
+                    let prev=crate::button::action_with_min_width(ui,"Previous",theme::ButtonRole::Standard,true,120.0);
+                    let owner=crate::dropdown::management_searchable_dropdown(ui,"Choice A",140.0,true,&mut selected,&options,"Search choices");
+                    ids=Some((prev.id,owner.id,owner.rect));
+                });
+                crate::overlay::finish_frame(ctx);
+            });
+            let trace=crate::ui_test_support::finish_component_geometry(screen);
+            let search=trace.iter().find(|s|s.role=="input").map(|s|(s.control_id().unwrap(),s.rect));
+            let labels=crate::ui_test_support::painted_labels(&output,screen);
+            (ids.unwrap(),search,selected.clone(),ctx.memory(|m|m.focused()),egui::Popup::is_any_open(&ctx),labels.iter().any(|l|l.text=="Beta"))
+        };
+        let _=draw(vec![]);
+        let base=draw(vec![]);
+        ctx.memory_mut(|m|m.request_focus(base.0.0));
+        let _=draw(vec![]);
+        let _=draw(vec![key(Key::Tab,true)]);
+        assert_eq!(draw(vec![key(Key::Tab,false)]).3,Some(base.0.1));
+        let _=draw(vec![key(Key::Enter,true)]);
+        let _=draw(vec![key(Key::Enter,false)]);
+        let open=draw(vec![]);
+        let (search_id,search_rect)=open.1.expect("searchable popup input rendered");
+        let pos=search_rect.center();
+        let _=draw(vec![Event::PointerMoved(pos)]);
+        let _=draw(vec![click(pos,true)]);
+        let _=draw(vec![click(pos,false)]);
+        let typed=draw(vec![Event::Text("Beta".into())]);
+        assert_eq!(typed.3,Some(search_id),"search editing focus");
+        assert!(typed.5,"query painted");
+        assert_eq!(typed.2,"a","search must not change selection");
+        let _=draw(vec![key(Key::Escape,true)]);
+        let closed=draw(vec![key(Key::Escape,false)]);
+        assert!(!closed.4);
+        assert_eq!(closed.2,"a");
+        assert_eq!(closed.3,Some(base.0.1),"Escape from search must restore trigger");
+    }
+}
+
+#[test]
+fn basic_ui_native_open_dropdown_resize_and_scroll_selection(){
+    use egui::{Event,Modifiers,PointerButton,MouseWheelUnit};
+    let click=|pos,pressed|Event::PointerButton{pos,button:PointerButton::Primary,pressed,modifiers:Modifiers::NONE};
+    for dpi in [1.0_f32,1.25,1.5]{
+        let ctx=test_context();
+        let mut chosen=0usize;
+        let mut unrelated=0usize;
+        let mut behind_hits=0usize;
+        let wide=Vec2::new(1100.0,650.0);
+        let narrow=Vec2::new(420.0,440.0);
+        let mut draw=|events:Vec<Event>,size:Vec2|{
+            let screen=Rect::from_min_size(egui::Pos2::ZERO,size);
+            let mut raw=egui::RawInput{screen_rect:Some(screen),events,focused:true,..Default::default()};
+            raw.viewports.get_mut(&raw.viewport_id).unwrap().native_pixels_per_point=Some(dpi);
+            let mut owner=None;
+            let mut rows=Vec::new();
+            let mut other=None;
+            let mut behind_rect=None;
+            let _=ctx.run(raw,|ctx|{
+                crate::overlay::begin_frame(ctx);
+                egui::CentralPanel::default().show(ctx,|ui|{
+                    let button=crate::button::action_with_min_width(ui,"Unrelated",theme::ButtonRole::Standard,true,120.0);
+                    if button.clicked(){unrelated+=1;}
+                    other=Some(button.rect);
+                    ui.add_space(24.0);
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center),|ui|{
+                        let caption=format!("Choice {chosen:02}");
+                        let trigger=crate::dropdown::management_dropdown(ui,&caption,140.0,true,|menu|{
+                            for i in 0..32usize{
+                                let label=format!("Choice {i:02}");
+                                let row=crate::dropdown::management_dropdown_option(menu,&mut chosen,i,&label);
+                                let visible=row.interact_rect.intersect(menu.clip_rect()).intersect(screen);
+                                if visible.height()>row.rect.height()*0.9&&visible.width()>row.rect.width()*0.9{
+                                    rows.push((i,visible));
+                                }
+                            }
+                        });
+                        owner=Some((trigger.id,trigger.rect));
+                    });
+                    let trigger_rect=owner.unwrap().1;
+                    let above=Rect::from_min_max(egui::pos2(screen.left()+130.0,screen.top()),egui::pos2(screen.right(),trigger_rect.top()));
+                    let below=Rect::from_min_max(egui::pos2(screen.left()+130.0,trigger_rect.bottom()),screen.right_bottom());
+                    for (id,behind) in [("basic-ui-underlying-above",above),("basic-ui-underlying-below",below)]{
+                        let hit=ui.interact(behind,egui::Id::new(id),egui::Sense::click());
+                        if hit.clicked(){behind_hits+=1;}
+                    }
+                    behind_rect=Some([above,below]);
+                });
+                crate::overlay::finish_frame(ctx);
+            });
+            (owner.unwrap(),rows,other.unwrap(),chosen,unrelated,egui::Popup::is_any_open(&ctx),behind_rect.unwrap(),behind_hits)
+        };
+        let _=draw(vec![],wide);
+        let base=draw(vec![],wide);
+        let pos=base.0.1.center();
+        let _=draw(vec![Event::PointerMoved(pos)],wide);
+        let _=draw(vec![click(pos,true)],wide);
+        let _=draw(vec![click(pos,false)],wide);
+        let _=draw(vec![],wide);
+        let open=draw(vec![],wide);
+        assert!(open.5&&open.1.len()>2,"long list must be open and visible");
+        let _=draw(vec![],narrow);
+        let resized=draw(vec![],narrow);
+        assert!(resized.5&&resized.1.len()>2,"resized popup must remain usable");
+        assert_eq!(resized.0.0,base.0.0,"resize changed trigger identity");
+        assert_eq!(resized.3,0,"resize changed selection");
+        let first_last=resized.1.last().unwrap().0;
+        let wheel_pos=resized.1[resized.1.len()/2].1.center();
+        let _=draw(vec![Event::PointerMoved(wheel_pos)],narrow);
+        for _ in 0..6{
+            let _=draw(vec![Event::MouseWheel{unit:MouseWheelUnit::Point,delta:Vec2::new(0.0,-240.0),modifiers:Modifiers::NONE}],narrow);
+        }
+        let _=draw(vec![],narrow);
+        let scrolled=draw(vec![],narrow);
+        assert!(scrolled.5&&scrolled.1.iter().any(|(index,_)|*index>first_last),"wheel must reveal later options");
+        let (target,target_rect)=*scrolled.1.iter().rev().find(|(index,row)|*index>first_last&&scrolled.6.iter().any(|behind|behind.contains(row.center())))
+            .expect("later visible popup row must overlap a real background hit region");
+        let p=target_rect.center();
+        let _=draw(vec![Event::PointerMoved(p)],narrow);
+        let _=draw(vec![click(p,true)],narrow);
+        let _=draw(vec![click(p,false)],narrow);
+        let closed=draw(vec![],narrow);
+        assert!(!closed.5,"visible option must close resized menu");
+        assert_eq!(closed.3,target,"visible row selection after resize/scroll");
+        assert_eq!(closed.4,0,"selection must not activate unrelated control");
+        assert_eq!(closed.7,0,"popup selection clicked through to the underlying region");
+        // Same coordinates now hit the background after the popup closes:
+        // prove the control was not simply unreachable for the test.
+        let _=draw(vec![Event::PointerMoved(p)],narrow);
+        let _=draw(vec![click(p,true)],narrow);
+        let _=draw(vec![click(p,false)],narrow);
+        assert_eq!(draw(vec![],narrow).7,1,"underlying region must be clickable after popup closes");
+        // Reopen, cancel by outside click and ensure no selection change.
+        let pos=closed.0.1.center();
+        let _=draw(vec![Event::PointerMoved(pos)],narrow);
+        let _=draw(vec![click(pos,true)],narrow);
+        let _=draw(vec![click(pos,false)],narrow);
+        let _=draw(vec![],narrow);
+        let reopened=draw(vec![],narrow);
+        assert!(reopened.5);
+        let p=egui::pos2(20.0,400.0);
+        let _=draw(vec![Event::PointerMoved(p)],narrow);
+        let _=draw(vec![click(p,true)],narrow);
+        let _=draw(vec![click(p,false)],narrow);
+        let cancelled=draw(vec![],narrow);
+        assert!(!cancelled.5);
+        assert_eq!(cancelled.3,closed.3);
+        assert_eq!(cancelled.4,0);
+    }
+}
+
+#[test]
+fn basic_ui_native_overflow_tooltip_only_on_hover_and_clipped_caption(){
+    use egui::{Event,Key,Modifiers};
+    let screen=Rect::from_min_size(egui::Pos2::ZERO,Vec2::new(900.0,450.0));
+    let long="A very long dropdown caption mixed 123456789";
+    let key=|key,pressed|Event::Key{key,physical_key:Some(key),pressed,repeat:false,modifiers:Modifiers::NONE};
+    for dpi in [1.0_f32,1.25,1.5]{
+        let ctx=test_context();
+        let mut time=0.0;
+        let mut draw=|events:Vec<Event>,width:f32|{
+            time+=0.6;
+            let mut raw=egui::RawInput{screen_rect:Some(screen),events,focused:true,time:Some(time),..Default::default()};
+            raw.viewports.get_mut(&raw.viewport_id).unwrap().native_pixels_per_point=Some(dpi);
+            let mut measured=None;
+            let output=ctx.run(raw,|ctx|{
+                crate::overlay::begin_frame(ctx);
+                egui::CentralPanel::default().show(ctx,|ui|{
+                    let prev=crate::button::action_with_min_width(ui,"Previous",theme::ButtonRole::Standard,true,120.0);
+                    let owner=crate::dropdown::management_dropdown(ui,long,width,true,|_|{});
+                    let neighbor=ui.allocate_exact_size(Vec2::new(80.0,20.0),egui::Sense::hover()).0;
+                    measured=Some((prev.id,owner.id,owner.rect,neighbor));
+                });
+                crate::overlay::finish_frame(ctx);
+            });
+            let painted=crate::ui_test_support::painted_labels(&output,screen);
+            let owner_rect=measured.unwrap().2;
+            let rects=painted.iter().filter(|label|label.text==long&&(width>300.0||!owner_rect.contains_rect(label.ink))).map(|label|label.ink).collect::<Vec<_>>();
+            (measured.unwrap(),rects,ctx.memory(|m|m.focused()))
+        };
+        let _=draw(vec![],130.0);
+        let base=draw(vec![],130.0);
+        assert!(base.1.is_empty(),"unhovered clipped full caption should not paint a tooltip");
+        ctx.memory_mut(|m|m.request_focus(base.0.0));
+        let _=draw(vec![],130.0);
+        let _=draw(vec![key(Key::Tab,true)],130.0);
+        let focused=draw(vec![key(Key::Tab,false)],130.0);
+        assert_eq!(focused.2,Some(base.0.1));
+        // Current approved component has hover-only overflow feedback;
+        // keyboard focus alone is observed, not a new tooltip policy.
+        let keyboard=draw(vec![],130.0);
+        assert!(keyboard.1.is_empty());
+        let pos=base.0.2.center();
+        let _=draw(vec![Event::PointerMoved(pos)],130.0);
+        let _=draw(vec![],130.0);
+        let hover=draw(vec![],130.0);
+        assert_eq!(hover.1.len(),1,"clipped caption should show exactly one full tooltip");
+        assert_eq!(hover.0,base.0,"tooltip moved trigger or neighboring control");
+        let away=draw(vec![Event::PointerMoved(egui::pos2(800.0,350.0))],130.0);
+        assert!(away.1.is_empty(),"tooltip remains after pointer leaves");
+        let fit=draw(vec![],560.0);
+        let pos=fit.0.2.center();
+        let _=draw(vec![Event::PointerMoved(pos)],560.0);
+        let _=draw(vec![],560.0);
+        let hovered_fit=draw(vec![],560.0);
+        assert_eq!(hovered_fit.1.len(),1,"fitting text should only have its original caption");
+        assert!(fit.0.2.contains_rect(hovered_fit.1[0]));
     }
 }

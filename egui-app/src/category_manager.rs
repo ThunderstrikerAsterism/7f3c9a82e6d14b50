@@ -994,10 +994,10 @@ impl CategoryManager {
                     body.label(typography::body("이 분류와 하위 분류를 함께 이동합니다. 연결된 상품은 유지되며 카테고리 경로가 변경됩니다."));
                     crate::ui_primitives::section_divider(body);
                     crate::popup::modal_labeled_row(body,"현재 경로",|line|{
-                        line.label(typography::body(&pending.before_path));
+                        crate::ui_primitives::form_value(line,&pending.before_path);
                     });
                     crate::popup::modal_labeled_row(body,"이동 후 경로",|line|{
-                        line.label(typography::body(&pending.after_path));
+                        crate::ui_primitives::form_value(line,&pending.after_path);
                     });
                     crate::ui_primitives::section_divider(body);
                     body.label(typography::body(&format!("하위 분류 {}개 / 연결 상품 {}개",pending.folders,pending.products)));
@@ -1114,7 +1114,7 @@ impl CategoryManager {
                                             .max(0.0);
                                         let visible=typography::fit_category_path(
                                             location,&parent_label,name_width,
-                                            typography::CategoryPathFont::Body
+                                            typography::CategoryPathFont::Control
                                         );
                                         let galley=typography::category_tree_name_galley(
                                             location,&visible,false
@@ -1224,11 +1224,11 @@ impl CategoryManager {
                                                 let path_width=line.available_width().max(1.0);
                                                 let visible=typography::fit_category_path(
                                                     line,&location_path,path_width,
-                                                    typography::CategoryPathFont::Body
+                                                    typography::CategoryPathFont::Control
                                                 );
                                                 let response=line.shared_add_sized(
                                                     [path_width,theme::INPUT_HEIGHT],
-                                                    crate::ui_primitives::truncated_label_for_explicit_tooltip(typography::body(&visible))
+                                                    crate::ui_primitives::truncated_label_for_explicit_tooltip(typography::form_control_label(&visible))
                                                 );
                                                 crate::ui_primitives::overflow_tooltip(response,visible!=location_path,&location_path);
                                             }
