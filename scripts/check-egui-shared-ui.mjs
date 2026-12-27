@@ -2907,6 +2907,7 @@ function colorOwnershipSelfTest(){
 // Lock reviewed private implementation boundaries, independently of caller counts.
 // A test-only declaration disappears from productionTokens by design.
 const internalUiFunctions={
+  "input/mod.rs":["reception_recipient_text_edit"],
   "ui_layout.rs":["reception_items_body","paint_dock_axis_line","reception_fixed_viewport","toolbar_slot"],
   "ui_layout/geometry.rs":["aligned_extent","aligned_allocation_size"],
   "checkbox/mod.rs":["management_table_checkbox_rect","compact_group","compact_choice_column_metrics","compact_choice_wrapped_row_height","compact_choice_placement"],
@@ -2930,6 +2931,7 @@ const internalUiConstants={
 // Only the reviewed A-C/D private boundaries get the additional path lock;
 // generic names in older private lists may be valid in unrelated modules.
 const lockedPrivatePaths={
+  "input/mod.rs":internalUiFunctions["input/mod.rs"],
   "checkbox/mod.rs":[...internalUiFunctions["checkbox/mod.rs"],...internalUiConstants["checkbox/mod.rs"]],
   "table/mod.rs":["paint_management_text_cell","paint_management_text_cell_with_state",
     "paint_management_status_cell","paint_editable_cell_text","reception_item_columns",
@@ -2944,7 +2946,7 @@ const retiredProductionUiFunctions={
   "status_notice/mod.rs":["reception_review_status","reception_preview_status"],
   "highlight/mod.rs":["light_button"],
   "card/mod.rs":["management_summary_card_with_role"],
-  "input/mod.rs":["paint_required_input"],
+  "input/mod.rs":["paint_required_input","reception_recipient_text_edit_for_test"],
   "one_touch.rs":["mark"],
   "source_highlight.rs":["paint_active_background"],
 };
@@ -3024,6 +3026,9 @@ function forwardingContractSelfTest(){
     assert.equal(forwardingContractViolations('fn render(){let text="'+module+'::'+helper+'";}',"screen.rs").length,0);
   }
   assert.equal(forwardingContractViolations("pub(crate) use self::DETAIL_ACTIONS_GAP;","table/mod.rs").length,1);
+  assert.equal(forwardingContractViolations("use crate::input::{reception_recipient_text_edit as raw};","screen.rs").length,1);
+  assert.equal(forwardingContractViolations("pub(crate) use self::reception_recipient_text_edit;","input/mod.rs").length,1);
+  assert.equal(forwardingContractViolations("fn render(){crate::input::reception_recipient_read_field(ui,value,width,phone,role,owns);}","screen.rs").length,0);
 }
 function visibilityContractViolations(source,file){
   const code=productionTokens(source).map(t=>t.v).join(" ");
@@ -3069,6 +3074,11 @@ function visibilityContractSelfTest(){
   assert.equal(visibilityContractViolations("#[cfg(test)] #[allow(dead_code)] pub(crate) fn control_cell<R>(){}","table/mod.rs").length,0);
   assert.equal(visibilityContractViolations("#[cfg(test)] pub(crate) const DETAIL_ACTIONS_GAP:f32=8.0;","table/mod.rs").length,0);
   assert.equal(visibilityContractViolations("pub(crate) fn r#control_cell<R>(){}","table/mod.rs").length,1);
+  for(const visibility of ["pub","pub(crate)","pub(super)","pub(in crate)"])
+    assert.equal(visibilityContractViolations(visibility+" fn reception_recipient_text_edit<T>(){}","input/mod.rs").length,1);
+  assert.equal(visibilityContractViolations("fn reception_recipient_text_edit<T>(){}","input/mod.rs").length,0);
+  assert.equal(visibilityContractViolations("pub(crate) fn reception_recipient_text_edit_for_test(){}","input/mod.rs").length,1);
+  assert.equal(visibilityContractViolations("#[cfg(test)] pub(crate) fn reception_recipient_text_edit_for_test(){}","input/mod.rs").length,0);
 }
 function auditGlobImports(source){
   const tokens=tokenizeRust(source),v=tokens.map(t=>t.kind==="literal"?"<literal>":t.v),hits=[];
@@ -4951,7 +4961,8 @@ function auditRegistryInputContracts(sources,onlyFile=null){
     ["crate::input::reception_freight_inline_cell_editor(",1],
     ["crate::input::reception_inline_cell_editor(",1]
   ]);
-  check("composite_reception.rs","reception_recipient_emphasis",[["edit.frame(false)",2]]);
+  check("input/mod.rs","reception_recipient_read_field",[["edit.frame(false)",2],["edit.interactive(false)",1]]);
+  check("composite_reception.rs","reception_recipient_emphasis",[["reception_recipient_read_field(ui,value,width,phone,role,editor_owns)",1]]);
   return failures;
 }
 // Negative controls use actual production text and reanalyze only the mutated file.

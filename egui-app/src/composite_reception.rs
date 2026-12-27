@@ -4,7 +4,7 @@ use crate::ui_layout::geometry::SharedAllocationExt as _;
 use eframe::egui::{self,Align,Layout,Rect,Response,Sense,Stroke,Ui,Vec2};
 use crate::ui_layout::geometry::UiWidthPolicyExt;
 use crate::{theme,typography};
-use crate::input::{reception_recipient_text_edit,allocate_singleline_field,reception_recipient_value_hit,money_edit_text,reception_freight_money_readonly,money_unit_left,RECEPTION_MONEY_PENDING,RECEPTION_MONEY_UNIT_GAP};
+use crate::input::{reception_recipient_read_field,reception_recipient_value_hit,money_edit_text,reception_freight_money_readonly,money_unit_left,RECEPTION_MONEY_PENDING,RECEPTION_MONEY_UNIT_GAP};
 use crate::table::paint_management_table_row_rule;
 use crate::scrollbar::contact_row_viewport;
 use crate::ui_layout::fixed_status_slot;
@@ -122,20 +122,15 @@ pub(crate) fn reception_capture_shortcuts(ui:&mut Ui){
 /// Draw BEFORE TextEdit renders its glyphs: egui's normal TextEdit background
 /// is disabled only for linked fields, so the same fill/radius used by
 /// source evidence and item cells remains visible without obscuring text.
-fn reception_recipient_emphasis<'a>(
-    ui:&Ui,value:&'a mut String,width:f32,phone:bool,
+fn reception_recipient_emphasis(
+    ui:&mut Ui,value:&mut String,width:f32,phone:bool,
     role:Option<crate::highlight::Role>,editor_owns:bool
-)->egui::TextEdit<'a>{
-    use crate::highlight::Role;
+)->Response{
     if let Some(role)=role{
         let rect=Rect::from_min_size(ui.cursor().min,Vec2::new(width,theme::INPUT_HEIGHT));
         crate::highlight::field_background(ui,rect,role,true);
     }
-    let edit=reception_recipient_text_edit(ui,value,width,role==Some(Role::LinkedPreview),phone);
-    if let Some(role)=role{
-        let ink=crate::highlight::palette(role).ink.unwrap_or(theme::text_ink(theme::TextRole::Value,theme::TextState::Normal));
-        edit.frame(false).text_color(ink)
-    }else if editor_owns{edit.frame(false)}else{edit}
+    reception_recipient_read_field(ui,value,width,phone,role,editor_owns)
 }
 
 /// Both party tabs use the same contact order, column budget and label grid.
@@ -248,8 +243,7 @@ fn recipient_read_field(ui:&mut Ui,value:&mut String,width:f32,index:usize,
     active:crate::highlight::FieldHighlights<5>,
 )->Response{
     let role=active.recipient_read_role(index,crate::one_touch::recipient(ui,index));
-    let edit=reception_recipient_emphasis(ui,value,width,matches!(index,2|3),role,active.recipient_editor_owns(index));
-    let display=allocate_singleline_field(ui,Vec2::new(width,theme::INPUT_HEIGHT),edit.interactive(false),None);
+    let display=reception_recipient_emphasis(ui,value,width,matches!(index,2|3),role,active.recipient_editor_owns(index));
     let hit=reception_recipient_value_hit(ui,&display);
     if let Some(role)=role{crate::highlight::field_outline(ui,hit.rect,role);}
     hit
@@ -280,8 +274,7 @@ pub(crate) fn reception_recipient_fields_with_search(
             let review=crate::one_touch::recipient(line,1);
             let role=active.states(1,review).resolve();
             let base_field=if review{
-                let edit=reception_recipient_emphasis(line,&mut base,width,false,role,false);
-                allocate_singleline_field(line,Vec2::new(width,theme::INPUT_HEIGHT),edit.interactive(false),None)
+                reception_recipient_emphasis(line,&mut base,width,false,role,false)
             }else{
                 crate::input::reception_party_text_field(line,&mut base,width,false,false)
             };

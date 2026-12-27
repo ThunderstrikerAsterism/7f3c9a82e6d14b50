@@ -1085,7 +1085,7 @@ pub(crate) fn management_search_field(
 /// The READ and EDIT renderers of recipient fields must use exactly one
 /// typography/padding definition. Contact numbers use the same 16pt regular
 /// proportional UI family as name, address, message and source text.
-pub(crate) fn reception_recipient_text_edit<'a>(
+fn reception_recipient_text_edit<'a>(
     ui:&Ui,value:&'a mut String,width:f32,active:bool,phone_number:bool
 )->egui::TextEdit<'a>{
     let font=if phone_number {
@@ -1103,6 +1103,30 @@ pub(crate) fn reception_recipient_text_edit<'a>(
         // and the outer caller own the common 2pt border instead.
         input.frame(false).text_color(theme::linked_preview_palette().text)
     }else{input}
+}
+
+/// Read-only recipient control. The owner alone configures the native editor
+/// and places its response; a caller cannot change text style, padding, or frame.
+pub(crate) fn reception_recipient_read_field(
+    ui:&mut Ui,value:&mut String,width:f32,phone_number:bool,
+    role:Option<crate::highlight::Role>,editor_owns:bool
+)->Response{
+    let edit=reception_recipient_text_edit(ui,value,width,
+        role==Some(crate::highlight::Role::LinkedPreview),phone_number);
+    let edit=if let Some(role)=role{
+        let ink=crate::highlight::palette(role).ink.unwrap_or(theme::text_ink(theme::TextRole::Value,theme::TextState::Normal));
+        edit.frame(false).text_color(ink)
+    }else if editor_owns{edit.frame(false)}else{edit};
+    allocate_singleline_field(ui,Vec2::new(width,theme::INPUT_HEIGHT),edit.interactive(false),None)
+}
+
+/// A regression probe may compare native input geometry against the inline editor.
+/// The raw builder is deliberately absent from the production public API.
+#[cfg(test)]
+pub(crate) fn reception_recipient_text_edit_for_test<'a>(
+    ui:&Ui,value:&'a mut String,width:f32,active:bool,phone_number:bool
+)->egui::TextEdit<'a>{
+    reception_recipient_text_edit(ui,value,width,active,phone_number)
 }
 
 /// Native sender and address inputs use the same face and placement as the

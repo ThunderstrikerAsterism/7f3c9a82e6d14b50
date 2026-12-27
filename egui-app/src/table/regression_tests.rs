@@ -20,7 +20,7 @@ use crate::card::*;
 
 
 use crate::input::{reception_recipient_inline_cell_editor,reception_inline_cell_editor,reception_freight_inline_cell_editor};
-use crate::input::{reception_recipient_text_edit,reception_freight_money_readonly};
+use crate::input::{reception_recipient_text_edit_for_test,reception_freight_money_readonly};
 
 
 
@@ -316,7 +316,7 @@ mod management_toolbar_geometry_tests {
                     let mut readonly=value.to_owned();
                     let original=ui.add_sized(
                         Vec2::new(260.0,theme::INPUT_HEIGHT),
-                        reception_recipient_text_edit(
+                        reception_recipient_text_edit_for_test(
                             ui,&mut readonly,260.0,false,phone
                         ).interactive(false)
                     );
