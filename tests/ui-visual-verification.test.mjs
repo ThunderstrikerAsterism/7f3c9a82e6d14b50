@@ -1,3 +1,4 @@
+import { deflateSync } from "node:zlib";
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
@@ -7,32 +8,80 @@ import {
 const source = "egui-app/src/manual_workspace.rs";
 const auditPath = "docs/ui-visual-verification/audits/example.json";
 const pngPath = "docs/ui-visual-verification/evidence/redacted.png";
+const narrowPath = "docs/ui-visual-verification/evidence/narrow.png";
+const alternatePath = "docs/ui-visual-verification/evidence/alternate.png";
 const blob = "a".repeat(40);
-const png = Buffer.alloc(24);
-Buffer.from([137,80,78,71,13,10,26,10]).copy(png,0);
-png.write("IHDR",12,"ascii");
+const signature = Buffer.from([137,80,78,71,13,10,26,10]);
+function chunk(type,data) {
+  const h=Buffer.alloc(8), tail=Buffer.alloc(4); h.writeUInt32BE(data.length); h.write(type,4);
+  let crc=0xffffffff;
+  for(const b of Buffer.concat([h.subarray(4),data])){
+    crc^=b;
+    for(let i=0;i<8;i++) crc=(crc>>>1)^((crc&1)?0xedb88320:0);
+  }
+  tail.writeUInt32BE((crc^0xffffffff)>>>0);
+  return Buffer.concat([h,data,tail]);
+}
+function makePng(w,h,{uniform=false,rgba=false,transparent=false,badFilter=false,brokenData=false,filters=false}={}) {
+  const hdr=Buffer.alloc(13); hdr.writeUInt32BE(w,0); hdr.writeUInt32BE(h,4);
+  hdr[8]=8; hdr[9]=rgba?6:2;
+  const channels=rgba?4:3, stride=w*channels+1, raw=Buffer.alloc(stride*h);
+  for(let y=0;y<h;y++){
+    const start=y*stride;
+    if (badFilter && y===0) raw[start]=5;
+    for(let x=0;x<w;x++){
+      const i=start+1+x*channels; raw[i]=uniform?20:x%256;
+      raw[i+1]=uniform?20:y%256; raw[i+2]=20;
+      if(rgba) raw[i+3]=transparent?0:255;
+    }
+  }
+  let encoded=raw;
+  if(filters){
+    encoded=Buffer.from(raw);
+    for(let y=0;y<h;y++){
+      const f=y%5; encoded[y*stride]=f;
+      for(let j=0;j<stride-1;j++){
+        const i=y*stride+1+j;
+        const a=j>=channels?raw[i-channels]:0,b=y?raw[i-stride]:0,c=y&&j>=channels?raw[i-stride-channels]:0;
+        const distances=[Math.abs(b-c),Math.abs(a-c),Math.abs(a+b-2*c)];
+        const predictor=[a,b,c][distances.indexOf(Math.min(...distances))];
+        encoded[i]=(raw[i]-[0,a,b,Math.floor((a+b)/2),predictor][f]+256)%256;
+      }
+    }
+  }
+  const compressed=brokenData?Buffer.from("not deflate"):deflateSync(encoded);
+  const half=Math.floor(compressed.length/2);
+  return Buffer.concat([signature,chunk("IHDR",hdr),
+    chunk("IDAT",compressed.subarray(0,half)),chunk("IDAT",compressed.subarray(half)),chunk("IEND",Buffer.alloc(0))]);
+}
+const png=makePng(1920,1080), narrow=makePng(1366,768,{rgba:true});
+const headerOnly=Buffer.alloc(24);
+signature.copy(headerOnly,0);headerOnly.write("IHDR",12,"ascii");
 
 function passAudit() {
   const checks=Object.fromEntries(REQUIRED_CHECKS.map((key)=>[key,true]));
-  const viewport=(width,height)=>({
-    viewport:{width,height,scalePercent:100},
-    checks:{...checks},screenshot:pngPath,
+  const viewport=(width,height,scalePercent,screenshot)=>({
+    viewport:{width,height,scalePercent,logicalWidth:width*100/scalePercent,logicalHeight:height*100/scalePercent},
+    checks:{...checks},screenshot,
+    startState:{screen:"initial",theme:"dark",fixtureId:"synthetic-only",windowWidth:width,windowHeight:height},
+    captureState:{screen:"target",theme:"dark",fixtureId:"synthetic-only"},
   });
   return {
-    schemaVersion:1,id:"example",screen:"수동 분류",
+    schemaVersion:1,id:"example",screen:"manual classification",
     files:[source],visualStatus:"PASS",
     sourceBlobs:{[source]:blob},defects:[],
     review:{
       reviewer:"Windows QA",reviewedAt:"2026-11-24",platform:"Windows",
-      cases:[viewport(1920,1080),viewport(1366,768)],
+      cases:[viewport(1920,1080,100,pngPath),viewport(1366,768,125,narrowPath)],
     },
   };
 }
 const proof={
-  fileExists:(f)=>f===pngPath,
-  fileBytes:()=>png,
+  fileExists:(f)=>[pngPath,narrowPath,alternatePath].includes(f),
+  fileBytes:(f)=>f===narrowPath?narrow:png,
   blobSha:()=>blob,
 };
+const wideProof=(bytes)=>({...proof,fileBytes:(p)=>p===pngPath?bytes:proof.fileBytes(p)});
 test("UI source recognition does not misclassify backend-only files",()=>{
   assert.equal(isUiSource(source),true);
   assert.equal(isUiSource("egui-app/src/theme.rs"),true);
@@ -80,7 +129,7 @@ test("a PASS label without screenshot, reviewer, checks and matching file hash i
   assert.match(problems,/footerVisible/);
   assert.match(problems,/in-repo PNG/);
 });
-test("approved audit with two screenshots and matching blobs passes the metadata gate",()=>{
+test("synthetic two-viewport PNG fixtures and matching blobs pass evidence rules",()=>{
   const result=checkVisualChanges([source,auditPath],()=>passAudit(),proof);
   assert.deepEqual(result.errors,[]);
   assert.equal(result.pass,true);
@@ -153,4 +202,45 @@ test("inserting a test module between adjacent modules includes its blank separa
   const mixed=after.replace("pub fn render() {}","pub fn render() { layout(); }");
   assert.equal(isRustTestOnlyDiff(before,mixed,
     "@@ -1 +1 @@\n-pub fn render() {}\n+pub fn render() { layout(); }\n"+diff),false);
+});
+
+test("reject fake PNG header and CRC/data corruption",()=>{
+  assert.match(validateVisualAudit(passAudit(),wideProof(headerOnly)).join(" "),/PNG/);
+  const changed=Buffer.from(png); changed[29]^=1;
+  assert.match(validateVisualAudit(passAudit(),wideProof(changed)).join(" "),/CRC/);
+  assert.match(validateVisualAudit(passAudit(),wideProof(makePng(1920,1080,{brokenData:true}))).join(" "),/IDAT decode/);
+  assert.match(validateVisualAudit(passAudit(),wideProof(makePng(1920,1080,{badFilter:true}))).join(" "),/filter/);
+});
+test("reject mismatched and undersized physical viewport",()=>{
+  const a=passAudit();a.review.cases[0].viewport.height=900;
+  a.review.cases[0].viewport.logicalHeight=900;
+  assert.match(validateVisualAudit(a,wideProof(makePng(1920,900))).join(" "),/1920×1080/);
+  assert.match(validateVisualAudit(passAudit(),wideProof(makePng(1919,1080))).join(" "),/dimensions/);
+});
+test("reject identical path or content reused across cases",()=>{
+  const a=passAudit();a.review.cases.push({...a.review.cases[0]});
+  assert.match(validateVisualAudit(a,proof).join(" "),/duplicate screenshot path/);
+  a.review.cases[2]={...a.review.cases[0],screenshot:alternatePath};
+  assert.match(validateVisualAudit(a,proof).join(" "),/duplicate screenshot content/);
+  const b=passAudit();b.id="other";
+  const result=checkVisualChanges([auditPath,"docs/ui-visual-verification/audits/other.json"],p=>p===auditPath?passAudit():b,proof);
+  assert.match(result.errors.join(" "),/duplicate screenshot content/);
+});
+test("reject blank and transparent screenshots",()=>{
+  assert.match(validateVisualAudit(passAudit(),wideProof(makePng(1920,1080,{uniform:true}))).join(" "),/uniform/);
+  assert.match(validateVisualAudit(passAudit(),wideProof(makePng(1920,1080,{rgba:true,transparent:true}))).join(" "),/transparent/);
+});
+test("logical DPI and capture/start state must be declared",()=>{
+  const a=passAudit();a.review.cases[1].viewport.logicalWidth=1366;
+  delete a.review.cases[0].startState;
+  assert.match(validateVisualAudit(a,proof).join(" "),/logical points/);
+  assert.match(validateVisualAudit(a,proof).join(" "),/start\/capture state/);
+  const b=passAudit(); b.review.cases[0].captureState.theme="light";
+  assert.match(validateVisualAudit(b,proof).join(" "),/requires a reason/);
+  b.review.cases[0].stateChangeReason="review intended theme change";
+  assert.deepEqual(validateVisualAudit(b,proof),[]);
+});
+
+test("valid PNG scanline filters 0 to 4 and split IDAT decode",()=>{
+  assert.deepEqual(validateVisualAudit(passAudit(),wideProof(makePng(1920,1080,{filters:true}))),[]);
 });

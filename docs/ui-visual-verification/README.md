@@ -65,3 +65,11 @@ GitHub의 브랜치 보호에서 이 워크플로를 **필수 체크**로 지정
 ## 6. 84차 수동 분류 재판정
 
 \`docs/ui-visual-verification/audits/manual-classification-84.json\`의 현재 상태는 **FAIL**. 사용자가 2026-11-24 제시한 Windows 실행 화면에서 우측 **발송·운임 버튼 하단 클리핑**과 좌우 공간 밀도 불균형이 확인됐다. 이전의 “코드 반영”은 사실이나 “디자인 개선 합격”의 증거가 아니다. 재설계·실기기 검증 전까지 FAIL을 유지한다.
+
+
+## 7. PASS evidence manifest and structural PNG validation (2026-12-27)
+
+- `viewport.width` and `viewport.height` are physical pixel dimensions of the full captured viewport. Report `logicalWidth`, `logicalHeight` in egui points and the actual `scalePercent`. Verify `round(logical * scalePercent / 100)` for each axis. At least one case must be 1920×1080 or larger on both axes and another must be at most 1500 pixels wide.
+- Each case declares `startState` (screen, theme, fixtureId, windowWidth, windowHeight) and `captureState` (screen, theme, fixtureId). Starting window dimensions are physical pixels. If theme or fixture changes, record `stateChangeReason`. These are reviewer declarations, not automatic proof of the state.
+- Use lossless, opaque, non-interlaced 8-bit RGB or RGBA PNG, at most 40 million pixels per image. Other valid PNG encodings must be losslessly converted to this screenshot format before review. The verifier validates chunks/CRC, complete compressed data, actual dimensions, scanline filters, opacity and non-uniform pixels. The same path or identical SHA-256 image bytes cannot satisfy distinct viewport cases. Capture separate evidence for each case; the detector cannot prove that different images actually show the claimed interaction.
+- Synthetic PNG test fixtures exercise the verifier only. A passing machine check never constitutes human visual approval. Existing FAIL/NOT_VERIFIED records remain unchanged. The existing Native CI runs the verifier's self-tests only; human visual evidence workflow remains separately and explicitly invoked.

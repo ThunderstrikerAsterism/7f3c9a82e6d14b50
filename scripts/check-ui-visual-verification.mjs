@@ -7,6 +7,8 @@
  */
 import { readFileSync, existsSync, readdirSync, appendFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { inflateSync } from "node:zlib";
 import { resolve, dirname, join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -92,17 +94,111 @@ function safeEvidencePath(s) {
     /^docs\/ui-visual-verification\/evidence\/[a-zA-Z0-9/_-]+\.png$/.test(s) &&
     !s.split("/").includes("..");
 }
-function pngHeader(bytes) {
-  return bytes.length >= 24 && bytes.subarray(0, 8).equals(
-    Buffer.from([137,80,78,71,13,10,26,10])
-  ) && bytes.toString("ascii", 12, 16) === "IHDR";
+const PNG_SIGNATURE = Buffer.from([137,80,78,71,13,10,26,10]);
+const PNG_CRC_TABLE = Uint32Array.from({length: 256}, (_, n) => {
+  for (let i = 0; i < 8; i++) n = n & 1 ? 0xedb88320 ^ (n >>> 1) : n >>> 1;
+  return n >>> 0;
+});
+function pngCrc(bytes) {
+  let crc = 0xffffffff;
+  for (const b of bytes) crc = PNG_CRC_TABLE[(crc ^ b) & 255] ^ (crc >>> 8);
+  return (crc ^ 0xffffffff) >>> 0;
 }
-
-/** This validates evidence *metadata*, not pixels or visual quality. */
+function paeth(a,b,c) {
+  const p = a+b-c, pa = Math.abs(p-a), pb = Math.abs(p-b), pc = Math.abs(p-c);
+  return pa <= pb && pa <= pc ? a : pb <= pc ? b : c;
+}
+/** Decode the lossless, opaque 8-bit RGB/RGBA subset used for full-window
+ * screenshot evidence. Unsupported encodings must be losslessly converted,
+ * never accepted just because their signature looks like PNG. */
+function verifyScreenshot(bytes, width, height) {
+  if (!Buffer.isBuffer(bytes) || !bytes.subarray(0,8).equals(PNG_SIGNATURE))
+    throw Error("invalid PNG signature");
+  let pos=8, channels=0, seenHeader=false, seenPalette=false, seenData=false,
+      dataEnded=false, seenEnd=false;
+  const data=[];
+  while (pos < bytes.length) {
+    if (bytes.length-pos < 12) throw Error("truncated PNG chunk");
+    const size=bytes.readUInt32BE(pos), type=bytes.toString("ascii",pos+4,pos+8);
+    const end=pos+12+size;
+    if (end>bytes.length || !/^[A-Za-z]{2}[A-Z][A-Za-z]$/.test(type))
+      throw Error("invalid PNG chunk");
+    if (pngCrc(bytes.subarray(pos+4,end-4))!==bytes.readUInt32BE(end-4))
+      throw Error("PNG CRC mismatch");
+    const chunk=bytes.subarray(pos+8,end-4);
+    if (!seenHeader && type!=="IHDR") throw Error("IHDR must be first");
+    if (type==="IHDR") {
+      if (seenHeader || size!==13) throw Error("invalid IHDR");
+      seenHeader=true;
+      const w=chunk.readUInt32BE(0),h=chunk.readUInt32BE(4);
+      if (!w || !h || w!==width || h!==height)
+        throw Error("PNG dimensions must match physical viewport");
+      if (w*h>40_000_000) throw Error("PNG exceeds 40 million pixel evidence bound");
+      if (chunk[8]!==8 || ![2,6].includes(chunk[9]) ||
+          chunk[10]!==0 || chunk[11]!==0 || chunk[12]!==0)
+        throw Error("PNG must be non-interlaced 8-bit RGB/RGBA");
+      channels=chunk[9]===2?3:4;
+    } else if (type==="PLTE") {
+      if (seenPalette || seenData || !size || size%3 || size>768)
+        throw Error("invalid PLTE");
+      seenPalette=true;
+    } else if (type==="IDAT") {
+      if (dataEnded) throw Error("nonconsecutive IDAT chunks");
+      seenData=true;
+      data.push(chunk);
+    } else if (type==="IEND") {
+      if (!seenData || size || end!==bytes.length) throw Error("invalid IEND");
+      seenEnd=true;
+    } else {
+      if (type==="tRNS") throw Error("transparent screenshot not permitted");
+      if (/^[A-Z]/.test(type)) throw Error("unknown critical PNG chunk");
+    }
+    if (seenData && type!=="IDAT") dataEnded=true;
+    pos=end;
+    if (seenEnd) break;
+  }
+  if (!seenHeader || !seenData || !seenEnd) throw Error("incomplete PNG");
+  const stride=width*channels, expected=(stride+1)*height;
+  const compressed=Buffer.concat(data);
+  let decoded;
+  try {
+    const result=inflateSync(compressed,{maxOutputLength:expected,info:true});
+    if (result.engine.bytesWritten!==compressed.length)
+      throw Error("trailing compressed data");
+    decoded=result.buffer;
+  } catch (e) { throw Error("PNG IDAT decode failed: "+e.message); }
+  if (decoded.length!==expected) throw Error("PNG scanline length mismatch");
+  let prev=Buffer.alloc(stride),row=Buffer.alloc(stride),offset=0;
+  let first=null, different=false;
+  for (let y=0;y<height;y++) {
+    const filter=decoded[offset++];
+    if (filter>4) throw Error("invalid PNG scanline filter");
+    for (let x=0;x<stride;x++) {
+      const a=x>=channels?row[x-channels]:0,b=prev[x],c=x>=channels?prev[x-channels]:0;
+      const prediction=filter===0?0:filter===1?a:filter===2?b:filter===3?(a+b)>>>1:paeth(a,b,c);
+      row[x]=(decoded[offset++]+prediction)&255;
+    }
+    for (let x=0;x<stride;x+=channels) {
+      if (channels===4 && row[x+3]!==255) throw Error("transparent screenshot not permitted");
+      const rgb=(row[x]<<16)|(row[x+1]<<8)|row[x+2];
+      if (first===null) first=rgb;
+      else if (rgb!==first) different=true;
+    }
+    [prev,row]=[row,prev];
+  }
+  if (!different) throw Error("uniform screenshot cannot be visual evidence");
+  return createHash("sha256").update(bytes).digest("hex");
+}
+function validState(state) {
+  return state && nonEmpty(state.screen) && nonEmpty(state.theme) &&
+    nonEmpty(state.fixtureId);
+}
+/** Validates structural pixel evidence and metadata, not human visual quality. */
 export function validateVisualAudit(audit, {
   fileExists = () => false,
   fileBytes = () => Buffer.alloc(0),
   blobSha = () => null,
+  seenEvidence = new Map(),
 } = {}) {
   const errors = [];
   const bad = (msg) => errors.push(msg);
@@ -152,6 +248,8 @@ export function validateVisualAudit(audit, {
     return errors;
   }
   const widths = new Set();
+  let fullHD=false;
+  const seenPaths=new Set();
   for (const [i, item] of cases.entries()) {
     const prefix = "case " + (i + 1) + ": ";
     const width = item?.viewport?.width;
@@ -163,6 +261,19 @@ export function validateVisualAudit(audit, {
       bad(prefix + "viewport width, height and DPI scale are required");
     } else {
       widths.add(width);
+      if (width>=1920 && height>=1080) fullHD=true;
+      const lw=item.viewport.logicalWidth, lh=item.viewport.logicalHeight;
+      if (!Number.isFinite(lw) || !Number.isFinite(lh) || lw<=0 || lh<=0 ||
+          Math.round(lw*scale/100)!==width || Math.round(lh*scale/100)!==height)
+        bad(prefix + "logical points, physical pixels and DPI scale disagree");
+    }
+    if (!validState(item?.startState) || !validState(item?.captureState) ||
+        !Number.isInteger(item?.startState?.windowWidth) || item.startState.windowWidth<=0 ||
+        !Number.isInteger(item?.startState?.windowHeight) || item.startState.windowHeight<=0) {
+      bad(prefix + "start/capture state (screen, theme, fixture and initial window) required");
+    } else if ((item.startState.theme!==item.captureState.theme ||
+        item.startState.fixtureId!==item.captureState.fixtureId) && !nonEmpty(item.stateChangeReason)) {
+      bad(prefix + "theme/fixture change requires a reason");
     }
     for (const name of REQUIRED_CHECKS) {
       if (item?.checks?.[name] !== true) bad(prefix + name + " is not PASS");
@@ -171,14 +282,18 @@ export function validateVisualAudit(audit, {
     if (!safeEvidencePath(screenshot) || !fileExists(screenshot)) {
       bad(prefix + "sanitized in-repo PNG evidence is required");
     } else {
-      let bytes;
-      try { bytes = fileBytes(screenshot); } catch { bytes = Buffer.alloc(0); }
-      if (!pngHeader(bytes)) bad(prefix + "screenshot is not a valid PNG");
+      if (seenPaths.has(screenshot)) bad(prefix + "duplicate screenshot path");
+      seenPaths.add(screenshot);
+      try {
+        const hash=verifyScreenshot(fileBytes(screenshot),width,height);
+        if (seenEvidence.has(hash)) bad(prefix + "duplicate screenshot content: " + seenEvidence.get(hash));
+        else seenEvidence.set(hash,audit.id + " / " + (i+1));
+      } catch (e) { bad(prefix + "screenshot invalid: " + e.message); }
     }
   }
   if (widths.size < 2 || ![...widths].some((w) => w <= 1500) ||
-      ![...widths].some((w) => w >= 1920)) {
-    bad("PASS needs a 1920px-or-larger and a 1500px-or-smaller viewport");
+      !fullHD) {
+    bad("PASS needs a 1920×1080px-or-larger and a 1500px-or-smaller viewport");
   }
   return errors;
 }
@@ -193,11 +308,12 @@ export function checkVisualChanges(changedPaths, readAudit, env = {}) {
     errors.push("UI source changed without a changed visual audit JSON");
   }
   const covered = new Set();
+  const seenEvidence = new Map();
   for (const path of records) {
     let audit;
     try { audit = readAudit(path); }
     catch (e) { errors.push(path + ": cannot read audit: " + e.message); continue; }
-    const problems = validateVisualAudit(audit, env);
+    const problems = validateVisualAudit(audit, {...env,seenEvidence});
     errors.push(...problems.map((e) => path + ": " + e));
     if (audit?.visualStatus !== "PASS") {
       errors.push(path + ": visual status is " +

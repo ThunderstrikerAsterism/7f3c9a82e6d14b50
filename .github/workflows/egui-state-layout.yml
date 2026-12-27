@@ -7,6 +7,8 @@ on:
       - 'scripts/check-egui-state-layout.mjs'
       - 'scripts/check-egui-shared-ui.mjs'
       - 'scripts/check-ui-middle-dot.mjs'
+      - 'scripts/check-ui-visual-verification.mjs'
+      - 'tests/ui-visual-verification.test.mjs'
       - 'crates/**'
       - 'src/**'
       - 'src-tauri/src/**'
@@ -32,6 +34,10 @@ jobs:
         run: |
           node -e 'const major = Number(process.versions.node.split(".")[0]); console.log(process.version); if (![22, 24].includes(major)) process.exit(1)'
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      # Tests the verifier, not visual approval or a screenshot run.
+      - name: Test visual evidence verifier on synthetic PNGs
+        run: node --test tests/ui-visual-verification.test.mjs
+
       - name: Reject middle dots in application text
         run: node scripts/check-ui-middle-dot.mjs
 
