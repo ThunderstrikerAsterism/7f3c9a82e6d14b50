@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "test": "node --test tests/ui-visual-verification.test.mjs && node scripts/check-egui-shared-ui.mjs && node scripts/check-egui-state-layout.mjs --self-test",
-    "check:products": "python scripts/validate-product-seed.py",
+    "check:products": "python -B scripts/validate-product-seed.py && python -B tests/test_validate_product_seed.py",
     "check:ui-visual": "node scripts/check-ui-visual-verification.mjs --all",
     "test:ui-visual": "node --test tests/ui-visual-verification.test.mjs"
   },
