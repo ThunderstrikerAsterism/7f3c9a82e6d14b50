@@ -726,7 +726,39 @@ jobs:
         id: native_sqlite
         env:
           CARGO_TARGET_DIR: ${{ env.LCI_TAURI_TARGET || format('{0}/src-tauri/target', github.workspace) }}
-        run: cargo test --locked --manifest-path src-tauri/Cargo.toml --lib -- --nocapture
+        run: |
+          $prefix = 'export_file::tests::'
+          $expected = @('opens_only_recorded_existing_excel_file_and_rejects_unknown_ids','verifies_exact_output_folder_by_saved_export_id','rejects_missing_misnamed_non_xlsx_or_invalid_archives') | ForEach-Object { "${prefix}${_}" }
+          function Assert-TestList($lines, $kind) {
+            $footer = @($lines | Where-Object { $_ -cmatch '^\d+ tests?, \d+ benchmarks?$' })
+            if ($footer.Count -ne 1 -or $footer[0] -cnotmatch '^(\d+) tests?, (\d+) benchmarks?$') { throw "Invalid $kind test list footer" }
+            $testCount = [int]$Matches[1]
+            $benchCount = [int]$Matches[2]
+            if (@($lines | Where-Object { $_ -cmatch ': test$' }).Count -ne $testCount -or @($lines | Where-Object { $_ -cmatch ': benchmark$' }).Count -ne $benchCount) { throw "Incomplete $kind test list" }
+          }
+          $listed = @(cargo test --locked --manifest-path src-tauri/Cargo.toml --lib -- --list)
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $ignored = @(cargo test --locked --manifest-path src-tauri/Cargo.toml --lib -- --ignored --list)
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Assert-TestList $listed 'normal'
+          Assert-TestList $ignored 'ignored'
+          $scoped = @($listed | Where-Object { $_ -clike "${prefix}*" })
+          if ($scoped.Count -ne $expected.Count) { throw "Unexpected migrated export regression count: $($scoped.Count)" }
+          foreach ($case in $expected) {
+            if ($scoped -cnotcontains "${case}: test") { throw "Missing migrated export regression: $case" }
+            if ($ignored -ccontains "${case}: test") { throw "Migrated export regression is ignored: $case" }
+          }
+          $executed = @(cargo test --locked --manifest-path src-tauri/Cargo.toml --lib export_file::tests -- --test-threads=1)
+          $exitCode = $LASTEXITCODE
+          $executed | Write-Output
+          if ($exitCode -ne 0) { exit $exitCode }
+          $passed = @($executed | ForEach-Object { if ($_ -cmatch '^test (.+) \.\.\. ok$') { $Matches[1] } })
+          if ($passed.Count -ne $expected.Count -or -not ($executed | Where-Object { $_ -cmatch '^test result: ok\. 3 passed; 0 failed; 0 ignored;' })) { throw 'Expected three actual export regressions' }
+          foreach ($case in $expected) {
+            if ($passed -cnotcontains $case) { throw "Missing executed export regression: $case" }
+          }
+          cargo test --locked --manifest-path src-tauri/Cargo.toml --lib -- --nocapture
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Run existing isolated freight SQLite checks (MAIN checkpoint)
         if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' && (steps.compile_source.outcome == 'success' || steps.compile_source.outcome == 'failure') }}
         uses: ./.github/actions/native-freight-checks
