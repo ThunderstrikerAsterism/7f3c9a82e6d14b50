@@ -190,7 +190,20 @@ jobs:
           sha256sum .recognition-reference/src-tauri/resources/state-seed.json src-tauri/resources/state-seed.json
           cp src-tauri/resources/state-seed.json .recognition-reference/src-tauri/resources/state-seed.json
           cmp src-tauri/resources/state-seed.json .recognition-reference/src-tauri/resources/state-seed.json
-          cp tests/rust-migration/recognition/src/lib.rs .recognition-reference/tests/rust-migration/recognition/src/lib.rs
+          # The fixed engine predates the business-core relocation. Only the
+          # harness path attribute differs; measurement logic remains identical.
+          python - <<'PY'
+          from pathlib import Path
+          current=Path("tests/rust-migration/recognition/src/lib.rs").read_bytes()
+          new=b'#[path = "../../../../crates/bando-data-access/src/business_core/recognition/mod.rs"]'
+          old=b'#[path = "../../../../src-tauri/src/business_core/recognition/mod.rs"]'
+          assert current.count(new)==1 and current.count(old)==0
+          assert Path(".recognition-reference/src-tauri/src/business_core/recognition/mod.rs").is_file()
+          assert not Path(".recognition-reference/crates/bando-data-access/src/business_core/recognition/mod.rs").exists()
+          reference=current.replace(new,old)
+          assert reference.replace(old,new)==current
+          Path(".recognition-reference/tests/rust-migration/recognition/src/lib.rs").write_bytes(reference)
+          PY
           capture() {
             local input="$1" output="$2"
             if [[ "$input" == .recognition-reference/* && -n "${LCI_REFERENCE_TARGET:-}" ]]; then
