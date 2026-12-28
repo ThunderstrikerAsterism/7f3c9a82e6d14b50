@@ -24,7 +24,7 @@ test("Official page read is bounded by size and time", () => {
   assert.match(rust, /fetch_official_product_html\s*,?\s*\n/);
 });
 test("Native HTML parser identifies model, options, price and duplicate sources", () => {
-  const rust = read("src-tauri/src/business_core/catalog_clients/official_html.rs");
+  const rust = read("crates/bando-data-access/src/business_core/catalog_clients/official_html.rs");
   assert.match(rust, /Html::parse_document\(html\)/);
   assert.match(rust, /fn site_id\(/);
   assert.match(rust, /fn model_code\(/);

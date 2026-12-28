@@ -105,7 +105,7 @@ GitHub `main`에는 소스 코드가 반영되었지만 이 환경에서 `cargo 
 
 ## 5단계: 기존 Rust 가격·도서산간 규칙의 읽기 전용 연결
 
-- `reception_service.rs`는 Gateway 인터페이스만 참조한다. **LocalGateway**가 기존 `src-tauri/src/business_core/rules/mod.rs`를 재사용한다. **TypeScript 계산이나 유사 규칙 재작성 없이** `resolve_unit_price`와 `detect_remote_delivery_area`를 호출한다.
+- `reception_service.rs`는 Gateway 인터페이스만 참조한다. **LocalGateway**가 기존 `crates/bando-data-access/src/business_core/rules/mod.rs`를 재사용한다. **TypeScript 계산이나 유사 규칙 재작성 없이** `resolve_unit_price`와 `detect_remote_delivery_area`를 호출한다.
 - 가격: 분석에서 등록 상품 ID와 옵션 ID가 모두 확정된 항목만 **내장 상품 시드의 소매 등급 참고 단가**를 표시한다. 상품 시드 360개, 거래처 시드 0개. 내부적으로 Rust 규칙이 요구하는 비영구 가상 소매 등급 ID로 조회하지만, 주문 거래처로 사용하지 않고 결제 금액에 포함하지 않는다. 값이 없으면 미등록/확인 필요로 남긴다. **도매·반도매·특수 단가, VAT, 청구금액은 계산하지 않는다.**
 - 배송지: 인식된 주소를 Rust 도서산간 판정 규칙에 전달한다. 자동 체크 권장 / 직원 검토 필요 / 자동 판정 없음으로 표시한다. '자동 판정 없음'은 일반 지역 확정이 아니며, 실제 운임 배수나 수취인 저장 상태를 변경하지 않는다.
 - 두 참고 결과는 기존 백그라운드 인식 작업에서 한 번 계산하고 수취인·상품 단위로 보관한다. UI 프레임마다 규칙을 재실행하지 않는다.

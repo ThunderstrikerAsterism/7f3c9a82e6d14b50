@@ -15,147 +15,147 @@
     "reason": "prohibited wording regression assertion"
   },
   {
-    "path": "src-tauri/src/business_core/rules/factory_reply.rs",
+    "path": "crates/bando-data-access/src/business_core/rules/factory_reply.rs",
     "line": "\"actual\":8500,\"issue\":\"기존 송장 / 실제 운임과 충돌합니다. 직원 확인 필요\",",
     "reason": "legacy terminology compatibility regression"
   },
   {
-    "path": "src-tauri/src/business_core/rules/factory_reply.rs",
+    "path": "crates/bando-data-access/src/business_core/rules/factory_reply.rs",
     "line": "\"at\":at,\"actor\":freight_actor,\"action\":\"실제 출고 운임 입력\",",
     "reason": "persisted workflow event identity compatibility"
   },
   {
-    "path": "src-tauri/src/business_core/rules/mod.rs",
+    "path": "crates/bando-data-access/src/business_core/rules/mod.rs",
     "line": ".replace(\"실제 운임\",\"발생 운임\")",
     "reason": "legacy read/display compatibility"
   },
   {
-    "path": "src-tauri/src/business_core/rules/mod.rs",
+    "path": "crates/bando-data-access/src/business_core/rules/mod.rs",
     "line": ".replace(\"실제 택배운임\",\"발생 운임\")",
     "reason": "legacy read/display compatibility"
   },
   {
-    "path": "src-tauri/src/business_core/rules/mod.rs",
+    "path": "crates/bando-data-access/src/business_core/rules/mod.rs",
     "line": "\"\"|\"직원\"|\"직원(이름 미설정)\"=>UNASSIGNED_ACTOR,",
     "reason": "legacy read/display compatibility"
   },
   {
-    "path": "src-tauri/src/business_core/rules/mod.rs",
+    "path": "crates/bando-data-access/src/business_core/rules/mod.rs",
     "line": "\"공장 전달 직원 확인\"=>FACTORY_DELIVERY_CONFIRMED,",
     "reason": "legacy read/display compatibility"
   },
   {
-    "path": "src-tauri/src/business_core/rules/mod.rs",
+    "path": "crates/bando-data-access/src/business_core/rules/mod.rs",
     "line": "\"과거 데이터 / 접수 직원 미확인\"=>\"과거 데이터 / 접수 작업자 미확인\",",
     "reason": "legacy read/display compatibility"
   },
   {
-    "path": "src-tauri/src/business_core/rules/mod.rs",
+    "path": "crates/bando-data-access/src/business_core/rules/mod.rs",
     "line": "\"실제 배송 완료 / 운임 검증\"=>\"배송 완료 / 운임 검증\",",
     "reason": "legacy read/display compatibility"
   },
   {
-    "path": "src-tauri/src/business_core/rules/mod.rs",
+    "path": "crates/bando-data-access/src/business_core/rules/mod.rs",
     "line": "\"실제 운임 변경\"=>\"발생 운임 변경\",",
     "reason": "legacy read/display compatibility"
   },
   {
-    "path": "src-tauri/src/business_core/rules/mod.rs",
+    "path": "crates/bando-data-access/src/business_core/rules/mod.rs",
     "line": "\"실제 입금 기록\"=>\"입금 기록\",",
     "reason": "legacy read/display compatibility"
   },
   {
-    "path": "src-tauri/src/business_core/rules/mod.rs",
+    "path": "crates/bando-data-access/src/business_core/rules/mod.rs",
     "line": "\"실제 출고 운임 입력\"=>\"발생 운임 입력\",",
     "reason": "legacy read/display compatibility"
   },
   {
-    "path": "src-tauri/src/business_core/rules/mod.rs",
+    "path": "crates/bando-data-access/src/business_core/rules/mod.rs",
     "line": "\"직원이 운임 설정 변경\"=>\"운임 설정 변경\",",
     "reason": "legacy read/display compatibility"
   },
   {
-    "path": "src-tauri/src/business_core/rules/mod.rs",
+    "path": "crates/bando-data-access/src/business_core/rules/mod.rs",
     "line": "assert_eq!(canonical_event_action(\"공장 전달 직원 확인\"),FACTORY_DELIVERY_CONFIRMED);",
     "reason": "legacy terminology compatibility regression"
   },
   {
-    "path": "src-tauri/src/business_core/rules/mod.rs",
+    "path": "crates/bando-data-access/src/business_core/rules/mod.rs",
     "line": "assert_eq!(display_actor(\"직원\"),UNASSIGNED_ACTOR);",
     "reason": "legacy terminology compatibility regression"
   },
   {
-    "path": "src-tauri/src/business_core/rules/mod.rs",
+    "path": "crates/bando-data-access/src/business_core/rules/mod.rs",
     "line": "assert_eq!(display_actor(\"직원(이름 미설정)\"),UNASSIGNED_ACTOR);",
     "reason": "legacy terminology compatibility regression"
   },
   {
-    "path": "src-tauri/src/business_core/rules/mod.rs",
+    "path": "crates/bando-data-access/src/business_core/rules/mod.rs",
     "line": "assert_eq!(display_event_action(\"실제 배송 완료 / 운임 검증\"),\"배송 완료 / 운임 검증\");",
     "reason": "legacy terminology compatibility regression"
   },
   {
-    "path": "src-tauri/src/business_core/rules/mod.rs",
+    "path": "crates/bando-data-access/src/business_core/rules/mod.rs",
     "line": "assert_eq!(display_event_action(\"실제 입금 기록\"),\"입금 기록\");",
     "reason": "legacy terminology compatibility regression"
   },
   {
-    "path": "src-tauri/src/business_core/rules/mod.rs",
+    "path": "crates/bando-data-access/src/business_core/rules/mod.rs",
     "line": "assert_eq!(display_event_action(\"실제 출고 운임 입력\"),\"발생 운임 입력\");",
     "reason": "legacy terminology compatibility regression"
   },
   {
-    "path": "src-tauri/src/business_core/rules/mod.rs",
+    "path": "crates/bando-data-access/src/business_core/rules/mod.rs",
     "line": "assert_eq!(display_factory_field(\"실제 운임 변경\"),\"발생 운임 변경\");",
     "reason": "legacy terminology compatibility regression"
   },
   {
-    "path": "src-tauri/src/business_core/rules/mod.rs",
+    "path": "crates/bando-data-access/src/business_core/rules/mod.rs",
     "line": "assert_eq!(display_factory_issue(\"기존 송장 / 실제 운임과 충돌합니다. 직원 확인 필요\"),\"기존 송장 / 발생 운임과 충돌합니다. 확인 필요\");",
     "reason": "legacy terminology compatibility regression"
   },
   {
-    "path": "src-tauri/src/business_core/rules/mod.rs",
+    "path": "crates/bando-data-access/src/business_core/rules/mod.rs",
     "line": "assert_eq!(display_reason(\"직원이 운임 설정 변경\"),\"운임 설정 변경\");",
     "reason": "legacy terminology compatibility regression"
   },
   {
-    "path": "src-tauri/src/business_core/rules/mod.rs",
+    "path": "crates/bando-data-access/src/business_core/rules/mod.rs",
     "line": "issue.replace(\"직원 확인 필요\",\"확인 필요\")",
     "reason": "legacy read/display compatibility"
   },
   {
-    "path": "src-tauri/src/business_core/rules/validation.rs",
+    "path": "crates/bando-data-access/src/business_core/rules/validation.rs",
     "line": "const LEGACY_FREIGHT_INPUT_EVENT:&str=\"실제 출고 운임 입력\";",
     "reason": "persisted workflow event identity compatibility"
   },
   {
-    "path": "src-tauri/src/business_core/rules/workflow.rs",
+    "path": "crates/bando-data-access/src/business_core/rules/workflow.rs",
     "line": "\"실제 배송 완료 / 운임 검증\"].contains(&action) {",
     "reason": "persisted workflow event identity compatibility"
   },
   {
-    "path": "src-tauri/src/business_core/rules/workflow.rs",
+    "path": "crates/bando-data-access/src/business_core/rules/workflow.rs",
     "line": "append_event(&mut state,payload,\"실제 배송 완료 / 운임 검증\",",
     "reason": "persisted workflow event identity compatibility"
   },
   {
-    "path": "src-tauri/src/business_core/rules/workflow.rs",
+    "path": "crates/bando-data-access/src/business_core/rules/workflow.rs",
     "line": "append_event(&mut state,payload,\"실제 입금 기록\",&shipment_ids,",
     "reason": "persisted workflow event identity compatibility"
   },
   {
-    "path": "src-tauri/src/business_core/rules/workflow.rs",
+    "path": "crates/bando-data-access/src/business_core/rules/workflow.rs",
     "line": "append_event(&mut state,payload,\"실제 출고 운임 입력\",&[ship_id.to_string()],",
     "reason": "persisted workflow event identity compatibility"
   },
   {
-    "path": "src-tauri/src/business_core/rules/workflow.rs",
+    "path": "crates/bando-data-access/src/business_core/rules/workflow.rs",
     "line": "if ![\"실제 출고 운임 입력\",\"매장 발송 확인\"].contains(&action) {",
     "reason": "persisted workflow event identity compatibility"
   },
   {
-    "path": "src-tauri/src/business_core/rules/workflow.rs",
+    "path": "crates/bando-data-access/src/business_core/rules/workflow.rs",
     "line": "if ![\"처리완료 / 엑셀 관리 목록 이관\",\"실제 입금 기록\",",
     "reason": "persisted workflow event identity compatibility"
   },

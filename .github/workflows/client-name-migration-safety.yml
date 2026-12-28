@@ -6,7 +6,7 @@ on:
       - .github/workflows/client-name-migration-safety.yml
       - .github/actions/native-client-name-checks/**
       - crates/bando-data-access/src/client_names.rs
-      - src-tauri/src/business_core/catalog_clients/client_preview.rs
+      - crates/bando-data-access/src/business_core/catalog_clients/client_preview.rs
       - egui-app/src/client_search_tags.rs
   workflow_dispatch:
 permissions:

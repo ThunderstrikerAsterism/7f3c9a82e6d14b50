@@ -148,7 +148,7 @@ test("client Excel is native saved, previewed, backed up, and revision checked",
   assert.match(manager, /<ClientWorkbookTools onSave=\{onSave\}/);
   assert.match(ui, /await exportClientWorkbook\(current\)/);
   const adapter=read("src/native-client-workbook.ts");
-  const native=read("src-tauri/src/business_core/catalog_clients/client_preview.rs");
+  const native=read("crates/bando-data-access/src/business_core/catalog_clients/client_preview.rs");
   assert.match(ui, /await previewNativeClientWorkbook\(current, file\)/);
   assert.match(adapter, /"catalog_clients", "preview_client_rows"/);
   assert.match(native, /fn collision\(/);

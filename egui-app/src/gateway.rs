@@ -20,7 +20,7 @@ pub(crate) use bando_data_access::native_rules::reception_managed_vat_preview_li
 #[cfg(not(test))]
 use bando_data_access::native_recognition as recognition;
 #[cfg(test)]
-#[path = "../../src-tauri/src/business_core/recognition/mod.rs"]
+#[path = "../../crates/bando-data-access/src/business_core/recognition/mod.rs"]
 mod recognition;
 pub(crate) use recognition::{compare_approval_observations,fit_snapshot_client_id,BoundFitReview,StoredTypePolicy,valid_used_order_evidence,verify_used_order_evidence,verify_used_order_evidence_many};
 #[cfg(test)]
@@ -43,12 +43,12 @@ pub(crate) fn fit_learning_for_test(request:&Value,read:impl FnOnce(&[&Value],&V
 #[cfg(not(test))]
 pub(crate) use bando_data_access::native_rules as rules;
 #[cfg(test)]
-#[path = "../../src-tauri/src/business_core/rules/mod.rs"]
+#[path = "../../crates/bando-data-access/src/business_core/rules/mod.rs"]
 pub(crate) mod rules;
-#[path = "../../src-tauri/src/business_core/output/mod.rs"]
+#[path = "../../crates/bando-data-access/src/business_core/output/mod.rs"]
 pub(crate) mod output;
 pub(crate) use output::{format_automatic_greeting_for_display,resolve_automatic_greeting};
-#[path = "../../src-tauri/src/business_core/catalog_clients/title_clients.rs"]
+#[path = "../../crates/bando-data-access/src/business_core/catalog_clients/title_clients.rs"]
 mod native_title_clients;
 
 #[derive(Clone, Copy, Debug)]

@@ -174,7 +174,7 @@ test("startup mounting and native wiring keep TEST and production apart",()=>{
   const runtime=read("src/factory-reply-auto.ts");
   assert.match(runtime,/engine\.checkDuplicate\(current, source\.id\)/);
   assert.doesNotMatch(runtime,/current\.factoryReplies\?\.some/);
-  assert.match(read("src-tauri/src/business_core/rules/factory_reply.rs"),/factory_reply_duplicate/);
+  assert.match(read("crates/bando-data-access/src/business_core/rules/factory_reply.rs"),/factory_reply_duplicate/);
   assert.match(rust,/write_snapshot\(conn, candidate, expected_revision, true\)/);
   assert.match(app,/<FactoryReplyWatcher/);
   assert.match(settings,/수신 폴더 선택/);

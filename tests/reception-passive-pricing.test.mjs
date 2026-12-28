@@ -21,7 +21,7 @@ test("a saved legacy order must never passively adopt current master prices or f
   const snapshot = structuredClone(original);
   // Historical saved order must never auto-reprice; compiled Rust owns the
   // decision, not the retired TypeScript repriceOrder helper.
-  const native = readFileSync(new URL("../src-tauri/src/business_core/rules/pricing.rs", import.meta.url), "utf8");
+  const native = readFileSync(new URL("../crates/bando-data-access/src/business_core/rules/pricing.rs", import.meta.url), "utf8");
   assert.match(native, /let refresh = flag\(payload, "explicitEdit"\) \|\| should_refresh\(payload\)\?/);
   assert.match(native, /if !refresh \{/);
   assert.match(native, /passive_catalog_reprice_keeps_frozen_shipments_at_original_price/);
@@ -75,7 +75,7 @@ test("native Rust pricing/shipping effects protect persisted records and explici
   }
   assert.match(source, /action: "prepare_order_edit"/,
     "Explicit staff edits must delegate shipping invalidation to Rust");
-  const rust = readFileSync(new URL("../src-tauri/src/business_core/rules/order_edit.rs", import.meta.url), "utf8");
+  const rust = readFileSync(new URL("../crates/bando-data-access/src/business_core/rules/order_edit.rs", import.meta.url), "utf8");
   assert.match(rust, /set\(order,"shippingFee",Value::Null\)/);
   assert.match(rust, /set\(order,"shippingVersion",json!\(""\)\)/);
   assert.doesNotMatch(source, /recommendShipping\(previous, state\)/,

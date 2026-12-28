@@ -8,9 +8,9 @@ const adapter = source("src/orders/native-rules.ts");
 const queue = source("src/WorkflowQueue.tsx");
 const correction = source("src/CorrectionPanel.tsx");
 const retail = source("src/orders/RetailOrderDialog.tsx");
-const rustRules = source("src-tauri/src/business_core/rules/mod.rs");
-const nativeCorrection = source("src-tauri/src/business_core/rules/correction_rules.rs");
-const nativeRetail = source("src-tauri/src/business_core/rules/retail_operations.rs");
+const rustRules = source("crates/bando-data-access/src/business_core/rules/mod.rs");
+const nativeCorrection = source("crates/bando-data-access/src/business_core/rules/correction_rules.rs");
+const nativeRetail = source("crates/bando-data-access/src/business_core/rules/retail_operations.rs");
 
 // These checks assert UI-to-IPC wiring, not runtime GUI behavior. All native
 // business decisions are independently compared with real TS originals by
@@ -62,7 +62,7 @@ test("direct-entry retail confirm goes through the native reducer and preserves 
 test("customer-approved product resolution uses native Rust, not TS fallback", () => {
   const resolver = source("src/IssueResolver.tsx");
   const desk = source("src/OrderDesk.tsx");
-  const nativeProduct = source("src-tauri/src/business_core/rules/product_confirmation.rs");
+  const nativeProduct = source("crates/bando-data-access/src/business_core/rules/product_confirmation.rs");
   assert.match(resolver, /const result = await nativeResolveProduct\(/);
   assert.doesNotMatch(resolver, /resolveProduct\(\s*state,/);
   assert.match(desk, /const result = await nativeConfirmProposedProduct\(state, draft, r\.id, i\.id\)/);
@@ -74,13 +74,13 @@ test("customer-approved product resolution uses native Rust, not TS fallback", (
 });
 
 test("native raw correction entrypoint exists in Rust rules", () => {
-  const nativeRaw = source("src-tauri/src/business_core/rules/raw_corrections.rs");
+  const nativeRaw = source("crates/bando-data-access/src/business_core/rules/raw_corrections.rs");
   assert.match(nativeRaw, /correct_working_raw/);
 });
 
 test("unconfirmed reception removal uses compiled Rust before atomic SQLite save", () => {
   const app = source("src/app/useAppModel.ts");
-  const nativeReception = source("src-tauri/src/business_core/rules/reception_operations.rs");
+  const nativeReception = source("crates/bando-data-access/src/business_core/rules/reception_operations.rs");
   assert.match(app, /"rules", "apply_reception_action"/);
   assert.match(app, /action: "persisted_reception_state", before: state!, state: billed/);
   assert.match(app, /if \(sameValue\(persistent, state\)\)/);
@@ -91,8 +91,8 @@ test("unconfirmed reception removal uses compiled Rust before atomic SQLite save
 
 test("factory correction clipboard and display use fresh Rust projection without TypeScript fallback", () => {
   const panel = source("src/CorrectionPanel.tsx");
-  const native = source("src-tauri/src/business_core/output/corrections.rs");
-  const dispatcher = source("src-tauri/src/business_core/output/mod.rs");
+  const native = source("crates/bando-data-access/src/business_core/output/corrections.rs");
+  const dispatcher = source("crates/bando-data-access/src/business_core/output/mod.rs");
   assert.match(panel, /"output", "render_correction_summaries"/);
   assert.match(panel, /correctionsView\?\.source === state/);
   assert.match(panel, /await window\.bando!\.copy\(native\.text\)/);
@@ -106,7 +106,7 @@ test("Kakao title-to-client decisions are Rust-owned in both UI entrypoints", ()
   const kakao = source("src/KakaoClients.tsx");
   const reception = source("src/SourceDocument.tsx");
   const adapter = source("src/native-title-clients.ts");
-  const native = source("src-tauri/src/business_core/catalog_clients/title_clients.rs");
+  const native = source("crates/bando-data-access/src/business_core/catalog_clients/title_clients.rs");
   assert.match(kakao, /await nativeRememberTitle\(/);
   assert.doesNotMatch(kakao, /rememberTitle\(\s*state/);
   assert.match(reception, /nativeAutoReceptionClient\(/);
@@ -122,11 +122,11 @@ test("Kakao title-to-client decisions are Rust-owned in both UI entrypoints", ()
 test("order edit history is frozen natively at commit without delaying controlled inputs", () => {
   const app = source("src/app/useAppModel.ts");
   const desk = source("src/orders/useOrderDesk.tsx");
-  const rust = source("src-tauri/src/business_core/rules/reply_rules.rs");
-  const dispatcher = source("src-tauri/src/business_core/rules/mod.rs");
+  const rust = source("crates/bando-data-access/src/business_core/rules/reply_rules.rs");
+  const dispatcher = source("crates/bando-data-access/src/business_core/rules/mod.rs");
   assert.match(desk, /next\.pendingNativeEdit = firstIntent/);
   assert.match(desk, /at: new Date\(\)\.toISOString\(\), reason, recalculateShipping/);
-  const nativeEdit = source("src-tauri/src/business_core/rules/order_edit.rs");
+  const nativeEdit = source("crates/bando-data-access/src/business_core/rules/order_edit.rs");
   assert.match(nativeEdit, /set\(order,"pendingBillingSnapshot"/);
   assert.match(nativeEdit, /"prepare_order_edit" => prepare_edit\(payload\)/);
   assert.doesNotMatch(desk, /billingSnapshot\(previous, state, reason\)/);
@@ -141,8 +141,8 @@ test("order edit history is frozen natively at commit without delaying controlle
 
 test("manual classification final approved order is produced by native Rust, never TS applyManual", () => {
   const manual = source("src/orders/ManualClassification.tsx");
-  const rust = source("src-tauri/src/business_core/rules/manual_classification.rs");
-  const dispatcher = source("src-tauri/src/business_core/rules/mod.rs");
+  const rust = source("crates/bando-data-access/src/business_core/rules/manual_classification.rs");
+  const dispatcher = source("crates/bando-data-access/src/business_core/rules/mod.rs");
   assert.match(manual, /"rules", "apply_manual_classification"/);
   assert.match(manual, /assignmentOrder: Object\.keys\(submittedModel\.assignments\)/);
   assert.match(manual, /onApply\(prepared\)/);
@@ -158,7 +158,7 @@ test("factory history owns native review and correction; critical alert modal ne
   const notice = source("src/FactoryNotifications.tsx");
   const history = source("src/FactoryReplyHistory.tsx");
   const adapter = source("src/native-factory-conflict-review.ts");
-  const rust = source("src-tauri/src/business_core/rules/factory_reply.rs");
+  const rust = source("crates/bando-data-access/src/business_core/rules/factory_reply.rs");
   assert.match(history, /"rules", "factory_reply_review_statuses"/);
   assert.match(history, /nativeReview\?\.source === reviewSource/);
   assert.match(history, /nativeFactoryConflictConfirmation\(/);
@@ -175,8 +175,8 @@ test("freight managers read tariff rule and current status from native Rust", ()
   const group = source("src/ShippingManager.tsx");
   const product = source("src/ProductFreightPanel.tsx");
   const adapter = source("src/useNativeShippingRead.ts");
-  const rust = source("src-tauri/src/business_core/rules/shipping_read.rs");
-  const rules = source("src-tauri/src/business_core/rules/shipping.rs");
+  const rust = source("crates/bando-data-access/src/business_core/rules/shipping_read.rs");
+  const rules = source("crates/bando-data-access/src/business_core/rules/shipping.rs");
   assert.match(group, /useNativeShippingRead\(effectiveState\)/);
   assert.match(product, /action: "product_freight_view", state/);
   assert.match(product, /action: "reset_product_freight_rule", state/);
@@ -195,7 +195,7 @@ test("freight managers read tariff rule and current status from native Rust", ()
 
 test("OCR, pasted and cleared reception drafts use Rust, never the old TS reducer", () => {
   const component = source("src/SourceDocument.tsx");
-  const native = source("src-tauri/src/business_core/rules/reception_operations.rs");
+  const native = source("crates/bando-data-access/src/business_core/rules/reception_operations.rs");
   assert.match(component, /action: "replace_reception", order: source/);
   assert.match(component, /const next = await nativeReplaceReception\(order, raw\)/);
   assert.match(component, /await nativeReplaceReception\(order, ""\)/);
@@ -211,7 +211,7 @@ test("global badge counts unread critical alerts; pending factory reviews stay i
   const app = source("src/App.tsx");
   const header = source("src/app/AppHeader.tsx");
   const history = source("src/FactoryReplyHistory.tsx");
-  const native = source("src-tauri/src/business_core/rules/factory_reply.rs");
+  const native = source("crates/bando-data-access/src/business_core/rules/factory_reply.rs");
   assert.match(app, /notificationCount=\{inbox\.filter\(\(entry\) => !entry\.read\)\.length\}/);
   assert.match(app, /priority: "critical"/);
   assert.doesNotMatch(app, /"factory_reply_review_statuses"|replyNeedsReview\(/);

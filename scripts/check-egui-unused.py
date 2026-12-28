@@ -72,7 +72,7 @@ def self_test():
                 "message": {"code": {"code": code}, "spans": [{"is_primary": True, "file_name": path}]}}
     assert app_diagnostic(event("src/theme.rs"))
     assert app_diagnostic(event(str(APP / "src" / "button" / "mod.rs"), "unused_imports"))
-    assert not app_diagnostic(event("src/../../src-tauri/src/business_core/rules/mod.rs"))
+    assert not app_diagnostic(event("src/../../crates/bando-data-access/src/business_core/rules/mod.rs"))
     assert not app_diagnostic(event("src/theme.rs", code="deprecated"))
     assert not app_diagnostic(event("src/theme.rs", name="bando-data-access"))
     assert not app_diagnostic(event("src/theme.rs", kind="test"))

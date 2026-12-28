@@ -15,6 +15,7 @@ mod working_receptions;
 mod egui_shipping_bridge;
 mod sale_unit_migration;
 mod product_name_enrichment;
+#[path = "../../crates/bando-data-access/src/business_core/mod.rs"]
 mod business_core;
 #[cfg(test)]
 mod workflow_sqlite_integration_tests;

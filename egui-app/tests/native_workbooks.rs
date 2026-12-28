@@ -1,7 +1,7 @@
 //! Binary workbook tests, no installed app, actual business DB or legacy Node.
 #[path="../src/native_workbooks.rs"]
 mod native_workbooks;
-#[path="../../src-tauri/src/business_core/catalog_clients/client_preview.rs"]
+#[path="../../crates/bando-data-access/src/business_core/catalog_clients/client_preview.rs"]
 mod client_preview;
 use bando_data_access::native_rules as factory_reply;
 use serde_json::{json,Value};

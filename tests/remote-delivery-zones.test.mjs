@@ -61,9 +61,9 @@ test("address labels from an unrelated district never trigger an island decision
 });
 
 test("Rust operation remains pure, read-only and based on this versioned dataset", () => {
-  const rust = source("src-tauri/src/business_core/rules/remote_delivery.rs");
-  const router = source("src-tauri/src/business_core/rules/mod.rs");
-  assert.match(rust, /include_str!\("\.\.\/\.\.\/\.\.\/resources\/remote-delivery-zones\.json"\)/);
+  const rust = source("crates/bando-data-access/src/business_core/rules/remote_delivery.rs");
+  const router = source("crates/bando-data-access/src/business_core/rules/mod.rs");
+  assert.match(rust, /include_str!\("\.\.\/\.\.\/\.\.\/\.\.\/\.\.\/src-tauri\/resources\/remote-delivery-zones\.json"\)/);
   assert.match(rust, /"suggestedChecked": result == "auto"/);
   assert.match(rust, /"requiresReview": result == "review"/);
   assert.match(router, /"detect_remote_delivery_area" => remote_delivery::detect\(&payload\)/);

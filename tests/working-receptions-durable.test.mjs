@@ -59,7 +59,7 @@ test("native SQLite working receipts never alter confirmed order ledger or histo
   assert.match(model,/setRestoreEpoch\(\(current\) => current \+ 1\)/);
   assert.match(source("src/App.tsx"),/key=\{model\.restoreEpoch\}/);
   assert.doesNotMatch(model,/pendingDraftCount|미완성 발주서 처리/);
-  assert.match(source("src-tauri/src/business_core/rules/workflow.rs"),/set\(order,"confirmedAt",json!\(now\)\)/);
+  assert.match(source("crates/bando-data-access/src/business_core/rules/workflow.rs"),/set\(order,"confirmedAt",json!\(now\)\)/);
 });
 
 test("navigation waits for the second SQLite commit, not a settled previous enqueue", async () => {

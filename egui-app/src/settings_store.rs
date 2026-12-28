@@ -10,7 +10,7 @@ use rusqlite::{params,Connection,TransactionBehavior};
 use serde_json::{json,Map,Value};
 use std::{time::{Duration,SystemTime,UNIX_EPOCH},path::PathBuf};
 
-#[path = "../../src-tauri/src/business_core/rules/settings_accounts.rs"]
+#[path = "../../crates/bando-data-access/src/business_core/rules/settings_accounts.rs"]
 mod native_settings_accounts;
 
 const SETTINGS_CAP:usize=512*1024;

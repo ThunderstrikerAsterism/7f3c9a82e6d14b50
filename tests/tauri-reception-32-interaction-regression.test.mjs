@@ -50,7 +50,7 @@ test("two unconfirmed receipts are not discarded and are previewed independently
   assert.match(hub, /const newlyConfirmed = new Set\(next\.orders/);
   assert.match(native, /reconcile_workflow/);
   // Unsaved draft previews remain isolated from the durable SQLite commit.
-  const reception = read("src-tauri/src/business_core/rules/reception_operations.rs");
+  const reception = read("crates/bando-data-access/src/business_core/rules/reception_operations.rs");
   assert.match(reception, /"persisted_reception_state"/);
   assert.match(reception, /\.retain\(\|o\|!drafts\.contains\(str_field\(o,"id"\)\)\)/);
 });

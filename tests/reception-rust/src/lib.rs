@@ -3,7 +3,7 @@
 #[cfg(test)]
 extern crate self as bando_data_access;
 #[cfg(test)]
-#[path = "../../../src-tauri/src/business_core/rules/catalog_membership.rs"]
+#[path = "../../../crates/bando-data-access/src/business_core/rules/catalog_membership.rs"]
 pub mod catalog_membership;
 #[cfg(test)]
 pub use catalog_membership::{registered_product,selectable_product};

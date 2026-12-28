@@ -4,7 +4,7 @@ import { test } from "node:test";
 const read = (path) => readFileSync(new URL("../" + path, import.meta.url), "utf8");
 
 test("native validation holds only untrustworthy rows and still enforces safe matching", () => {
-  const rust=read("src-tauri/src/business_core/rules/factory_reply.rs");
+  const rust=read("crates/bando-data-access/src/business_core/rules/factory_reply.rs");
   assert.doesNotMatch(rust,/if field\(source,"trackingNumeric"\)==true\{\s*return Err/);
   assert.doesNotMatch(rust,/return Err\(format!\("\{n\}행: 표준 양식의 J열/);
   assert.match(rust,/numeric_risk/);

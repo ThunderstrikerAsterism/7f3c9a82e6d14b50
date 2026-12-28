@@ -6,11 +6,11 @@ const read = (path) => readFileSync(new URL("../" + path, import.meta.url), "utf
 test("Registration UI is connected to the real preview and version-checked state save", () => {
   const ui = read("src/RegistrationManager.tsx");
   const previewAdapter=read("src/native-registration-workbook.ts");
-  const previewRust=read("src-tauri/src/business_core/catalog_clients/registration_preview.rs");
+  const previewRust=read("crates/bando-data-access/src/business_core/catalog_clients/registration_preview.rs");
   assert.match(ui, /previewNativeRegistrationWorkbook\(current, file\)/);
   assert.match(previewAdapter, /"catalog_clients", "preview_registration_rows"/);
   assert.match(previewRust, /fn matching_category\(/);
-  const native=read("src-tauri/src/business_core/catalog_clients/registration.rs");
+  const native=read("crates/bando-data-access/src/business_core/catalog_clients/registration.rs");
   assert.match(ui, /"catalog_clients", "prepare_registration_commit"/);
   assert.match(native, /fn existing_matches\(/);
   assert.match(native, /deletedProductKeys/);

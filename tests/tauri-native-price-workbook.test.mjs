@@ -7,7 +7,7 @@ test("orphaned price workbook UI and obsolete native adapter are retired",()=>{
     "src/ProductPriceWorkbookTools.tsx",
     "src/native-price-workbook.ts",
     "src/product-price-xlsx.ts",
-    "src-tauri/src/business_core/catalog_clients/price_workbook.rs",
+    "crates/bando-data-access/src/business_core/catalog_clients/price_workbook.rs",
   ]) assert.equal(existsSync(file(path)),false,path);
   assert.match(readFileSync(file("tests/rust-migration/oracles/product-price-xlsx.ts"),"utf8"),/previewPriceWorkbook/);
   const view=readFileSync(file("src/ProductSyncWorkbookTools.tsx"),"utf8");

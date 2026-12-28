@@ -6,8 +6,8 @@ const source=(p)=>readFileSync(new URL("../"+p,import.meta.url),"utf8");
 test("live React reception merges Rust recognition results only through compiled Rust",()=>{
   const hook=source("src/orders/useOrderDesk.tsx");
   const adapter=source("src/orders/rust-reception.ts");
-  const rust=source("src-tauri/src/business_core/rules/reception_merge.rs");
-  const routing=source("src-tauri/src/business_core/rules/mod.rs");
+  const rust=source("crates/bando-data-access/src/business_core/rules/reception_merge.rs");
+  const routing=source("crates/bando-data-access/src/business_core/rules/mod.rs");
   assert.match(hook,/"rules", "merge_reception_analysis"/);
   assert.match(hook,/assertRustReceptionAnalysis\(result, source\)/);
   assert.doesNotMatch(hook,/\bapplyRustReceptionAnalysis\(/);
@@ -21,8 +21,8 @@ test("live React reception merges Rust recognition results only through compiled
 });
 test("manual source and quantity mutations are Rust-owned",()=>{
   const ui=source("src/orders/ManualClassification.tsx");
-  const rust=source("src-tauri/src/business_core/rules/manual_structure.rs");
-  const router=source("src-tauri/src/business_core/rules/mod.rs");
+  const rust=source("crates/bando-data-access/src/business_core/rules/manual_structure.rs");
+  const router=source("crates/bando-data-access/src/business_core/rules/mod.rs");
   const actions=["resize_manual_rows","add_manual_item","remove_manual_item",
     "confirm_manual_quantity","set_manual_quantity_draft",
     "step_manual_quantity","reset_manual_rows"];

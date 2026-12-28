@@ -1,9 +1,9 @@
 //! JSON Lines adapter used by the TypeScript-vs-Rust parity comparison.
 //! Cargo invocation: cargo run --quiet --manifest-path
 //! tests/rust-migration/rules/Cargo.toml --bin json_rules
-#[path = "../../../../../src-tauri/src/business_core/rules/mod.rs"]
+#[path = "../../../../../crates/bando-data-access/src/business_core/rules/mod.rs"]
 mod rules;
-#[path = "../../../../../src-tauri/src/business_core/recognition/mod.rs"]
+#[path = "../../../../../crates/bando-data-access/src/business_core/recognition/mod.rs"]
 mod recognition;
 
 use std::io::{self, BufRead};

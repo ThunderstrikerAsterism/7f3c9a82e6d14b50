@@ -53,7 +53,7 @@ test("92 exact mapped names have source-grounded change records; no unproven des
 test("factory diamond never leaks into product names, buyer messages, or store export",()=>{
   const factory = src("tests/rust-migration/oracles/factory-export.ts");
   assert.match(factory,/"◆ " \+ trim\(item\.name\)/);
-  assert.ok(!src("src-tauri/src/business_core/output/messages.rs").includes("◆"));
+  assert.ok(!src("crates/bando-data-access/src/business_core/output/messages.rs").includes("◆"));
   assert.ok(!src("src/domain.ts").includes("◆"));
   assert.ok(!src("tests/rust-migration/oracles/automatic-message.ts").includes("◆"));
   assert.ok(!src("src/store-export.ts").includes("◆"));

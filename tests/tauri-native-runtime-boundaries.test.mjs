@@ -5,7 +5,7 @@ const read = (path) => readFileSync(new URL("../" + path, import.meta.url), "utf
 
 test("manual final application is Rust-owned and failure preserves draft", () => {
   const view = read("src/orders/ManualClassification.tsx");
-  const router = read("src-tauri/src/business_core/rules/mod.rs");
+  const router = read("crates/bando-data-access/src/business_core/rules/mod.rs");
   assert.match(view, /"rules", "apply_manual_classification"/);
   assert.match(view, /latestInputs\.current\.order !== submittedOrder/);
   assert.match(view, /latestInputs\.current\.model !== submittedModel/);
@@ -20,11 +20,11 @@ test("manual final application is Rust-owned and failure preserves draft", () =>
 
 test("historical billing snapshot uses first edit metadata and native saved original", () => {
   const editor = read("src/orders/useOrderDesk.tsx");
-  const save = read("src-tauri/src/business_core/rules/order_save.rs");
+  const save = read("crates/bando-data-access/src/business_core/rules/order_save.rs");
   const types = read("src/types.ts");
   assert.doesNotMatch(editor, /\bbillingSnapshot\(/);
   assert.match(editor, /next\.pendingNativeEdit = firstIntent/);
-  const nativeEdit = read("src-tauri/src/business_core/rules/order_edit.rs");
+  const nativeEdit = read("crates/bando-data-access/src/business_core/rules/order_edit.rs");
   assert.match(nativeEdit, /set\(order,"pendingBillingSnapshot"/);
   assert.match(nativeEdit, /"prepare_order_edit" => prepare_edit\(payload\)/);
   assert.match(save, /super::reply_rules::billing\(previous,state,reason,at\)/);
@@ -38,7 +38,7 @@ test("historical billing snapshot uses first edit metadata and native saved orig
 test("shipping manager reads editable tariff and current combination from Rust", () => {
   const manager = read("src/ShippingManager.tsx");
   const hook = read("src/useNativeShippingRead.ts");
-  const router = read("src-tauri/src/business_core/rules/mod.rs");
+  const router = read("crates/bando-data-access/src/business_core/rules/mod.rs");
   assert.match(manager, /useNativeShippingRead\(effectiveState\)/);
   assert.match(manager, /freightRead\.combination\(c\.id\)/);
   assert.match(manager, /freightRead\.group\(g\.id\)\?\.editableRule/);
@@ -66,7 +66,7 @@ test("factory history reviews and correction copy are native; critical-only moda
 
 test("automatic message template validation is native before backup or SQLite patch", () => {
   const editor = read("src/AutomaticMessageTemplateManager.tsx");
-  const native = read("src-tauri/src/business_core/rules/message_template_validation.rs");
+  const native = read("crates/bando-data-access/src/business_core/rules/message_template_validation.rs");
   const parity = read("tests/rust-migration/rules/parity/compare.mts");
   assert.match(editor, /"rules", "validate_automatic_templates"/);
   assert.doesNotMatch(editor, /\bvalidateAutomaticMessageTemplates\(/);
@@ -79,7 +79,7 @@ test("automatic message template validation is native before backup or SQLite pa
 test("selected catalog items in reception and correction come from Rust", () => {
   const desk = read("src/orders/useOrderDesk.tsx");
   const correction = read("src/CorrectionPanel.tsx");
-  const router = read("src-tauri/src/business_core/rules/mod.rs");
+  const router = read("crates/bando-data-access/src/business_core/rules/mod.rs");
   const parity = read("tests/rust-migration/rules/parity/compare.mts");
   for (const source of [desk, correction]) {
     assert.match(source, /"rules", "create_catalog_item"/);
@@ -102,7 +102,7 @@ test("reception no longer runs dead TypeScript shared-color eligibility per rend
 
 test("reception demo-product eligibility is Rust-owned before matching", () => {
   const desk = read("src/orders/useOrderDesk.tsx");
-  const rust = read("src-tauri/src/business_core/recognition/mod.rs");
+  const rust = read("crates/bando-data-access/src/business_core/recognition/mod.rs");
   assert.ok(desk.includes('"recognition", "analyze_order"'));
   assert.ok(!desk.includes('products: state.products.filter('));
   assert.ok(rust.includes('let mut reception = state.clone()'));
@@ -112,7 +112,7 @@ test("reception demo-product eligibility is Rust-owned before matching", () => {
 
 test("transferred or confirmed recipient repricing is Rust-owned", () => {
   const desk=read("src/orders/useOrderDesk.tsx");
-  const rust=read("src-tauri/src/business_core/rules/pricing.rs");
+  const rust=read("crates/bando-data-access/src/business_core/rules/pricing.rs");
   assert.ok(desk.includes('"rules", "reprice_order"'));
   assert.ok(!desk.includes('for (const r of next.recipients)'));
   assert.ok(rust.includes('let frozen:Vec<String>'));

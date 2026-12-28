@@ -19,12 +19,12 @@ fn product_url_ok(value:&str)->bool {
         url.path().starts_with("/product/")
 }
 use bando_data_access::native_client_search as client_search;
-#[path = "../../src-tauri/src/business_core/catalog_clients/queries.rs"]
+#[path = "../../crates/bando-data-access/src/business_core/catalog_clients/queries.rs"]
 mod native_queries;
 pub(crate) use native_queries::{registered_product,UNASSIGNED_BRAND_FILTER};
-#[path = "../../src-tauri/src/business_core/catalog_clients/model_groups.rs"]
+#[path = "../../crates/bando-data-access/src/business_core/catalog_clients/model_groups.rs"]
 mod native_model_groups;
-#[path = "../../src-tauri/src/business_core/catalog_clients/aliases.rs"]
+#[path = "../../crates/bando-data-access/src/business_core/catalog_clients/aliases.rs"]
 mod native_aliases;
 
 /// Render the exact Rust alias diagnostics from the original React query.

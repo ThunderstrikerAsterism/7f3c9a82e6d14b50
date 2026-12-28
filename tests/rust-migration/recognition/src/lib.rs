@@ -1,6 +1,6 @@
 // This test crate compiles and exercises the real production recognition module.
 // No duplicate or mock recognition implementation is used here.
-#[path = "../../../../src-tauri/src/business_core/recognition/mod.rs"]
+#[path = "../../../../crates/bando-data-access/src/business_core/recognition/mod.rs"]
 pub mod recognition;
 
 #[cfg(test)]

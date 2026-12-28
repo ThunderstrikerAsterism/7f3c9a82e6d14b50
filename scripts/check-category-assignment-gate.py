@@ -21,8 +21,8 @@ function_regions = RUST["function_regions"]
 STORAGE = "crates/bando-data-access/src/storage.rs"
 RELATIONAL = "crates/bando-data-access/src/relational_write.rs"
 PRODUCT = "crates/bando-data-access/src/product_commands.rs"
-CATALOG = "src-tauri/src/business_core/catalog_clients.rs"
-CATEGORIES = "src-tauri/src/business_core/catalog_clients/categories.rs"
+CATALOG = "crates/bando-data-access/src/business_core/catalog_clients.rs"
+CATEGORIES = "crates/bando-data-access/src/business_core/catalog_clients/categories.rs"
 TAURI = "src-tauri/src/lib.rs"
 # Match canonical exact call and propagated error, not comments or strings.
 FIRST = {

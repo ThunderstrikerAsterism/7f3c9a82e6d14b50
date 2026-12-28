@@ -103,7 +103,7 @@ test("representative-model notices are generated only from employee selection ev
 test("model-group UI, employee resolver, Rust persistence and messages use product IDs", () => {
   const ui = source("src/ColorGuidanceManager.tsx");
   const resolver = source("src/IssueResolver.tsx");
-  const native = source("src-tauri/src/business_core/catalog_clients/model_groups.rs");
+  const native = source("crates/bando-data-access/src/business_core/catalog_clients/model_groups.rs");
    const messages = source("egui-app/src/automatic_message_manager.rs");
   assert.match(ui, /active\.representativeProductId===id/);
   assert.match(ui, /g\[activeId\]\.representativeProductId=id/);

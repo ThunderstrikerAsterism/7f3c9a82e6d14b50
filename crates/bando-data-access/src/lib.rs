@@ -33,13 +33,13 @@ mod product_commands;
 mod settings_commands;
 // Keep the original business_core module names: nested native manual
 // classification rules resolve super::super::recognition.
-#[path = "../../../src-tauri/src/business_core/rules/mod.rs"]
+#[path = "../../../crates/bando-data-access/src/business_core/rules/mod.rs"]
 mod rules;
 pub use rules::terminology;
 pub use rules::shipping::{INITIAL_BASIS_STARTED_AT,registered_dispatch_location,dispatch_tariff_matches,dispatch_location_label,resolve_product_dispatch_location,active_dispatch_location,
     shipping_group_origin,shipping_group_id_at,set_shipping_group_at,combination_origin,dispatch_basis,dispatch_basis_rows};
 pub use rules::{dispatch_mode,queue_dispatch_mode};
-#[path = "../../../src-tauri/src/business_core/recognition/mod.rs"]
+#[path = "../../../crates/bando-data-access/src/business_core/recognition/mod.rs"]
 mod recognition;
 pub use recognition::{category_evidence,product_text_evidence};
 pub use recognition::model::{CatalogIndex,CatalogProduct,model_key as recognition_model_key,model_names as recognition_model_names,

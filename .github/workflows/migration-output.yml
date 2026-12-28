@@ -4,7 +4,7 @@ on:
   pull_request:
     branches: [main]
     paths:
-      - 'src-tauri/src/business_core/**'
+      - 'crates/bando-data-access/src/business_core/**'
       - 'src-tauri/resources/state-seed.json'
       - 'crates/bando-data-access/**'
       - 'tests/rust-migration/**'

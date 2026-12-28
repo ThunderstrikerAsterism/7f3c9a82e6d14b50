@@ -1,15 +1,15 @@
 // Reuse the exact pure URL validator without the SQLite catalog crate.
 extern crate self as bando_data_access;
-#[path = "../../../../src-tauri/src/business_core/catalog_clients/product_url.rs"]
+#[path = "../../../../crates/bando-data-access/src/business_core/catalog_clients/product_url.rs"]
 mod product_url;
 pub use product_url::product_url_ok;
 pub use rules::shipping::dispatch_location_label;
 
-#[path = "../../../../src-tauri/src/business_core/output/mod.rs"]
+#[path = "../../../../crates/bando-data-access/src/business_core/output/mod.rs"]
 pub mod output;
-#[path = "../../../../src-tauri/src/business_core/rules/mod.rs"]
+#[path = "../../../../crates/bando-data-access/src/business_core/rules/mod.rs"]
 pub mod rules;
-#[path = "../../../../src-tauri/src/business_core/recognition/mod.rs"]
+#[path = "../../../../crates/bando-data-access/src/business_core/recognition/mod.rs"]
 pub mod recognition;
 
 #[cfg(test)]

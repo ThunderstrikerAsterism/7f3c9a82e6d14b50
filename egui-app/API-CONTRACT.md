@@ -24,7 +24,7 @@ egui UI (main.rs)
 reception_service.rs   — 결과 조합·표시용 읽기 전용 모델
     ↓
 BandoGateway (gateway.rs)  — catalog / read-only Rust operations / revisioned working-source
-    ├── LocalGateway  → 기존 src-tauri/src/business_core/recognition, rules
+    ├── LocalGateway  → 기존 crates/bando-data-access/src/business_core/recognition, rules
     │                  → 격리 egui-preview.sqlite3 (초기 카탈로그는 state-seed.json)
     └── HttpGateway   → HTTPS JSON API (명시적 선택시에만 사용)
 ```

@@ -19,8 +19,8 @@ test("manual grid parses edited quantity using native Rust, never TS legacy pars
 });
 test("manual draft quantity edits and steppers use Rust result fields, not JS calculations", () => {
   const source = read("src/orders/ManualClassification.tsx");
-  const core = read("src-tauri/src/business_core/rules/manual_structure.rs");
-  const router = read("src-tauri/src/business_core/rules/mod.rs");
+  const core = read("crates/bando-data-access/src/business_core/rules/manual_structure.rs");
+  const router = read("crates/bando-data-access/src/business_core/rules/mod.rs");
   assert.match(source,/action: "set_manual_quantity_draft", model, cell, value/);
   assert.match(source,/action: "step_manual_quantity", model, cell, delta/);
   assert.match(source,/setModel\(\(current\) => applyNativeQuantity\(current, updated, cell\)\)/);
@@ -31,7 +31,7 @@ test("manual draft quantity edits and steppers use Rust result fields, not JS ca
 });
 
 test("manual quantity Rust implementation has executable original TS differential cases", () => {
-  const core = read("src-tauri/src/business_core/rules/manual_classification.rs");
+  const core = read("crates/bando-data-access/src/business_core/rules/manual_classification.rs");
   const parity = read("tests/rust-migration/rules/parity/compare.mts");
   assert.match(core, /fn quantity_from_input\(input: &str\) -> Value/);
   assert.match(core, /action == "parse_manual_quantity"/);
@@ -41,7 +41,7 @@ test("manual quantity Rust implementation has executable original TS differentia
 
 test("manual identity/contact/note text editing is native-owned with TS parity", () => {
   const source = read("src/orders/ManualClassification.tsx");
-  const core = read("src-tauri/src/business_core/rules/manual_classification.rs");
+  const core = read("crates/bando-data-access/src/business_core/rules/manual_classification.rs");
   const parity = read("tests/rust-migration/rules/parity/compare.mts");
   assert.match(source, /action: "set_manual_recipient_field", model, cell, value/);
   assert.match(source, /manualTextRequest\.current\[key\] !== request/);

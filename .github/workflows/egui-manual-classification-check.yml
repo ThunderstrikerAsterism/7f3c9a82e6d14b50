@@ -25,7 +25,7 @@ on:
       - egui-app/src/product_manager.rs
       - egui-app/src/item_editor.rs
       - egui-app/src/pricing_basis.rs
-      - 'src-tauri/src/business_core/**'
+      - 'crates/bando-data-access/src/business_core/**'
       - 'crates/bando-data-access/**'
       - '.github/workflows/workflow-performance.yml'
       - egui-app/src/manual_source_view.rs

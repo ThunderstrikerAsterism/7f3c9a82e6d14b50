@@ -4,7 +4,7 @@ import {readFileSync} from "node:fs";
 const read=p=>readFileSync(new URL("../"+p,import.meta.url),"utf8");
 test("native shipping read refreshes only when referenced products or tariffs change",()=>{
   const source=read("src/useNativeShippingRead.ts");
-  const rust=read("src-tauri/src/business_core/rules/shipping_read.rs");
+  const rust=read("crates/bando-data-access/src/business_core/rules/shipping_read.rs");
   assert.match(source,/products: state\.products,[\s\S]*?shipping: state\.shipping/);
   assert.match(source,/\[state\.products, state\.shipping\]/);
   assert.match(source,/"shipping_read", \{ state: source \}/);
@@ -15,7 +15,7 @@ test("native shipping read refreshes only when referenced products or tariffs ch
 });
 test("product freight read ignores changes unrelated to product and freight tables",()=>{
   const source=read("src/ProductFreightPanel.tsx");
-  const rust=read("src-tauri/src/business_core/rules/shipping.rs");
+  const rust=read("crates/bando-data-access/src/business_core/rules/shipping.rs");
   assert.match(source,/products: state\.products,[\s\S]*?shipping: state\.shipping/);
   assert.match(source,/\[state\.products, state\.shipping\]/);
   assert.match(source,/action: "product_freight_view", state: freightSource/);

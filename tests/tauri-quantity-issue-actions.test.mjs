@@ -23,7 +23,7 @@ test("one-item approval executes the production Rust issue reducer with actor an
   assert.match(desk, /b\.canApproveOne !== true/);
   assert.match(desk, /canApproveOne=\{\(b\) => !exported && staffChecksActionsReady && b\.canApproveOne === true\}/);
   assert.doesNotMatch(desk, /item\.match\?\.kind === "QUANTITY"/);
-  const rust = read("src-tauri/src/business_core/rules/issues.rs");
+  const rust = read("crates/bando-data-access/src/business_core/rules/issues.rs");
   assert.match(rust, /fn can_approve_missing_quantity\(item:&Value\)->bool/);
   assert.match(rust, /!can_approve_missing_quantity\(&order\["recipients"\]\[ri\]\["items"\]\[ii\]\)/);
   assert.match(desk, /nativeApproveMissingQuantity\(/);
@@ -37,7 +37,7 @@ test("one-item approval executes the production Rust issue reducer with actor an
 
 test("Rust and TypeScript require an actual provisional decision before clearing the quantity blocker", () => {
   const ts = read("tests/rust-migration/oracles/legacy-validation.ts");
-  const rs = read("src-tauri/src/business_core/rules/issues.rs");
+  const rs = read("crates/bando-data-access/src/business_core/rules/issues.rs");
   const compare = read("tests/rust-migration/rules/parity/compare.mts");
   assert.match(ts, /kind === "QUANTITY_MISSING"/);
   assert.match(ts, /i\?\.quantityApproval\?\.quantity === 1/);

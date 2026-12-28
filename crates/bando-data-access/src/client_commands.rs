@@ -6,7 +6,7 @@
 use rusqlite::Connection;
 use serde_json::Value;
 
-#[path = "../../../src-tauri/src/business_core/catalog_clients/client_mutation.rs"]
+#[path = "../../../crates/bando-data-access/src/business_core/catalog_clients/client_mutation.rs"]
 mod native_client_mutation;
 
 const CLIENT_LIMIT: usize = 5_000;
@@ -184,7 +184,7 @@ mod client_entity_cas_tests{
     }
 }
 
-#[path = "../../../src-tauri/src/business_core/catalog_clients/client_preview.rs"]
+#[path = "../../../crates/bando-data-access/src/business_core/catalog_clients/client_preview.rs"]
 mod native_client_preview;
 
 /// Reuse the existing row validator. Keep the original source and assigned

@@ -86,7 +86,9 @@ while IFS= read -r -d '' path; do
 
     # Standalone recognition crate imports the three shared files below,
     # its own engine/fixtures and seed; it does not link the app/data crate.
-    recognition:src-tauri/src/business_core/rules/catalog_membership.rs) emit true recognition-dependency ;;
+    recognition:src-tauri/src/business_core/rules/catalog_membership.rs|recognition:crates/bando-data-access/src/business_core/rules/catalog_membership.rs) emit true recognition-dependency ;;
+    recognition:crates/bando-data-access/src/business_core/output/*|recognition:crates/bando-data-access/src/business_core/rules/*) ;;
+    recognition:crates/bando-data-access/src/business_core/*) emit true recognition-dependency ;;
     recognition:egui-app/src/*|recognition:crates/bando-data-access/src/*|recognition:src-tauri/src/business_core/output/*|recognition:src-tauri/src/business_core/rules/*|recognition:docs/*) ;;
     # These UI-only workbook entry points are not used by the isolated
     # aggregate benchmarks. Shared DB, gateway and other changes stay full.

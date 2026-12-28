@@ -28,7 +28,7 @@ test("Image preprocessing cleans up temporary object URLs even on decoding failu
 test("Brands are validated for cross-brand aliases and evidence URLs before UI save", () => {
   const manager = read("src/Classification.tsx");
   const registry = read("src/product-registry.ts");
-  const native = read("src-tauri/src/business_core/catalog_clients/brands.rs");
+  const native = read("crates/bando-data-access/src/business_core/catalog_clients/brands.rs");
   assert.match(manager, /"catalog_clients", "upsert_brand"/);
   assert.doesNotMatch(manager, /validateBrands\(next,\s*state\)/);
   assert.match(manager, /await onSave\(next\)/);
@@ -57,7 +57,7 @@ test("Image and brand fixes keep existing SQLite schema and product references",
   assert.match(rust, /CREATE TABLE IF NOT EXISTS product_index/);
   assert.match(manager, /imageOverride: "MANUAL"/);
   assert.match(manager, /imageOverride: "HIDDEN"/);
-  const native = read("src-tauri/src/business_core/catalog_clients.rs");
+  const native = read("crates/bando-data-access/src/business_core/catalog_clients.rs");
   assert.match(manager, /"catalog_clients", "upsert_product_from_editor"/);
   assert.match(native, /fn validate_product\(/);
   assert.match(native, /fn product_url_ok\(/);

@@ -194,7 +194,7 @@ test("safe approvals are backed up, revision-checked and wired to Tauri native S
   assert.match(bridge,/saveProductSyncWorkbook: \(bytes\)/);
   assert.match(manager,/<ProductSyncWorkbookTools onSave=\{onSave\}/);
   assert.match(ui,/await window\.bando!\.backup\(\)/);
-  const nativeRules=read("src-tauri/src/business_core/catalog_clients.rs");
+  const nativeRules=read("crates/bando-data-access/src/business_core/catalog_clients.rs");
   assert.match(ui,/"catalog_clients", "apply_product_workbook"/);
   assert.doesNotMatch(ui,/const result = applyUnifiedProductWorkbook\(state, review\)/);
   assert.match(nativeRules,/fn apply_product_workbook\(/);

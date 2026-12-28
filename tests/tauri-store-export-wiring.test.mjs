@@ -20,7 +20,7 @@ test("Tauri can save a store Excel independently of factory and only after previ
  assert.match(ui,/createStoreWorkbook\(preview\)/);
  assert.match(ui,/businessCoreCall<StoreExportPreview>\("output", "prepare_store_export", \{ state: latest, ids: preview.ids \}\)/);
  assert.match(ui,/await nativeFinalizeExport\(latest, "STORE", preview, savedPath\)/);
- const native=read("src/native-export.ts"), history=read("src-tauri/src/business_core/output/export_history.rs");
+ const native=read("src/native-export.ts"), history=read("crates/bando-data-access/src/business_core/output/export_history.rs");
  assert.match(native,/"output", "finalize_export"/);
  assert.match(history,/entry\["status"\]=json!\("EXPORTED"\)/);
  assert.match(history,/entry\["fileOnly"\]=json!\(true\)/);
@@ -34,7 +34,7 @@ test("a printed store workbook stays pending until a separately confirmed shipme
  assert.match(ui,/q!\.origin === "STORE"/);
  assert.match(ui,/매장 발송 확인/);
  assert.match(ui,/nativeApplyWorkflowAction\(state, "mark_store_sent", \{ queueId: q!\.id \}\)/);
- const native=read("src-tauri/src/business_core/rules/workflow.rs");
+ const native=read("crates/bando-data-access/src/business_core/rules/workflow.rs");
  assert.match(native,/"mark_store_sent" =>/);
  // The native reducer must reject non-store or already completed queues.
  assert.match(native,/if str_field\(q,"origin"\)!="STORE" \|\| !\["QUEUED","EXPORTED"\]\.contains\(&status\)/);
