@@ -3,7 +3,7 @@ import test from "node:test";
 import { readFileSync } from "node:fs";
 import { tsImport } from "tsx/esm/api";
 
-const seed = JSON.parse(readFileSync(new URL("../src-tauri/resources/state-seed.json",import.meta.url),"utf8"));
+const seed = JSON.parse(readFileSync(new URL("../crates/bando-data-access/resources/state-seed.json",import.meta.url),"utf8"));
 const {productModelNames,productNameEvidence,registeredNameCandidates} =
   await tsImport("../src/product-name-match.ts",import.meta.url);
 const {aliasProblems,sameProduct} = await tsImport("../src/matching.ts",import.meta.url);

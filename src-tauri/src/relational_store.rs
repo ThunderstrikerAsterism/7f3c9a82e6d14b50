@@ -448,7 +448,7 @@ mod tests {
         let legacy=Connection::open(&path).unwrap();
         legacy.execute_batch("CREATE TABLE app_state(id INTEGER PRIMARY KEY,payload TEXT NOT NULL)").unwrap();
         // Exercise the *real prior 303-group layout*, not the new 360-unit seed.
-        let original=include_str!("../resources/legacy-state-seed-303.json");
+        let original=include_str!("../../crates/bando-data-access/resources/legacy-state-seed-303.json");
         let previous:Value=serde_json::from_str(original).unwrap();
         assert_eq!(previous["products"].as_array().unwrap().len(),303);
         let previous_prices=previous["products"].as_array().unwrap().iter()
@@ -533,7 +533,7 @@ mod tests {
                 product_id TEXT,variant_id TEXT,payload TEXT NOT NULL);
             INSERT INTO core_schema(key,version) VALUES ('business-core',1);
         "#).unwrap();
-        let old:Value=serde_json::from_str(include_str!("../resources/legacy-state-seed-303.json")).unwrap();
+        let old:Value=serde_json::from_str(include_str!("../../crates/bando-data-access/resources/legacy-state-seed-303.json")).unwrap();
         let mut envelope=old.clone();
         strip_core(&mut envelope);
         let tx=legacy_db.transaction().unwrap();
@@ -611,7 +611,7 @@ mod tests {
         std::fs::create_dir_all(&folder).unwrap();
         let path=folder.join("source.sqlite");
         let mut original:Value=serde_json::from_str(
-            include_str!("../resources/legacy-state-seed-303.json")).unwrap();
+            include_str!("../../crates/bando-data-access/resources/legacy-state-seed-303.json")).unwrap();
         original["aliases"]=json!([{"id":"ambiguous-alias","clientId":null,
             "text":"가상 아크릴","productId":"bando-site-351"}]);
         original["revision"]=json!(14);
@@ -665,7 +665,7 @@ mod tests {
         std::fs::create_dir_all(&folder).unwrap();
         let path=folder.join("business.sqlite");
         let mut old:Value=serde_json::from_str(
-            include_str!("../resources/legacy-state-seed-303.json")).unwrap();
+            include_str!("../../crates/bando-data-access/resources/legacy-state-seed-303.json")).unwrap();
         // Recreate a historical placeholder explicitly: the bundled legacy
         // catalog itself has been cleaned. Exercise the actual migration.
         let obsolete=old["products"].as_array_mut().unwrap().iter_mut()

@@ -325,7 +325,7 @@ mod tests {
         assert_eq!(current["revision"],1);
 
         let mut legacy:Value=serde_json::from_str(
-            include_str!("../resources/legacy-state-seed-303.json")).unwrap();
+            include_str!("../../crates/bando-data-access/resources/legacy-state-seed-303.json")).unwrap();
         // Recreate obsolete stored values explicitly even though the
         // bundled legacy catalog no longer contains them.
         let obsolete=legacy["products"].as_array_mut().unwrap().iter_mut()

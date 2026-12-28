@@ -2,9 +2,9 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 const read = file => JSON.parse(readFileSync(new URL("../"+file,import.meta.url),"utf8"));
-const seed=read("src-tauri/resources/state-seed.json");
-const legacy=read("src-tauri/resources/legacy-state-seed-303.json");
-const spec=read("src-tauri/resources/microphone-stand-specifications-20261109.json");
+const seed=read("crates/bando-data-access/resources/state-seed.json");
+const legacy=read("crates/bando-data-access/resources/legacy-state-seed-303.json");
+const spec=read("crates/bando-data-access/resources/microphone-stand-specifications-20261109.json");
 
 test("both specification tables cover 18 physical models in 21 independent sale records",()=>{
   assert.equal(spec.modelCount,18);

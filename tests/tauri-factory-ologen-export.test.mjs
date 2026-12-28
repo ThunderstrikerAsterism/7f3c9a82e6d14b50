@@ -216,7 +216,7 @@ test("Factory export uses the frozen complete product name without a second colo
 
 test("frozen legacy confirmed orders resolve to a precise sale product without rewriting the factory Excel item",()=>{
   const state=stateFixture();
-  const reference=JSON.parse(read("src-tauri/resources/state-seed.json"));
+  const reference=JSON.parse(read("crates/bando-data-access/resources/state-seed.json"));
   const oldId="bando-site-351",priceId="bando-351-P00000NN000B";
   const matchedId=reference.productMappings[oldId+"|"+priceId];
   const linked=reference.products.find((p)=>p.id===matchedId);
@@ -237,7 +237,7 @@ test("frozen legacy confirmed orders resolve to a precise sale product without r
 
 test("an unresolved or forged legacy product map blocks factory export, never guesses by model",()=>{
   const state=stateFixture();
-  const seed=JSON.parse(read("src-tauri/resources/state-seed.json"));
+  const seed=JSON.parse(read("crates/bando-data-access/resources/state-seed.json"));
   const legacyId="bando-site-351",goodPrice="bando-351-P00000NN000B";
   const item=state.workflow.queue[0].snapshot.recipient.items[0];
   item.productId=legacyId; item.variantId=goodPrice;
@@ -260,7 +260,7 @@ test("an unresolved or forged legacy product map blocks factory export, never gu
 
 test("legacy wheel configuration mapping does not invent a missing distinction in the frozen item",()=>{
   const state=stateFixture();
-  const seed=JSON.parse(read("src-tauri/resources/state-seed.json"));
+  const seed=JSON.parse(read("crates/bando-data-access/resources/state-seed.json"));
   const oldId="bando-site-136";
   const mapped=seed.products.find((p)=>p.siteId==="136" && /바퀴 미포함/.test(p.name));
   assert.ok(mapped);
@@ -306,7 +306,7 @@ test("confirmed frozen factory items must match tabletop construction and type, 
 
 test("legacy mapped product refuses missing frozen color rather than inventing an attribute",()=>{
   const state=stateFixture();
-  const seed=JSON.parse(read("src-tauri/resources/state-seed.json"));
+  const seed=JSON.parse(read("crates/bando-data-access/resources/state-seed.json"));
   const old="bando-site-351",price="bando-351-P00000NN000B",target=seed.productMappings[old+"|"+price];
   const product=seed.products.find((p)=>p.id===target);
   state.products.push(structuredClone(product));state.productMappings={[old+"|"+price]:target};

@@ -8,7 +8,7 @@ import { chromium } from "playwright";
 // A freshly migrated SQLite state is represented by the curated 360-product
 // snapshot. SQLite migration itself is independently exercised in Rust tests.
 const state = JSON.parse(readFileSync(
-  new URL("../src-tauri/resources/state-seed.json", import.meta.url), "utf8"));
+  new URL("../crates/bando-data-access/resources/state-seed.json", import.meta.url), "utf8"));
 state.settings.factoryReplyDirectory = "";
 const sourceName = state.products.find(p => p.siteId === "246")?.originalName;
 assert.equal(sourceName,

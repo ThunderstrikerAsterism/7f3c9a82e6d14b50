@@ -16,7 +16,7 @@ const product = (siteId,name,urls) => ({
   name, siteId, variants: urls.map(url=>({url})),
 });
 test("bundled official catalog produces distinct usable detail links without claiming freshness",()=>{
-  const report=JSON.parse(read("src-tauri/resources/catalog.json"));
+  const report=JSON.parse(read("crates/bando-data-access/resources/catalog.json"));
   const links=officialLinksFromSnapshot(report);
   assert.ok(links.length > 100);
   assert.ok(links.length <= report.products.length);

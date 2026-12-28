@@ -5,7 +5,7 @@
 use serde_json::{json, Value};
 use std::sync::OnceLock;
 
-static ZONES_JSON: &str = include_str!("../../../../../src-tauri/resources/remote-delivery-zones.json");
+static ZONES_JSON: &str = include_str!("../../../../../crates/bando-data-access/resources/remote-delivery-zones.json");
 static ZONES: OnceLock<Result<Value,String>> = OnceLock::new();
 
 fn tokens(s: &str) -> Vec<String> {

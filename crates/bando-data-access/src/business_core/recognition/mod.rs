@@ -13704,7 +13704,7 @@ mod tests {
     #[test]
     fn semantic_conductor_uses_registered_single_sku_only() {
         let state=serde_json::from_str::<Value>(include_str!(
-            "../../../../../src-tauri/resources/state-seed.json"
+            "../../../../../crates/bando-data-access/resources/state-seed.json"
         )).expect("catalog");
         let matched=execute("match_products",json!({
             "text":"BANDO STAND 반도 보면대 지휘용 악보 스탠드",
@@ -13791,7 +13791,7 @@ mod tests {
         // Diagnostics intentionally do not change SKU catalog or matching.
         let raw="■퍼커션센터 발주서■\nㅇ품목\nZ-1(건반 스탠드) * 1EA\n\nㅇ수령정보\n서울 송파구 석촌호수로 162 가상교회\n김가상 목사\n010-1234-5678";
         let catalog=serde_json::from_str::<Value>(include_str!(
-            "../../../../../src-tauri/resources/state-seed.json"
+            "../../../../../crates/bando-data-access/resources/state-seed.json"
         )).expect("360 SKU seed");
         let matched=execute("match_products",json!({
             "text":"Z-1(건반 스탠드) * 1EA",
@@ -13885,7 +13885,7 @@ mod tests {
     #[test]
     fn lp_wa_type_choice_is_semantic_not_catalog_order() {
         let state=serde_json::from_str::<Value>(include_str!(
-            "../../../../../src-tauri/resources/state-seed.json"
+            "../../../../../crates/bando-data-access/resources/state-seed.json"
         )).expect("catalog");
         let variants=[
             ("BD-LP-WA A타입",Some("bando-site-202")),
@@ -13939,7 +13939,7 @@ mod tests {
         // fictional mobile to avoid disclosing a customer in public CI.
         let raw="안녕하세요 ! 사운드프로 발주드립니다.\n\n모델명 : BD-LP-WA A타입 수량 : 1ea\n\n성함 : 가상\n번호 : 010-1234-5678\n주소 : 서울특별시 도봉구 도봉로133길 50 (쌍문동, 가상교회) 가상교회 사무실 앞";
         let state=serde_json::from_str::<Value>(include_str!(
-            "../../../../../src-tauri/resources/state-seed.json"
+            "../../../../../crates/bando-data-access/resources/state-seed.json"
         )).expect("catalog");
         let standalone=execute("match_products",json!({
             "text":"모델명 : BD-LP-WA A타입 수량 : 1ea","state":state
@@ -13967,7 +13967,7 @@ mod tests {
         // telephone. No identifying individual is written into public CI.
         let raw="반도 Bando 409 건반 스탠드 1개\n청소년활동팀(1층)(김가상)   (12416) 경기도 가평군 가평읍 문화로 120 (가평읍, 가상 청소년 문화의 집) 1층   010-1234-5678";
         let state=serde_json::from_str::<Value>(include_str!(
-            "../../../../../src-tauri/resources/state-seed.json"
+            "../../../../../crates/bando-data-access/resources/state-seed.json"
         )).expect("catalog");
         let result=execute("analyze_order",json!({"raw":raw,"state":state}))
             .expect("production Rust recognition");
@@ -13991,7 +13991,7 @@ mod tests {
         // no actual individual's name or phone is committed to public CI.
         let raw="안녕하세요? 주문드립니다.\nBANDO STAND 반도 보면대 지휘용 악보 스탠드\n\n받으시는 분\n김가상\n\n받으시는 분\n010-1234-5678\n\n배송지 주소\n50034 경상남도 함양군 함양읍 함양여중길 18-9 (함양여자중학교)\n\n오늘 발송 가능한가요? 발송하시고 송장번호 부탁드립니다.";
         let state=serde_json::from_str::<Value>(include_str!(
-            "../../../../../src-tauri/resources/state-seed.json"
+            "../../../../../crates/bando-data-access/resources/state-seed.json"
         )).expect("production catalog seed");
         let match_result=execute("match_products",json!({
             "text":"BANDO STAND 반도 보면대 지휘용 악보 스탠드",

@@ -37,7 +37,7 @@ execute(exports, (path) => {
   if (path.endsWith("/product-models")) return { registeredProducts: active };
   return require(path);
 }, webcrypto, structuredClone);
-const seed = JSON.parse(read("src-tauri/resources/state-seed.json"));
+const seed = JSON.parse(read("crates/bando-data-access/resources/state-seed.json"));
 const example = () => structuredClone(seed);
 
 async function exportAndReload(state) {

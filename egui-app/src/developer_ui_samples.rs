@@ -281,7 +281,7 @@ mod tests {
     #[test]
     fn ui_samples_populate_all_seven_views_without_replacing_real_catalog() {
         let mut state: Value = serde_json::from_str(include_str!(
-            "../../src-tauri/resources/state-seed.json"
+            "../../crates/bando-data-access/resources/state-seed.json"
         )).expect("bundled production catalog seed must be well formed");
         let products_before = state["products"].as_array().unwrap().len();
         let orders_before = state["orders"].clone();
@@ -300,7 +300,7 @@ mod tests {
             .sum::<usize>(), COUNT);
         bando_data_access::valid_state(&state).unwrap();
         let original: Value = serde_json::from_str(include_str!(
-            "../../src-tauri/resources/state-seed.json"
+            "../../crates/bando-data-access/resources/state-seed.json"
         )).unwrap();
         bando_data_access::validate_clients(&original,&state).unwrap();
         bando_data_access::validate_brands(&original,&state).unwrap();

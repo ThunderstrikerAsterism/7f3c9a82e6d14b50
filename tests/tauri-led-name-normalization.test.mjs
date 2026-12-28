@@ -3,9 +3,9 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { tsImport } from "tsx/esm/api";
 const load = name => JSON.parse(readFileSync(new URL("../"+name,import.meta.url),"utf8"));
-const seed = load("src-tauri/resources/state-seed.json");
-const old = load("src-tauri/resources/legacy-state-seed-303.json");
-const map = load("src-tauri/resources/product-name-enrichment-20261109.json");
+const seed = load("crates/bando-data-access/resources/state-seed.json");
+const old = load("crates/bando-data-access/resources/legacy-state-seed-303.json");
+const map = load("crates/bando-data-access/resources/product-name-enrichment-20261109.json");
 const byId = new Map(seed.products.map(p => [p.id,p]));
 const oldById = new Map(old.products.map(p => [p.id,p]));
 const specifications = [

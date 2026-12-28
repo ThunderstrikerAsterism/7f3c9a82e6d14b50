@@ -8,7 +8,7 @@ on:
       - scripts/check-recognition-architecture.py
       - scripts/ci-precision-scope.sh
       - scripts/recognition-stage.txt
-      - 'src-tauri/resources/state-seed.json'
+      - 'crates/bando-data-access/resources/state-seed.json'
       - 'egui-app/resources/**'
       - 'egui-app/build.rs'
       - '.cargo/**'
@@ -187,9 +187,9 @@ jobs:
           # The pinned engine stays unchanged; both measurements consume the
           # same current MAIN catalog. Record the input hashes separately from
           # historical results (MAIN changed variants and shipping after the pin).
-          sha256sum .recognition-reference/src-tauri/resources/state-seed.json src-tauri/resources/state-seed.json
-          cp src-tauri/resources/state-seed.json .recognition-reference/src-tauri/resources/state-seed.json
-          cmp src-tauri/resources/state-seed.json .recognition-reference/src-tauri/resources/state-seed.json
+          sha256sum .recognition-reference/src-tauri/resources/state-seed.json crates/bando-data-access/resources/state-seed.json
+          cp crates/bando-data-access/resources/state-seed.json .recognition-reference/src-tauri/resources/state-seed.json
+          cmp crates/bando-data-access/resources/state-seed.json .recognition-reference/src-tauri/resources/state-seed.json
           # The fixed engine predates the business-core relocation. Only the
           # harness path attribute differs; measurement logic remains identical.
           python - <<'PY'
@@ -200,8 +200,11 @@ jobs:
           assert current.count(new)==1 and current.count(old)==0
           assert Path(".recognition-reference/src-tauri/src/business_core/recognition/mod.rs").is_file()
           assert not Path(".recognition-reference/crates/bando-data-access/src/business_core/recognition/mod.rs").exists()
-          reference=current.replace(new,old)
-          assert reference.replace(old,new)==current
+          seed_new=b"../../../../crates/bando-data-access/resources/state-seed.json"
+          seed_old=b"../../../../src-tauri/resources/state-seed.json"
+          assert current.count(seed_new)==1 and current.count(seed_old)==0
+          reference=current.replace(new,old).replace(seed_new,seed_old)
+          assert reference.replace(old,new).replace(seed_old,seed_new)==current
           Path(".recognition-reference/tests/rust-migration/recognition/src/lib.rs").write_bytes(reference)
           PY
           capture() {
@@ -245,7 +248,17 @@ jobs:
           # Reuse the expanded independent test on the pinned engine too.
           # No changes to the reference production source or catalog.
           testfile=tests/rust-migration/recognition/src/recipient_regressions.rs
-          cp "$testfile" ".recognition-reference/$testfile"
+          python - <<'PY'
+          from pathlib import Path
+          p=Path("tests/rust-migration/recognition/src/recipient_regressions.rs")
+          current=p.read_bytes()
+          new=b"../../../../crates/bando-data-access/resources/state-seed.json"
+          old=b"../../../../src-tauri/resources/state-seed.json"
+          assert current.count(new)==1 and current.count(old)==0
+          reference=current.replace(new,old)
+          assert reference.replace(old,new)==current
+          (Path(".recognition-reference")/p).write_bytes(reference)
+          PY
           capture_truth() {
             local input="$1" output="$2"
             if [[ "$input" == .recognition-reference/* && -n "${LCI_REFERENCE_TARGET:-}" ]]; then

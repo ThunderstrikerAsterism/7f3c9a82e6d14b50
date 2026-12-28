@@ -14,7 +14,7 @@ import { tsImport } from "tsx/esm/api";
  * This suite does not test OCR, product master matching, or freight.
  */
 const state=JSON.parse(readFileSync(
-  new URL("../src-tauri/resources/state-seed.json",import.meta.url),"utf8"));
+  new URL("../crates/bando-data-access/resources/state-seed.json",import.meta.url),"utf8"));
 const {parseEvidence}=await tsImport("./rust-migration/oracles/legacy-parser.ts",import.meta.url);
 const dealer={id:"name11-dealer",name:"합성 거래처",tier:"wholesale",
   active:true,payment:"PREPAID",overrides:{},identifiers:"",

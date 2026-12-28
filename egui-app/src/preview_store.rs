@@ -570,7 +570,7 @@ impl PreviewStore {
                  );"
                 ).map_err(|e| e.to_string())?;
                 let full: Value = serde_json::from_str(
-                    include_str!("../../src-tauri/resources/state-seed.json")
+                    include_str!("../../crates/bando-data-access/resources/state-seed.json")
                 ).map_err(|e| format!("내장 상품 시드가 손상되었습니다: {e}"))?;
                 let catalog = json!({
                     "products": full["products"],

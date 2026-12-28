@@ -5,7 +5,7 @@ import { tsImport } from "tsx/esm/api";
 
 const { parseEvidence } = await tsImport("./rust-migration/oracles/legacy-parser.ts", import.meta.url);
 const state = JSON.parse(readFileSync(
-  new URL("../src-tauri/resources/state-seed.json", import.meta.url), "utf8"));
+  new URL("../crates/bando-data-access/resources/state-seed.json", import.meta.url), "utf8"));
 const client = {
   id: "postal-test", name: "가상 거래처", active: true, tier: "wholesale",
   payment: "PREPAID", identifiers: "", overrides: {},

@@ -3,8 +3,8 @@ import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
 
 const read = path => JSON.parse(readFileSync(new URL("../"+path,import.meta.url),"utf8"));
-const seed = read("src-tauri/resources/state-seed.json");
-const legacy = read("src-tauri/resources/legacy-state-seed-303.json");
+const seed = read("crates/bando-data-access/resources/state-seed.json");
+const legacy = read("crates/bando-data-access/resources/legacy-state-seed-303.json");
 const product = id => {
   const result=seed.products.find(p=>p.id===id);
   assert.ok(result, id);

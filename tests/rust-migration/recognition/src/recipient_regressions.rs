@@ -4,7 +4,7 @@ use serde_json::{json,Value};
 
 fn seed() -> Value {
     serde_json::from_str(include_str!(
-        "../../../../src-tauri/resources/state-seed.json"
+        "../../../../crates/bando-data-access/resources/state-seed.json"
     )).expect("committed products")
 }
 fn corrected_state() -> (Value,Vec<Value>) {

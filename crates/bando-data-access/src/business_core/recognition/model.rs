@@ -2510,7 +2510,7 @@ mod option_boundary_tests {
     #[test]
     fn complete_registered_model_is_not_replaced_by_bare_family_default(){
         let state:Value=serde_json::from_str(include_str!(
-            "../../../../../src-tauri/resources/state-seed.json"
+            "../../../../../crates/bando-data-access/resources/state-seed.json"
         )).expect("catalog");
         for profile in super::super::weights::EXPERIMENTS{
             let raw="BD 708 BR";
@@ -2579,7 +2579,7 @@ mod option_boundary_tests {
     #[test]
     fn b_type_is_not_black_but_true_color_abbreviations_remain_valid() {
         let state:Value=serde_json::from_str(include_str!(
-            "../../../../../src-tauri/resources/state-seed.json"
+            "../../../../../crates/bando-data-access/resources/state-seed.json"
         )).expect("catalog");
         let ps=products(&state);
         for input in ["BD-LP-WA B타입","BD-LP-WA B 타입",

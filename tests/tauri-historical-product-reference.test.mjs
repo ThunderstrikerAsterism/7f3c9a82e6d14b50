@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { tsImport } from "tsx/esm/api";
 
 const read = (p) => JSON.parse(readFileSync(new URL("../" + p, import.meta.url), "utf8"));
-const seed = read("src-tauri/resources/state-seed.json");
+const seed = read("crates/bando-data-access/resources/state-seed.json");
 const { resolveHistoricalProductReference: resolve } =
   await tsImport("../src/historical-product-reference.ts", import.meta.url);
 

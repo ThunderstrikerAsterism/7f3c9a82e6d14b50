@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 
 const source = (path) => readFileSync(new URL("../" + path, import.meta.url), "utf8");
-const data = JSON.parse(source("src-tauri/resources/remote-delivery-zones.json"));
+const data = JSON.parse(source("crates/bando-data-access/resources/remote-delivery-zones.json"));
 const provinces = new Set(
   "서울특별시 부산광역시 대구광역시 인천광역시 광주광역시 대전광역시 울산광역시 세종특별자치시 경기도 강원도 강원특별자치도 충청북도 충청남도 전라북도 전북특별자치도 전라남도 경상북도 경상남도 제주도 제주특별자치도 전남광주통합특별시 서울 부산 대구 인천 광주 대전 울산 경기 강원 충북 충남 전북 전남 경북 경남".split(" "),
 );
@@ -63,7 +63,7 @@ test("address labels from an unrelated district never trigger an island decision
 test("Rust operation remains pure, read-only and based on this versioned dataset", () => {
   const rust = source("crates/bando-data-access/src/business_core/rules/remote_delivery.rs");
   const router = source("crates/bando-data-access/src/business_core/rules/mod.rs");
-  assert.match(rust, /include_str!\("\.\.\/\.\.\/\.\.\/\.\.\/\.\.\/src-tauri\/resources\/remote-delivery-zones\.json"\)/);
+  assert.match(rust, /include_str!\("\.\.\/\.\.\/\.\.\/\.\.\/\.\.\/crates\/bando-data-access\/resources\/remote-delivery-zones\.json"\)/);
   assert.match(rust, /"suggestedChecked": result == "auto"/);
   assert.match(rust, /"requiresReview": result == "review"/);
   assert.match(router, /"detect_remote_delivery_area" => remote_delivery::detect\(&payload\)/);

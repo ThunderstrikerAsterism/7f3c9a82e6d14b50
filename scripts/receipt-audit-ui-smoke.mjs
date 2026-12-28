@@ -59,7 +59,7 @@ function installShipmentReadMock() {
 }
 
 const root = new URL("../", import.meta.url);
-const state = JSON.parse(readFileSync(new URL("../src-tauri/resources/state-seed.json", import.meta.url), "utf8"));
+const state = JSON.parse(readFileSync(new URL("../crates/bando-data-access/resources/state-seed.json", import.meta.url), "utf8"));
 // Synthetic audit records only. Business data in the repository is not changed.
 state.settings.excelDirectory = "C:\\BANDO_CI_EXPORTS";
 state.exports.push({

@@ -8,7 +8,7 @@ pub(super) fn initialize_new(path:&Path)->Result<(),String>{
 }
 
 pub(super) fn bundled_seed()->Result<Value,String>{
-    let mut state:Value=serde_json::from_str(include_str!("../../src-tauri/resources/state-seed.json"))
+    let mut state:Value=serde_json::from_str(include_str!("../../crates/bando-data-access/resources/state-seed.json"))
         .map_err(|e|e.to_string())?;
     state["settings"]["legacySalesRoutesMigrated"]=serde_json::json!(true);
     Ok(state)

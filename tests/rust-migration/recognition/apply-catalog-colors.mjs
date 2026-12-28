@@ -1,6 +1,6 @@
 // Source-guarded 15-SKU color correction for the committed seed.
 // By default: audit only, no writes. Explicit --apply modifies only
-// src-tauri/resources/state-seed.json, so run it in the integration/data
+// crates/bando-data-access/resources/state-seed.json, so run it in the integration/data
 // ownership session, not while session 1 is editing recognition sources.
 import { readFile, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
@@ -9,7 +9,7 @@ import { createHash } from "node:crypto";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, "../../..");
-const seedPath = resolve(root, "src-tauri/resources/state-seed.json");
+const seedPath = resolve(root, "crates/bando-data-access/resources/state-seed.json");
 const manifestPath = resolve(here, "catalog-color-corrections-15.json");
 const apply = process.argv.slice(2).includes("--apply");
 if (process.argv.slice(2).some(v => v !== "--apply" && v !== "--check")) {

@@ -2,8 +2,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
-const seed = JSON.parse(readFileSync(new URL('../src-tauri/resources/state-seed.json',import.meta.url),'utf8'));
-const catalog = JSON.parse(readFileSync(new URL('../src-tauri/resources/catalog.json',import.meta.url),'utf8'));
+const seed = JSON.parse(readFileSync(new URL('../crates/bando-data-access/resources/state-seed.json',import.meta.url),'utf8'));
+const catalog = JSON.parse(readFileSync(new URL('../crates/bando-data-access/resources/catalog.json',import.meta.url),'utf8'));
 test('product catalog retained and IDs unique', () => {
  assert.equal(seed.products.length,360);
  assert.equal(catalog.products.length,303);

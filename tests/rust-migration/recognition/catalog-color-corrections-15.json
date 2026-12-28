@@ -1,6 +1,6 @@
 {
   "schema": "tsbh-recognition-catalog-color-corrections-v1",
-  "source": "src-tauri/resources/state-seed.json",
+  "source": "crates/bando-data-access/resources/state-seed.json",
   "sourceBlob": "53d16903350381629bccf828ec35fefb91a008ba",
   "instructions": "Apply both defaultColor and variants[0].color only when productId, variantId, current field values and registered name all match. This fixture is a reviewed correction proposal; it does not silently mutate operating DB.",
   "corrections": [

@@ -471,7 +471,7 @@ mod tests{
         // Regression for the screenshot: BD 709 black perforated top,
         // catalog siteId=48, has an existing versioned 48.jpg photo.
         let original:Value=serde_json::from_str(include_str!(
-            "../../src-tauri/resources/state-seed.json"
+            "../../crates/bando-data-access/resources/state-seed.json"
         )).expect("valid catalog seed");
         let product=original["products"].as_array().unwrap().iter()
             .find(|p|text(p,"name")=="BD 709 / 블랙 / 타공 상판")

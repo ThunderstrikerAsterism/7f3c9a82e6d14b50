@@ -244,7 +244,7 @@ fn initialize_database(path: &Path) -> Result<Connection, String> {
     working_receptions::initialize(&conn)?;
     let exists: Option<i64> = conn.query_row("SELECT 1 FROM app_state WHERE id=1", [], |r| r.get(0)).optional().map_err(err)?;
     if exists.is_none() {
-        let mut seed: Value = serde_json::from_str(include_str!("../resources/state-seed.json")).map_err(err)?;
+        let mut seed: Value = serde_json::from_str(include_str!("../../crates/bando-data-access/resources/state-seed.json")).map_err(err)?;
         // A newly initialized database is not a legacy deployment. Mark it
         // at creation, so a subsequent ordinary launch cannot migrate it.
         seed["settings"]["legacySalesRoutesMigrated"]=json!(true);
@@ -502,7 +502,7 @@ fn product_open(target: String) -> Result<(), String> {
 
 #[tauri::command]
 fn catalog_report() -> Result<Value, String> {
-    let mut data: Value = serde_json::from_str(include_str!("../resources/catalog.json")).map_err(err)?;
+    let mut data: Value = serde_json::from_str(include_str!("../../crates/bando-data-access/resources/catalog.json")).map_err(err)?;
     data["sourceProductCount"] = json!(data["products"].as_array().map(|x| x.len()).unwrap_or(0));
     Ok(data)
 }

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { tsImport } from "tsx/esm/api";
 const read = path => readFileSync(new URL("../"+path,import.meta.url),"utf8");
-const seed = JSON.parse(read("src-tauri/resources/state-seed.json"));
+const seed = JSON.parse(read("crates/bando-data-access/resources/state-seed.json"));
 const p709=seed.products.find(p=>p.code==="BD 709");
 const p709NoHoles=seed.products.find(p=>p.code==="BD 709-1");
 const info="709는 구멍이 있는 상판입니다. 구멍이 없는 제품을 원하시면 709-1을 확인해 주세요.";

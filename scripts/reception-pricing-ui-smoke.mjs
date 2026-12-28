@@ -8,7 +8,7 @@ import { chromium } from "playwright";
 // A real React UI test with synthetic, locally mocked Tauri state.
 // No business database, remote API, or production carrier is accessed.
 const state = JSON.parse(readFileSync(
-  new URL("../src-tauri/resources/state-seed.json", import.meta.url), "utf8"));
+  new URL("../crates/bando-data-access/resources/state-seed.json", import.meta.url), "utf8"));
 const product = state.products.find(p => p.variants?.length && p.catalog !== "DEMO");
 assert.ok(product, "A real catalogue product fixture is required");
 const variant = product.variants[0];

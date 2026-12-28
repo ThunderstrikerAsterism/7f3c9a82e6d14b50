@@ -18,7 +18,7 @@ const domain = {
     if (!p.id || !p.name || !p.code || p.variants.length !== 1) throw Error("상품 검증 실패");
   },
 };
-const stateSeed = JSON.parse(read("src-tauri/resources/state-seed.json"));
+const stateSeed = JSON.parse(read("crates/bando-data-access/resources/state-seed.json"));
 const load = (path, imports) => {
   const target = {};
   const compiled = ts.transpileModule(read(path), {

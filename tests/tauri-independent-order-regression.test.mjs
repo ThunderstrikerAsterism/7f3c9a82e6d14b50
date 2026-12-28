@@ -7,7 +7,7 @@ import { tsImport } from "tsx/esm/api";
 // The deliberate KNOWN-ISSUE reproducers record observable legacy behavior;
 // strict business-rule tests identify where current logic fails.
 const read = (path) => JSON.parse(readFileSync(new URL("../" + path, import.meta.url), "utf8"));
-const seed = read("src-tauri/resources/state-seed.json");
+const seed = read("crates/bando-data-access/resources/state-seed.json");
 const { itemFromProduct, resolvePrice, validateProduct, unassignedClient } =
   await tsImport("../src/domain.ts", import.meta.url);
 const { parseSmart, parseEvidence } = await tsImport("./rust-migration/oracles/legacy-parser.ts", import.meta.url);

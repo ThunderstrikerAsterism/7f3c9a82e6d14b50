@@ -3,11 +3,11 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 const load = (path) => JSON.parse(readFileSync(new URL("../" + path, import.meta.url), "utf8"));
 const src = (path) => readFileSync(new URL("../" + path, import.meta.url), "utf8");
-const current = load("src-tauri/resources/state-seed.json");
-const historic = load("src-tauri/resources/legacy-state-seed-303.json");
-const plan = load("src-tauri/resources/product-name-enrichment-20261109.json");
+const current = load("crates/bando-data-access/resources/state-seed.json");
+const historic = load("crates/bando-data-access/resources/legacy-state-seed-303.json");
+const plan = load("crates/bando-data-access/resources/product-name-enrichment-20261109.json");
 const byId = new Map(current.products.map(p => [p.id,p]));
-const normalizedStands = new Map(load("src-tauri/resources/microphone-stand-specifications-20261109.json").items.map(p=>[p.id,p]));
+const normalizedStands = new Map(load("crates/bando-data-access/resources/microphone-stand-specifications-20261109.json").items.map(p=>[p.id,p]));
 
 test("360 independent products retain original historical identity and price data", () => {
   assert.equal(current.products.length,360);

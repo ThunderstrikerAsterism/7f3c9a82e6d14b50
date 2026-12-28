@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { tsImport } from "tsx/esm/api";
 const read = path => readFileSync(new URL("../" + path, import.meta.url), "utf8");
-const seed = JSON.parse(read("src-tauri/resources/state-seed.json"));
+const seed = JSON.parse(read("crates/bando-data-access/resources/state-seed.json"));
 const itemByCode = code => seed.products.find(p => p.code === code);
 const siteProduct = site => seed.products.find(p => p.siteId === site);
 

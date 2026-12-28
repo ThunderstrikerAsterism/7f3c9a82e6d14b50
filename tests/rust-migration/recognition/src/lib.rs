@@ -16,7 +16,7 @@ mod regressions {
 
     fn seed() -> Value {
         serde_json::from_str(include_str!(
-            "../../../../src-tauri/resources/state-seed.json"
+            "../../../../crates/bando-data-access/resources/state-seed.json"
         )).expect("committed seed state")
     }
 

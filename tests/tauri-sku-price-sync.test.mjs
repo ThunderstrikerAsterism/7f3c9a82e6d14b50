@@ -5,8 +5,8 @@ import vm from "node:vm";
 import ts from "typescript";
 
 const read = (p) => readFileSync(new URL("../" + p, import.meta.url), "utf8");
-const seed = JSON.parse(read("src-tauri/resources/state-seed.json"));
-const legacy = JSON.parse(read("src-tauri/resources/legacy-state-seed-303.json"));
+const seed = JSON.parse(read("crates/bando-data-access/resources/state-seed.json"));
+const legacy = JSON.parse(read("crates/bando-data-access/resources/legacy-state-seed-303.json"));
 function load(path, imports) {
   const output = ts.transpileModule(read(path), {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },

@@ -7,7 +7,7 @@ use serde_json::Value;
 
 pub(super) fn apply_to_state(state: &mut Value) -> Result<usize, String> {
     let mapping: Value = serde_json::from_str(include_str!(
-        "../resources/product-name-enrichment-20261109.json"
+        "../../crates/bando-data-access/resources/product-name-enrichment-20261109.json"
     )).map_err(err)?;
     let updates = mapping["changes"].as_array()
         .ok_or("상품명 변경 목록이 누락됐습니다.")?;
@@ -42,7 +42,7 @@ pub(super) fn apply_to_state(state: &mut Value) -> Result<usize, String> {
     // Only use the full curated name when the source text matches exactly.
     // The complete, independently curated 360-item catalog is authoritative
     // only when the stored name is exactly the unedited official original.
-    let catalog: Value = serde_json::from_str(include_str!("../resources/state-seed.json"))
+    let catalog: Value = serde_json::from_str(include_str!("../../crates/bando-data-access/resources/state-seed.json"))
         .map_err(err)?;
     let reference = catalog["products"].as_array()
         .ok_or("공식 상품명 기준표가 누락됐습니다.")?;
@@ -159,7 +159,7 @@ pub(super) fn apply_to_state(state: &mut Value) -> Result<usize, String> {
     // default labels with exact product/price/source identifiers.
     // Bar length and overall height are different measurements (IS-3).
     let stand_specs: Value = serde_json::from_str(include_str!(
-        "../resources/microphone-stand-specifications-20261109.json"
+        "../../crates/bando-data-access/resources/microphone-stand-specifications-20261109.json"
     )).map_err(err)?;
     let stand_items = stand_specs["items"].as_array()
         .ok_or("마이크 스탠드 규격 목록이 누락됐습니다.")?;
@@ -488,7 +488,7 @@ mod tests {
     #[test]
     fn metadata_mismatch_and_manual_suffix_still_remove_prefix_only() {
         let catalog: Value = serde_json::from_str(include_str!(
-            "../resources/state-seed.json"
+            "../../crates/bando-data-access/resources/state-seed.json"
         )).unwrap();
         let mut legacy = catalog.clone();
         let target = legacy["products"].as_array_mut().unwrap().iter_mut()
@@ -518,7 +518,7 @@ mod tests {
     #[test]
     fn missing_site_metadata_does_not_block_curated_name_when_official_title_matches() {
         let catalog: Value = serde_json::from_str(include_str!(
-            "../resources/state-seed.json"
+            "../../crates/bando-data-access/resources/state-seed.json"
         )).unwrap();
         let mut legacy = catalog.clone();
         let target = legacy["products"].as_array_mut().unwrap().iter_mut()
@@ -536,7 +536,7 @@ mod tests {
     #[test]
     fn full_legacy_site_titles_normalize_to_all_360_curated_independent_names() {
         let curated: Value = serde_json::from_str(include_str!(
-            "../resources/state-seed.json"
+            "../../crates/bando-data-access/resources/state-seed.json"
         )).unwrap();
         let mut outdated = curated.clone();
         let mut official = 0;
@@ -617,7 +617,7 @@ mod tests {
             let p = products.iter().find(|p| p["siteId"].as_str() == Some(site)).unwrap();
             assert_eq!(p["name"], expected);
             let specs: Value = serde_json::from_str(include_str!(
-                "../resources/microphone-stand-specifications-20261109.json"
+                "../../crates/bando-data-access/resources/microphone-stand-specifications-20261109.json"
             )).unwrap();
             let spec = specs["items"].as_array().unwrap().iter()
                 .find(|row| row["siteId"].as_str() == Some(site)).unwrap();
@@ -700,7 +700,7 @@ mod tests {
     #[test]
     fn employee_edited_floor_js_name_is_preserved() {
         let mut state: Value = serde_json::from_str(include_str!(
-            "../resources/state-seed.json"
+            "../../crates/bando-data-access/resources/state-seed.json"
         )).unwrap();
         let p = state["products"].as_array_mut().unwrap().iter_mut()
             .find(|p| p["siteId"] == "319").unwrap();
@@ -771,7 +771,7 @@ mod tests {
     #[test]
     fn employee_custom_mighty_bright_name_is_not_replaced() {
         let mut state: Value = serde_json::from_str(include_str!(
-            "../resources/state-seed.json"
+            "../../crates/bando-data-access/resources/state-seed.json"
         )).unwrap();
         let item=state["products"].as_array_mut().unwrap().iter_mut()
             .find(|p|p["siteId"]=="301").unwrap();

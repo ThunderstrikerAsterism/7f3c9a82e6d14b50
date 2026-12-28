@@ -23,7 +23,7 @@ const dealer={
   tier:"wholesale",payment:"PREPAID",overrides:{},active:true,
   identifiers:"",shippingFeeExcluded:false,preferredAccountId:"sim-account-31"
 };
-const seed=JSON.parse(readFileSync(new URL("../src-tauri/resources/state-seed.json",import.meta.url),"utf8"));
+const seed=JSON.parse(readFileSync(new URL("../crates/bando-data-access/resources/state-seed.json",import.meta.url),"utf8"));
 seed.clients=[...seed.clients.filter(c=>c.id!==dealer.id),dealer];
 seed.settings={...seed.settings,operatorName:"시험 직원",
   accounts:[{id:"sim-account-31",bank:"시험은행",number:"123-456-789",

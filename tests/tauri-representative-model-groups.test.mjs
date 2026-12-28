@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { tsImport } from "tsx/esm/api";
 
 const source = path => readFileSync(new URL("../" + path, import.meta.url), "utf8");
-const seed = JSON.parse(source("src-tauri/resources/state-seed.json"));
+const seed = JSON.parse(source("crates/bando-data-access/resources/state-seed.json"));
 const byCode = code => seed.products.find(p => p.code === code);
 const fixture = (name, products, representative) => {
   const state = structuredClone(seed);

@@ -13,7 +13,7 @@ use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
 fn seed() -> Value {
-    serde_json::from_str(include_str!("../../../../src-tauri/resources/state-seed.json"))
+    serde_json::from_str(include_str!("../../../../crates/bando-data-access/resources/state-seed.json"))
         .expect("committed 360-product seed")
 }
 
