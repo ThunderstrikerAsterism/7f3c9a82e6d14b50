@@ -433,7 +433,27 @@ fn merge_missing_records(
     Ok(added)
 }
 
+pub(crate) const DIRECTORY_ADMISSION_BUSY:&str="\u{c811}\u{c218} \u{c800}\u{c7a5} \u{b610}\u{b294} \u{d310}\u{b9e4} \u{acbd}\u{b85c} \u{c124}\u{c815} \u{bcc0}\u{acbd} \u{c911}\u{c785}\u{b2c8}\u{b2e4}. \u{c7a0}\u{c2dc} \u{d6c4} \u{b2e4}\u{c2dc} \u{c2dc}\u{b3c4}\u{d574} \u{c8fc}\u{c138}\u{c694}.";
+pub(crate) const DIRECTORY_SELECTION_CHANGED:&str="\u{d310}\u{b9e4} \u{acbd}\u{b85c} \u{b610}\u{b294} \u{c0ac}\u{c5c5}\u{c790}\u{ac00} \u{bcc0}\u{acbd}\u{b418}\u{c5c8}\u{c2b5}\u{b2c8}\u{b2e4}. \u{c120}\u{d0dd} \u{b0b4}\u{c6a9}\u{c744} \u{d655}\u{c778}\u{d55c} \u{d6c4} \u{b2e4}\u{c2dc} \u{c800}\u{c7a5}\u{d574} \u{c8fc}\u{c138}\u{c694}.";
 impl PreviewStore {
+    // Cross-window admission shares an OS lock for the same local preview
+    // directory. No SQLite transaction is held while taking this lock.
+    pub(crate) fn directory_admission()->Result<fs::File,String>{
+        let directory=Self::directory()?;
+        #[cfg(unix)]
+        if let Some(parent)=directory.parent(){fs::create_dir_all(parent).map_err(|_|DIRECTORY_ADMISSION_BUSY.to_owned())?;}
+        let base=crate::private_storage::private_directory(&directory)?;
+        let path=base.join("directory-admission.lock");
+        match fs::symlink_metadata(&path){
+            Ok(_)=>crate::private_storage::protect_file(&path)?,
+            Err(e) if e.kind()==std::io::ErrorKind::NotFound=>{},
+            Err(_)=>return Err(DIRECTORY_ADMISSION_BUSY.into()),
+        }
+        let file=fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).open(&path).map_err(|_|DIRECTORY_ADMISSION_BUSY)?;
+        crate::private_storage::protect_file(&path)?;
+        file.try_lock().map_err(|_|DIRECTORY_ADMISSION_BUSY)?;
+        Ok(file)
+    }
     fn directory() -> Result<PathBuf,String>{
         if crate::business_state::test_launch(){
             return crate::business_state::test_directory("preview");
@@ -1048,7 +1068,36 @@ impl PreviewStore {
     pub(crate) fn save_initialized_source(source:&WorkingSource,deleted:Option<&str>,
         images:&[(String,crate::folder_image_inbox::Candidate)])->Result<u64,String>{
         crate::license_access::permit()?;
+        let _directory_admission=Self::directory_admission()?;
         let (_,conn)=Self::initialize_open(Self::directory()?)?;
+        let prior=Self::read_source(&conn)?;
+        // For stale writers preserve the existing CAS conflict. Only new or
+        // changed explicit references need a current directory lookup; old
+        // restored receipts are not silently removed or rewritten.
+        if prior.revision==source.revision{
+            let changed:Vec<_>=source.drafts.iter().filter(|row|row.has_explicit_sales_selection()&&
+                prior.drafts.iter().find(|old|old.id==row.id).is_none_or(|old|
+                    old.business_id!=row.business_id||old.sales_channel_id!=row.sales_channel_id)).collect();
+            if !changed.is_empty(){
+                let current=crate::settings_store::load()?;
+                let settings=&current["settings"];
+                let active=|key:&str,id:&str|settings[key].as_array().into_iter().flatten()
+                    .find(|row|row["id"].as_str()==Some(id)&&row["active"]!=false);
+                for row in changed{
+                    let business=row.business_id.as_deref().filter(|id|!id.is_empty());
+                    let channel=row.sales_channel_id.as_deref().filter(|id|!id.is_empty());
+                    if business.is_some_and(|id|active("businessProfiles",id).is_none()){
+                        return Err(DIRECTORY_SELECTION_CHANGED.into());
+                    }
+                    if let Some(id)=channel{
+                        let ch=active("salesChannels",id).ok_or(DIRECTORY_SELECTION_CHANGED)?;
+                        if business.is_some_and(|bid|ch["businessId"].as_str().is_some_and(|owner|!owner.is_empty()&&owner!=bid)){
+                            return Err(DIRECTORY_SELECTION_CHANGED.into());
+                        }
+                    }
+                }
+            }
+        }
         Self::save_source_using(source,deleted,images,||Ok(conn))
     }
 

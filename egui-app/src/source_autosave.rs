@@ -145,13 +145,15 @@ fn merge_worker_command(
 
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
 pub(crate) enum SaveFailure{
-    Busy, OtherWindow, DiskFull, Permission, License, DraftMismatch, StorageRead, Other,
+    Busy, OtherWindow, DiskFull, Permission, License, DirectoryChanged, DraftMismatch, StorageRead, Other,
 }
 impl SaveFailure{
     pub(crate) fn from_error(error:&str)->Self{
         let lower=error.to_ascii_lowercase();
         let has=|phrases:&[&str]|phrases.iter().any(|text|lower.contains(text));
         if has(&["라이선스 인증이 필요합니다"]){Self::License}
+        else if error==crate::preview_store::DIRECTORY_ADMISSION_BUSY{Self::Busy}
+        else if error==crate::preview_store::DIRECTORY_SELECTION_CHANGED{Self::DirectoryChanged}
         else if has(&["database is locked","database table is locked","database is busy","sqlite_busy","sqlite_locked"]){Self::Busy}
         else if has(&["다른 egui 창에서 원문이 변경","source autosave revision conflict"]){Self::OtherWindow}
         else if has(&["disk is full","disk full","no space left","디스크 공간 부족"]){Self::DiskFull}
@@ -163,6 +165,7 @@ impl SaveFailure{
     }
     pub(crate) fn message(self)->&'static str{
         match self{
+            Self::DirectoryChanged=>crate::preview_store::DIRECTORY_SELECTION_CHANGED,
             Self::Busy=>"다른 작업이 저장 위치를 사용 중입니다. 잠시 후 ‘저장 다시 시도’를 눌러 주세요.",
             Self::OtherWindow=>"다른 창에서 발주서를 먼저 저장했습니다. 덮어쓰지 않았습니다. 이 창을 닫기 전에 변경 내용을 따로 보관해 주세요.",
             Self::DiskFull=>"저장 공간이 부족합니다. 공간을 확보한 뒤 ‘저장 다시 시도’를 눌러 주세요.",
@@ -189,8 +192,52 @@ pub enum SaveStatus {
     FlushFinished(Result<(),String>),
 }
 
+// Directory refs are registered synchronously before enqueue and retired only
+// after the worker acknowledges the corresponding generation. No raw order text.
+type DirectoryRef=(String,&'static str,String);
+fn directory_keys(source:&WorkingSource)->impl Iterator<Item=DirectoryRef>+'_{
+    source.drafts.iter().flat_map(|row|[
+        ("businessId",row.business_id.as_deref()),
+        ("salesChannelId",row.sales_channel_id.as_deref()),
+    ].into_iter().filter_map(move |(key,id)|id.filter(|id|!id.is_empty()).map(|id|(row.id.clone(),key,id.to_owned()))))
+}
+#[derive(Default)]
+struct PendingState{
+    generation:u64,
+    refs:std::collections::HashMap<DirectoryRef,u64>,
+}
+type PendingRefs=Arc<std::sync::Mutex<PendingState>>;
+fn pending_registry()->&'static std::sync::Mutex<Vec<std::sync::Weak<std::sync::Mutex<PendingState>>>>{
+    static REGISTRY:std::sync::OnceLock<std::sync::Mutex<Vec<std::sync::Weak<std::sync::Mutex<PendingState>>>>>=std::sync::OnceLock::new();
+    REGISTRY.get_or_init(Default::default)
+}
+fn track_source(pending:&PendingRefs,source:&WorkingSource)->u64{
+    let mut state=pending.lock().unwrap_or_else(|e|e.into_inner());
+    state.generation=state.generation.checked_add(1).expect("source generation exhausted");
+    let generation=state.generation;
+    for key in directory_keys(source){state.refs.insert(key,generation);}
+    generation
+}
+fn ack_source(pending:&PendingRefs,generation:u64){
+    pending.lock().unwrap_or_else(|e|e.into_inner()).refs.retain(|_,queued|*queued>generation);
+}
+pub(crate) fn working_directory_refs(source:&WorkingSource)->Vec<Value>{
+    let mut keys=directory_keys(source).collect::<std::collections::HashSet<_>>();
+    let mut registry=pending_registry().lock().unwrap_or_else(|e|e.into_inner());
+    registry.retain(|weak|{
+        if let Some(state)=weak.upgrade(){
+            keys.extend(state.lock().unwrap_or_else(|e|e.into_inner()).refs.keys().cloned());
+            true
+        }else{false}
+    });
+    keys.into_iter().map(|(id,key,value)|{
+        let mut row=json!({"id":id});row[key]=json!(value);row
+    }).collect()
+}
+struct QueuedCommand{command:Command,generation:u64}
 pub struct SourceAutosave {
-    sender: Sender<Command>,
+    sender: Sender<QueuedCommand>,
+    pending:PendingRefs,
     results: Receiver<SaveStatus>,
     thread: Option<JoinHandle<()>>,
 }
@@ -201,9 +248,13 @@ impl SourceAutosave {
         initial_source: WorkingSource,
         ctx: egui::Context,
     ) -> Self {
-        let (sender, rx) = mpsc::channel::<Command>();
+        let (sender, rx) = mpsc::channel::<QueuedCommand>();
         let (updates, results) = mpsc::channel::<SaveStatus>();
+        let pending=Arc::new(std::sync::Mutex::new(PendingState::default()));
+        pending_registry().lock().unwrap_or_else(|e|e.into_inner()).push(Arc::downgrade(&pending));
+        let worker_pending=Arc::clone(&pending);
         let worker = thread::spawn(move || {
+            let mut pending_generation=0;
             let mut revision = initial_source.revision;
             let mut source=initial_source;
             let mut committed_deletes=std::collections::HashSet::new();
@@ -221,14 +272,14 @@ impl SourceAutosave {
                 let mut bind_ocr_clients=false;
                 // Every command uses the same reducer, in FIFO order.
                 // Debounce IO without cloning the full draft collection again.
-                while let Some(command)=next_command.take(){
+                while let Some(QueuedCommand{command,generation})=next_command.take(){
                     shutdown|=matches!(&command,Command::Shutdown);
                     flush|=matches!(&command,Command::Flush);
                     bind_ocr_clients|=command.needs_ocr_client_bind();
                     if matches!(&command,Command::Save{..}){last_merge_error=None;}
                     remember_image(&command,&mut pending_images);
                     match merge_worker_command(&mut source,&mut feedback,command,&mut deletion,&committed_deletes){
-                        Ok(changed)=>dirty|=changed,
+                        Ok(changed)=>{dirty|=changed;pending_generation=pending_generation.max(generation);},
                         Err(error)=>{
                             last_merge_error=Some(error.clone());
                             let _=updates.send(SaveStatus::Failed(error));
@@ -265,7 +316,24 @@ impl SourceAutosave {
                         row.folder_image_key.as_deref()==Some(image.key.as_str())))
                     .map(|(id,image)|(id.clone(),image.clone())).collect();
                 let save=||gateway.save_working_source_with_images(next_source,deletion.as_deref(),&images);
-                let first=save();
+                #[cfg(test)]
+                let injected_failure=if let Some(root)=std::env::var_os("ASTERISM_SYNTHETIC_DIRECTORY_REVIEW_CHILD"){
+                    let root=std::path::PathBuf::from(root);
+                    std::fs::write(root.join("save-entered"),b"1").unwrap();
+                    let deadline=std::time::Instant::now()+Duration::from_secs(35);
+                    while !root.join("save-release").exists(){
+                        assert!(std::time::Instant::now()<deadline,"controlled source save timeout");
+                        thread::sleep(Duration::from_millis(5));
+                    }
+                    if root.join("save-fail").exists(){
+                        std::fs::remove_file(root.join("save-fail")).unwrap();
+                        std::fs::remove_file(root.join("save-release")).unwrap();
+                        true
+                    }else{false}
+                }else{false};
+                #[cfg(not(test))]
+                let injected_failure=false;
+                let first=if injected_failure{Err("synthetic source storage failure".into())}else{save()};
                 let result=if deletion.is_none() && first.as_ref().err()
                     .is_some_and(|error|SaveFailure::from_error(error)==SaveFailure::Busy){
                     thread::sleep(Duration::from_millis(150));
@@ -274,6 +342,7 @@ impl SourceAutosave {
                 let status = match result {
                     Ok(next) if next > revision => {
                         revision = next;
+                        ack_source(&worker_pending,pending_generation);
                         let accepted:Vec<_>=images.iter().filter(|(id,_)|
                             next_source.drafts.iter().any(|row|row.id==*id&&!row.raw.trim().is_empty()))
                             .map(|(id,image)|(id.clone(),image.key.clone())).collect();
@@ -396,35 +465,38 @@ impl SourceAutosave {
                 if shutdown { break; }
             }
         });
-        Self { sender, results, thread: Some(worker) }
+        Self { sender, pending, results, thread: Some(worker) }
     }
 
     /// Lightweight direct-source edit, never a full draft collection clone.
     pub fn queue_source_edit(&self,edit:SourceTextEdit)->Result<(),String>{
-        self.sender.send(Command::Edit(edit))
+        self.sender.send(QueuedCommand{command:Command::Edit(edit),generation:0})
             .map_err(|_| "egui 원문 자동저장 작업이 중단되었습니다.".to_owned())
     }
 
     pub fn queue_with_feedback(
         &self,source: WorkingSource,feedback:Vec<OcrFeedback>
     ) -> Result<(),String> {
-        self.sender.send(Command::Save { source, feedback, image:None })
+        let generation=track_source(&self.pending,&source);
+        self.sender.send(QueuedCommand{command:Command::Save { source, feedback, image:None },generation})
             .map_err(|_| "egui 원문 자동저장 작업이 중단되었습니다.".to_owned())
     }
 
     pub(crate) fn queue_image_with_feedback(&self,source:WorkingSource,feedback:Vec<OcrFeedback>,
         image:crate::folder_image_inbox::Candidate)->Result<(),String>{
-        self.sender.send(Command::Save{source,feedback,image:Some(image)})
+        let generation=track_source(&self.pending,&source);
+        self.sender.send(QueuedCommand{command:Command::Save{source,feedback,image:Some(image)},generation})
             .map_err(|_|"egui 원문 자동저장 작업이 중단되었습니다.".into())
     }
 
     pub fn queue_delete(&self,source:WorkingSource,id:String)->Result<(),String>{
-        self.sender.send(Command::Delete{source,id})
+        let generation=track_source(&self.pending,&source);
+        self.sender.send(QueuedCommand{command:Command::Delete{source,id},generation})
             .map_err(|_|"egui 원문 자동저장 작업이 중단되었습니다.".to_owned())
     }
 
     pub fn flush(&self)->bool{
-        self.sender.send(Command::Flush).is_ok()
+        self.sender.send(QueuedCommand{command:Command::Flush,generation:0}).is_ok()
     }
 
     pub fn is_finished(&self)->bool{
@@ -440,7 +512,7 @@ impl Drop for SourceAutosave {
     fn drop(&mut self) {
         // Order-preserving: every queued Save/Edit precedes Shutdown. The worker
         // persists the newest source before it terminates, even on app close.
-        let _ = self.sender.send(Command::Shutdown);
+        let _ = self.sender.send(QueuedCommand{command:Command::Shutdown,generation:0});
         if let Some(worker) = self.thread.take() {
             let _ = worker.join();
         }

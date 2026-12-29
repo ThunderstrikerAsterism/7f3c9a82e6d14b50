@@ -1887,6 +1887,33 @@ impl SettingsView{
             }
         }
     }
+    #[cfg(test)]
+    pub(crate) fn synthetic_race_toggle_channel(&mut self,gateway:Arc<dyn BandoGateway>,ctx:&Context,id:&str)->bool{
+        let deadline=std::time::Instant::now()+std::time::Duration::from_secs(8);
+        self.tab=SettingsTab::Channels;
+        loop{
+            let _=ctx.run(egui::RawInput{screen_rect:Some(egui::Rect::from_min_size(egui::Pos2::ZERO,egui::vec2(1920.0,1080.0))),..Default::default()},|ctx|{
+                egui::CentralPanel::default().show(ctx,|ui|self.show_page(ui,Arc::clone(&gateway)));
+            });
+            if self.loaded&&!self.busy()&&self.dispatch_usage["revision"]==self.source["revision"]&&self.source["revision"].is_u64(){break;}
+            assert!(std::time::Instant::now()<deadline,"settings usage load timeout");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let row=self.draft["salesChannels"].as_array().unwrap().iter().find(|row|row["id"]==id).unwrap().clone();
+        let d=self.directory_detail(settings_registry::Role::Channel,&row);
+        println!("RACE_UI active={} current={} toggle_allowed={} counts={}",d.active,d.current,d.toggle_reason.is_none(),self.dispatch_usage["channels"][id]);
+        let applied=self.apply_directory_detail(settings_registry::Role::Channel,&row,settings_layout::DetailAction::Toggle);
+        if !applied{return false;}
+        self.save(Arc::clone(&gateway),ctx.clone());
+        while self.busy(){
+            self.poll(ctx);
+            assert!(std::time::Instant::now()<deadline,"settings save timeout");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(self.error.is_none(),"settings save: {:?}",self.error);
+        assert!(!self.dirty(),"settings save not committed");
+        true
+    }
     pub fn save(&mut self,gateway:Arc<dyn BandoGateway>,ctx:Context){
         self.save_keys(gateway,ctx,SaveKind::Regular);
     }

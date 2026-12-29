@@ -160,14 +160,7 @@ fn validate(changes:&Map<String,Value>,expected:&Map<String,Value>)->Result<(),S
 // protection. Pricing previews and learning/recognition evidence are not read
 // as references and never enter the operating DB.
 fn working_directory_refs(source:crate::preview_store::WorkingSource)->Vec<Value>{
-    source.drafts.iter().filter(|draft|
-        draft.business_id.as_deref().is_some_and(|id|!id.is_empty())||
-        draft.sales_channel_id.as_deref().is_some_and(|id|!id.is_empty())
-    ).map(|draft|{
-        let mut reference=json!({"id":&draft.id});
-        draft.attach_directory(&mut reference);
-        reference
-    }).collect()
+    crate::source_autosave::working_directory_refs(&source)
 }
 fn patch_local(changes:Value,expected:Value,required_revision:Option<u64>)->Result<Value,String>{
     let changes=changes.as_object().ok_or("설정 변경 객체가 없습니다.")?;
@@ -177,6 +170,8 @@ fn patch_local(changes:Value,expected:Value,required_revision:Option<u64>)->Resu
     // exclusively in the operating SQLite DB; never blend its references
     // with this independent preview preference store.
     let account_changed=changes.contains_key("accounts");
+    let directory_changed=changes.contains_key("salesChannels")||changes.contains_key("businessProfiles");
+    let _directory_admission=if directory_changed{Some(PreviewStore::directory_admission()?)}else{None};
     let mut conn=connection()?;
     let tx=conn.transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(|_|"설정 저장 트랜잭션 시작 실패")?;
@@ -279,6 +274,8 @@ fn patch_business(changes:Value,expected:Value)->Result<Value,String>{
     if request.len()>SETTINGS_CAP{
         return Err("설정 변경 내용이 너무 큽니다.".into());
     }
+    let directory_changed=changes_obj.contains_key("salesChannels")||changes_obj.contains_key("businessProfiles");
+    let _directory_admission=if directory_changed{Some(PreviewStore::directory_admission()?)}else{None};
     let mut conn=crate::business_state::open_bound_business_connection(rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE)?;
     conn.execute_batch("PRAGMA foreign_keys=ON;")
         .map_err(|e|e.to_string())?;

@@ -3987,6 +3987,17 @@ mod tests {
     #[test]
     fn linked_sales_directory_deactivation_rejected_after_raw_intake(){
         const CHILD:&str="ASTERISM_SYNTHETIC_DIRECTORY_REVIEW_CHILD";
+        if let Some(probe)=std::env::var_os("ASTERISM_DIRECTORY_LOCK_PROBE"){
+            let result=crate::preview_store::PreviewStore::directory_admission();
+            if probe=="held"{
+                assert_eq!(result.unwrap_err(),crate::preview_store::DIRECTORY_ADMISSION_BUSY,
+                    "second window must fail specifically because the admission is occupied");
+            }else{
+                assert!(result.is_ok(),"second window can acquire the same admission after release: {:?}",result.err());
+            }
+            println!("DIRECTORY_LOCK_PROBE_OK");
+            return;
+        }
         if std::env::var_os(CHILD).is_none(){
             let root=std::env::temp_dir().join(format!("asterism-directory-review-{}",uuid::Uuid::new_v4()));
             std::fs::create_dir(&root).unwrap();
@@ -4124,6 +4135,59 @@ mod tests {
         let directory_count=|app:&crate::BandoEgui|app.review_panel.issues.iter().filter(|i|i["kind"]=="SALES_DIRECTORY").count();
         refresh(&mut app,rev);assert_eq!(directory_count(&app),0);
 
+        let deadline=Instant::now()+Duration::from_secs(8);
+        while !root.join("save-entered").exists(){
+            assert!(Instant::now()<deadline,"worker barrier not reached");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(gateway.load_working_source().unwrap().drafts.iter().all(|row|row.sales_channel_id.as_deref()!=Some("channel:qa")));
+        let nav=|app:&mut crate::BandoEgui,events|ctx.run(egui::RawInput{screen_rect:Some(window),events,..Default::default()},|ctx|app.top_bar(ctx));
+        let _=nav(&mut app,vec![]);
+        let out=nav(&mut app,vec![]);
+        let labels=crate::ui_test_support::painted_text_rects(&out,crate::Page::Settings.label());
+        assert_eq!(labels.len(),1,"Settings nav target");
+        let pos=labels[0].0.center();
+        let pointer=|pressed|egui::Event::PointerButton{pos,button:egui::PointerButton::Primary,pressed,modifiers:egui::Modifiers::NONE};
+        let _=nav(&mut app,vec![egui::Event::PointerMoved(pos),pointer(true)]);
+        let _=nav(&mut app,vec![pointer(false)]);
+        assert!(app.page==crate::Page::Settings,"actual Settings navigation");
+        let mut view=crate::settings_view::SettingsView::new(Arc::clone(&gateway),ctx.clone());
+        assert!(!view.synthetic_race_toggle_channel(Arc::clone(&gateway),&ctx,"channel:qa"),"pending route must disable actual menu action");
+        let reject_pending=||{
+            let state=gateway.load_business_state().unwrap();
+            let mut channels=state["settings"]["salesChannels"].clone();
+            channels.as_array_mut().unwrap().iter_mut().find(|c|c["id"]=="channel:qa").unwrap()["active"]=json!(false);
+            assert!(gateway.patch_settings(json!({"salesChannels":channels}),json!({"salesChannels":state["settings"]["salesChannels"]})).is_err());
+            assert_eq!(gateway.load_business_state().unwrap(),state);
+        };
+        reject_pending();
+        let snapshot=gateway.load_business_state().unwrap();
+        gateway.patch_settings(json!({"operatorName":"SYNTHETIC"}),
+            json!({"operatorName":snapshot["settings"]["operatorName"]})).expect("unrelated setting cannot be blocked");
+        // Force a single real worker error while the source is still pending.
+        std::fs::write(root.join("save-fail"),b"1").unwrap();
+        std::fs::write(root.join("save-release"),b"1").unwrap();
+        let deadline=Instant::now()+Duration::from_secs(10);
+        loop{
+            if let Some(crate::source_autosave::SaveStatus::Failed(e))=app.source_autosave.as_ref().unwrap().try_status(){
+                assert_eq!(e,"synthetic source storage failure");break;
+            }
+            assert!(Instant::now()<deadline,"expected worker failure");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(gateway.load_working_source().unwrap().drafts.iter().all(|row|row.sales_channel_id.as_deref()!=Some("channel:qa")));
+        reject_pending();
+        std::fs::write(root.join("save-release"),b"1").unwrap();
+        assert!(app.source_autosave.as_ref().unwrap().flush());
+        let deadline=Instant::now()+Duration::from_secs(10);
+        loop{
+            if let Some(crate::source_autosave::SaveStatus::FlushFinished(result))=app.source_autosave.as_ref().unwrap().try_status(){result.unwrap();break;}
+            assert!(Instant::now()<deadline,"source flush did not acknowledge");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(gateway.load_working_source().unwrap().drafts.iter().any(|row|row.sales_channel_id.as_deref()==Some("channel:qa")));
+        println!("DIRECTORY_PENDING_UI_GUARD delay=true failed=true unrelated_allowed=true ack=true");
+
         // Real settings writer refuses disabling an in-use sales route; there is
         // therefore no user-reachable INVALID_SELECTION warning in this path.
         let active_state=gateway.load_business_state().unwrap();
@@ -4156,6 +4220,39 @@ mod tests {
         app.analysis=ReceptionAnalysis::from_working_source(saved_row);
         refresh(&mut app,after["revision"].as_u64().unwrap());
         assert_eq!(directory_count(&app),0);
+        // Simulate another window which observed the route before it was
+        // disabled. First remove the only unconfirmed local source and wait
+        // for the durable acknowledgment; then settings may deactivate it.
+        let mut stale=gateway.load_working_source().unwrap();
+        let mut empty=stale.clone();
+        empty.drafts.clear();empty.active_id=None;empty.raw.clear();
+        let clear_revision=gateway.save_working_source(&empty).unwrap();
+        let state=gateway.load_business_state().unwrap();
+        let mut channels=state["settings"]["salesChannels"].clone();
+        channels.as_array_mut().unwrap().iter_mut().find(|c|c["id"]=="channel:qa").unwrap()["active"]=json!(false);
+        gateway.patch_settings(json!({"salesChannels":channels}),json!({"salesChannels":state["settings"]["salesChannels"]})).expect("after deletion ack route can be disabled");
+        stale.revision=clear_revision;
+        assert_eq!(gateway.save_working_source(&stale).unwrap_err(),crate::preview_store::DIRECTORY_SELECTION_CHANGED);
+        assert!(gateway.load_working_source().unwrap().drafts.is_empty());
+        // The OS admission lock must be exclusive in another real process.
+        let lock=crate::preview_store::PreviewStore::directory_admission().unwrap();
+        let result=std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact","review_panel::tests::linked_sales_directory_deactivation_rejected_after_raw_intake","--nocapture"])
+            .env("ASTERISM_DIRECTORY_LOCK_PROBE","held").output().unwrap();
+        assert!(result.status.success(),"{}",String::from_utf8_lossy(&result.stdout));
+        assert!(String::from_utf8_lossy(&result.stdout).contains("DIRECTORY_LOCK_PROBE_OK"));
+        drop(lock);
+        let free=std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact","review_panel::tests::linked_sales_directory_deactivation_rejected_after_raw_intake","--nocapture"])
+            .env("ASTERISM_DIRECTORY_LOCK_PROBE","free").output().unwrap();
+        assert!(free.status.success(),"{}",String::from_utf8_lossy(&free.stdout));
+        assert!(String::from_utf8_lossy(&free.stdout).contains("DIRECTORY_LOCK_PROBE_OK"));
+        let state=gateway.load_business_state().unwrap();
+        let mut channels=state["settings"]["salesChannels"].clone();
+        channels.as_array_mut().unwrap().iter_mut().find(|c|c["id"]=="channel:qa").unwrap()["active"]=json!(true);
+        gateway.patch_settings(json!({"salesChannels":channels}),json!({"salesChannels":state["settings"]["salesChannels"]})).unwrap();
+        gateway.save_working_source(&stale).expect("reactivated route allows ordinary source save");
+        println!("DIRECTORY_CROSS_WINDOW stale_denied=true lock_child=true clear_ack=true active_save=true");
         println!("DIRECTORY_LINKED_DEACTIVATION_REJECT_OK");
     }
 
