@@ -9,13 +9,27 @@ function Get-BandoOcrFingerprint([string]$RepoRoot) {
     # Compatibility inputs, not the code that copies, audits or zips them.
     # Change the contract only when the runtime/model interface changes.
     $contract = 'Windows x64 CPython 3.11|PP-OCRv5_mobile_det|korean_PP-OCRv5_mobile_rec'
+    # Preserve the legacy logical key; reject the retired physical path.
+    $old = Join-Path $RepoRoot 'src-tauri/resources/ocr/recognize.py'
+    if ((Test-Path -LiteralPath $old) -or (Get-Item -LiteralPath $old -Force -ErrorAction SilentlyContinue)) {
+        throw 'Retired OCR source still exists'
+    }
     $inputs = @(
-        'security/ocr/requirements.lock',
-        'src-tauri/resources/ocr/recognize.py',
-        'scripts/build-fresh-ocr.py'
+        @{role='security/ocr/requirements.lock';path='security/ocr/requirements.lock'},
+        @{role='src-tauri/resources/ocr/recognize.py';path='egui-app/assets/ocr/recognize.py'},
+        @{role='scripts/build-fresh-ocr.py';path='scripts/build-fresh-ocr.py'}
     )
     $records = @($inputs | ForEach-Object {
-        $_ + ':' + (Get-FileHash -LiteralPath (Join-Path $RepoRoot $_) -Algorithm SHA256).Hash.ToLowerInvariant()
+        $file = Get-Item -LiteralPath (Join-Path $RepoRoot $_.path) -Force -ErrorAction Stop
+        if ($file.PSIsContainer -or ($file.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            throw 'Invalid OCR compatibility input'
+        }
+        $parent = $file.Directory
+        while ($parent) {
+            if ($parent.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Linked OCR compatibility input parent' }
+            $parent = $parent.Parent
+        }
+        $_.role + ':' + (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
     })
     $sha = [Security.Cryptography.SHA256]::Create()
     try {

@@ -126,12 +126,18 @@ try {
     if (Test-BandoNewOcrBaselineVersion '0.8.1' $true) { throw "Explicit acceptance update must verify a new full reference." }
     Write-Host "[PASS] new baseline version policy"
     $fixtureRepo = Join-Path $base "fingerprint-repo"
-    foreach ($relative in @('security/ocr/requirements.lock','src-tauri/resources/ocr/recognize.py','scripts/build-fresh-ocr.py','scripts/package-ocr-runtime.ps1')) {
+    foreach ($relative in @('security/ocr/requirements.lock','egui-app/assets/ocr/recognize.py','scripts/build-fresh-ocr.py','scripts/package-ocr-runtime.ps1')) {
         $filePath = Join-Path $fixtureRepo $relative
         New-Item -ItemType Directory -Path (Split-Path -Parent $filePath) -Force | Out-Null
         Set-Content -LiteralPath $filePath -Value 'synthetic' -Encoding Ascii
     }
     $before = Get-BandoOcrFingerprint $fixtureRepo
+    $retired = Join-Path $fixtureRepo 'src-tauri/resources/ocr/recognize.py'
+    New-Item -ItemType Directory -Path (Split-Path -Parent $retired) -Force | Out-Null
+    Set-Content -LiteralPath $retired -Value 'synthetic' -Encoding Ascii
+    Expect-Rejected { Get-BandoOcrFingerprint $fixtureRepo } 'retired OCR path present'
+    Remove-Item -LiteralPath $retired
+    if ((Get-BandoOcrFingerprint $fixtureRepo) -cne $before) { throw "Retired path cleanup changed the OCR identity." }
     Set-Content -LiteralPath (Join-Path $fixtureRepo 'scripts/package-ocr-runtime.ps1') -Value 'security-only change' -Encoding Ascii
     if ((Get-BandoOcrFingerprint $fixtureRepo) -cne $before) { throw "Packaging-only edit changed OCR identity." }
     Set-Content -LiteralPath (Join-Path $fixtureRepo 'security/ocr/requirements.lock') -Value 'dependency change' -Encoding Ascii

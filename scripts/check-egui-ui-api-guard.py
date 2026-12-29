@@ -72,7 +72,7 @@ def inputs(root,dep_extra):
         if p.exists():paths.add(local_file(root,p))
     # Known local non-Rust compile inputs from the current production dep-info.
     for name in ('egui-app/resources/holidays.json','crates/bando-data-access/resources/state-seed.json',
-      'src-tauri/resources/ocr/recognize.py','egui-app/src/test_workspace_schema.sql',
+      'egui-app/assets/ocr/recognize.py','egui-app/src/test_workspace_schema.sql',
       'src-tauri/tauri.conf.json','src/tauri-product-images.json',
       'egui-app/assets/branding/Asterism-Wordmark.svg'):
         p=root/name

@@ -61,7 +61,7 @@ pub fn recognize_image(image: &ClipboardImage, cancelled: &AtomicBool) -> Result
     let temp = TempFolder::create()?;
     let mut command = Command::new(python);
     command.arg("-I").arg("-B").arg("-X").arg("utf8").arg("-c")
-        .arg(include_str!("../../src-tauri/resources/ocr/recognize.py"))
+        .arg(include_str!("../assets/ocr/recognize.py"))
         .arg("-")
         .current_dir(&runtime_dir)
         .env("BANDO_OCR_MODEL_ROOT", &models)

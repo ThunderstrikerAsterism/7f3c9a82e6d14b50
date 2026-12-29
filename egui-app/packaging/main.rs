@@ -185,7 +185,7 @@ fn package(repo:&Path,opts:policy::Options)->Result<()>{
     if full{
         let ocr=unpacked.join("ocr");
         timed("extracted OCR integrity",||inventory.verify_tree(&ocr,&fingerprint))?;
-        timed("extracted OCR inference",||run(Command::new(ocr.join("runtime/python.exe")).current_dir(repo).args(["-I","-B","-X","utf8"]).arg(repo.join("scripts/verify-portable-ocr.py")).arg(&ocr).arg(repo.join("src-tauri/resources/ocr/recognize.py"))))?;
+        timed("extracted OCR inference",||run(Command::new(ocr.join("runtime/python.exe")).current_dir(repo).args(["-I","-B","-X","utf8"]).arg(repo.join("scripts/verify-portable-ocr.py")).arg(&ocr).arg(repo.join("egui-app/assets/ocr/recognize.py"))))?;
     }else if unpacked.join("ocr").exists(){return fail("Update unexpectedly includes OCR");}
     security::same_checkout(repo,&commit)?;
     let digest=timed("final archive SHA256",||archive::hash_file(&zip))?;

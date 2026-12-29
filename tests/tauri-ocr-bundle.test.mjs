@@ -3,7 +3,7 @@ import test from "node:test";
 import { readFileSync } from "node:fs";
 const read = (path) => readFileSync(new URL("../" + path, import.meta.url), "utf8");
 const native = read("src-tauri/src/ocr.rs");
-const runner = read("src-tauri/resources/ocr/recognize.py");
+const runner = read("egui-app/assets/ocr/recognize.py");
 const bundle = read("scripts/package-ocr-runtime.ps1");
 const provision = read("scripts/prepare-ocr-bundle.py");
 const build = read(".github/workflows/verify-tauri.yml");
@@ -71,7 +71,7 @@ test("native OCR failures expose Windows exit codes and copyable details", () =>
 });
 
 test("Paddle native OCR loads models through ASCII staging when installed under Korean folders", () => {
-  const source = read("src-tauri/resources/ocr/recognize.py");
+  const source = read("egui-app/assets/ocr/recognize.py");
   const prep = read("scripts/prepare-ocr-bundle.py");
   assert.match(source, /def compatible_model_folders\(root\):/);
   assert.match(source, /def is_ascii_path\(path\):/);

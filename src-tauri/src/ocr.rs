@@ -196,7 +196,7 @@ fn recognize_image_bytes(
     let stderr = temp.path.join("error.txt");
     fs::write(&input, bytes).map_err(|e| format!("OCR 임시 이미지 쓰기 실패: {e}"))?;
     let mut command = Command::new(python);
-    command.arg("-I").arg("-B").arg("-X").arg("utf8").arg("-c").arg(include_str!("../resources/ocr/recognize.py")).arg(&input);
+    command.arg("-I").arg("-B").arg("-X").arg("utf8").arg("-c").arg(include_str!("../../egui-app/assets/ocr/recognize.py")).arg(&input);
     command.current_dir(&ocr_dir)
         .env("BANDO_OCR_MODEL_ROOT", &models)
         .env("PYTHONDONTWRITEBYTECODE", "1")

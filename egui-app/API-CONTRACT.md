@@ -147,7 +147,7 @@ POST /api/v1/business-core
 
 - `clipboard_intake.rs`는 로컬 OS 클립보드 텍스트·이미지를 읽는 **로컬 UI 어댑터**다. 데이터 분류·상품 인식·가격 등 업무 판단은 여전히 `BandoGateway`를 경유해 기존 Rust 엔진에서 수행한다.
 - 텍스트는 `대리발송`(AGENCY) / `대리점 납품`(DEALER) 선택과 함께 기존 `working_source`로 자동저장한다. `order_type`은 `raw`와 같은 revision-checked SQLite 트랜잭션으로 저장되며 이전 단일 원문 작업 데이터는 스키마 열 추가만으로 보존한다.
-- 이미지가 들어오면 기존 `src-tauri/resources/ocr/recognize.py`와 PP-OCRv5 모델 실행 규약을 재사용한다. OCR 결과·이미지는 사용자가 `OCR 문자 인식 검토`에서 반영하기 전까지 저장하거나 Rust 업무 분석에 전달하지 않는다.
+- 이미지가 들어오면 기존 `egui-app/assets/ocr/recognize.py`와 PP-OCRv5 모델 실행 규약을 재사용한다. OCR 결과·이미지는 사용자가 `OCR 문자 인식 검토`에서 반영하기 전까지 저장하거나 Rust 업무 분석에 전달하지 않는다.
 - OCR 이미지 작업은 Worker 스레드, 임시 폴더, 180초 제한을 사용한다. 원본 클립보드는 수신 시 읽기만 하고, 외부 실행 파일은 명시적 실행 경로 `BANDO_OCR_RUNTIME_DIR` 또는 egui 실행파일 옆 `ocr` 폴더에서만 선택한다.
 - 클립보드에 유효한 텍스트/이미지가 없을 때 두 버튼은 비활성화된다. 400ms 간격의 상태 갱신과 Win32 시퀀스 번호로 반복 이미지 디코딩을 줄인다.
 - 이미 존재하는 원문과 다르면 React 원본에서 쓰던 교체 확인을 적용하며, 사용자 승인 없는 덮어쓰기는 하지 않는다.

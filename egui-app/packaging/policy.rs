@@ -42,9 +42,21 @@ pub fn version(repo:&Path)->Result<String>{
     Ok(re.captures(package).ok_or("Cannot determine package version")?[1].to_owned())
 }
 pub fn fingerprint(repo:&Path)->Result<String>{
+    // Stable fingerprint role: the logical old path is preserved, physical input is canonical.
+    let old=repo.join("src-tauri/resources/ocr/recognize.py");
+    match fs::symlink_metadata(&old){
+        Ok(_)=>return fail("Retired OCR source still exists"),
+        Err(e) if e.kind()==std::io::ErrorKind::NotFound=>{},
+        Err(e)=>return Err(e.into()),
+    }
     let mut records=vec!["Windows x64 CPython 3.11|PP-OCRv5_mobile_det|korean_PP-OCRv5_mobile_rec".to_owned()];
-    for p in ["security/ocr/requirements.lock","src-tauri/resources/ocr/recognize.py","scripts/build-fresh-ocr.py"]{
-        records.push(format!("{p}:{}",archive::hash_file(&repo.join(p))?));
+    for (role,physical) in [
+        ("security/ocr/requirements.lock","security/ocr/requirements.lock"),
+        ("src-tauri/resources/ocr/recognize.py","egui-app/assets/ocr/recognize.py"),
+        ("scripts/build-fresh-ocr.py","scripts/build-fresh-ocr.py")]{
+        let file=repo.join(physical);
+        archive::directory(file.parent().ok_or("Missing input parent")?)?;
+        records.push(format!("{role}:{}",archive::hash_file(&file)?));
     }
     Ok(archive::hash_bytes(records.join("\n").as_bytes()))
 }
@@ -117,6 +129,26 @@ pub fn select(repo:&Path,release:&Path,fingerprint:&str,o:&Options)->Result<Vec<
 mod tests{
     use super::*;
     fn parse(a:&[&str])->Result<Options>{Options::parse(a.iter().map(OsString::from))}
+
+    #[test]fn ocr_fingerprint_canonical_source_preserves_legacy_role(){
+        let s=crate::Scratch::new(&std::env::temp_dir()).unwrap();
+        let role=[("security/ocr/requirements.lock","security/ocr/requirements.lock"),
+            ("src-tauri/resources/ocr/recognize.py","egui-app/assets/ocr/recognize.py"),
+            ("scripts/build-fresh-ocr.py","scripts/build-fresh-ocr.py")];
+        let mut records=vec!["Windows x64 CPython 3.11|PP-OCRv5_mobile_det|korean_PP-OCRv5_mobile_rec".to_owned()];
+        for (logical,physical) in role{
+            let path=s.0.join(physical);fs::create_dir_all(path.parent().unwrap()).unwrap();fs::write(&path,b"synthetic").unwrap();
+            records.push(format!("{logical}:{}",archive::hash_file(&path).unwrap()));
+        }
+        let expected=archive::hash_bytes(records.join("\n").as_bytes());
+        assert_eq!(fingerprint(&s.0).unwrap(),expected);
+        let old=s.0.join("src-tauri/resources/ocr/recognize.py");fs::create_dir_all(old.parent().unwrap()).unwrap();fs::write(&old,b"synthetic").unwrap();
+        assert!(fingerprint(&s.0).is_err());
+        fs::remove_file(&old).unwrap();
+        let new=s.0.join("egui-app/assets/ocr/recognize.py");fs::write(&new,b"changed").unwrap();
+        assert_ne!(fingerprint(&s.0).unwrap(),expected);
+        fs::remove_file(new).unwrap();assert!(fingerprint(&s.0).is_err());
+    }
     #[test]fn licensed_option_is_explicit_and_not_an_ocr_or_tool_preparation(){assert!(!parse(&[]).unwrap().licensed);assert!(parse(&["-Licensed","-Update"]).unwrap().licensed);assert!(parse(&["-Licensed","-Full"]).unwrap().licensed);assert!(parse(&["-Licensed","-PrepareOcrInputs"]).is_err());assert!(parse(&["-Licensed","-PrepareOcrRuntime"]).is_err());assert!(parse(&["-Licensed","-VerifyPackagingPython"]).is_err());}
     #[test]fn options_conflict(){assert!(parse(&["-Full","-Update"]).is_err());assert!(parse(&["-PreparedOcrRoot","a"]).is_err());assert!(parse(&["-ApprovalSha256","x"]).is_err());assert!(parse(&["-Full","-Full"]).is_err());assert!(parse(&["-Update","-BaselineZip","a b.zip"]).unwrap().update);}
     #[test]fn selection_full_update_and_explicit_baseline(){
