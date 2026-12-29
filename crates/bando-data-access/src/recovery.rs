@@ -7,7 +7,7 @@ use crate::valid_state;
 fn err<E:std::fmt::Display>(e:E)->String{e.to_string()}
 const CORE_KEYS: [&str;3]=["products","clients","orders"];
 
-#[path = "../../../src-tauri/src/sale_unit_migration.rs"]
+#[path = "sale_unit_migration.rs"]
 mod sale_unit_migration;
 mod product_name_enrichment;
 

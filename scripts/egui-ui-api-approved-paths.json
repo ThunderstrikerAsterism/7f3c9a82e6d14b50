@@ -165,8 +165,8 @@
   ],
   "crates/bando-data-access/src/recovery.rs": [
     [
-      "#[path = \"../../../src-tauri/src/sale_unit_migration.rs\"]",
-      "src-tauri/src/sale_unit_migration.rs"
+      "#[path = \"sale_unit_migration.rs\"]",
+      "crates/bando-data-access/src/sale_unit_migration.rs"
     ]
   ],
   "crates/bando-data-access/src/settings_commands.rs": [
@@ -177,8 +177,8 @@
   ],
   "crates/bando-data-access/src/storage.rs": [
     [
-      "#[path = \"../../../src-tauri/src/reception.rs\"]",
-      "src-tauri/src/reception.rs"
+      "#[path = \"reception.rs\"]",
+      "crates/bando-data-access/src/reception.rs"
     ]
   ],
   "egui-app/src/business_state.rs": [

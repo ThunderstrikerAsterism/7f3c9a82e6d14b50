@@ -8,7 +8,7 @@ on:
       - .github/workflows/freight-sqlite-verify.yml
       - .github/actions/native-freight-checks/**
       - crates/bando-data-access/**
-      - src-tauri/src/reception.rs
+      - crates/bando-data-access/src/reception.rs
   workflow_dispatch:
 permissions:
   contents: read

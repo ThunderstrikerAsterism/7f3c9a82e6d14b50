@@ -6,7 +6,7 @@ use rusqlite::{params, Connection, OptionalExtension, Transaction};
 use serde_json::{json,Value};
 use crate::{validate_brands,validate_clients};
 fn err<E:std::fmt::Display>(e:E)->String{e.to_string()}
-#[path = "../../../src-tauri/src/reception.rs"]
+#[path = "reception.rs"]
 pub(super) mod reception;
 
 const STALE_REVISION:&str="다른 작업에서 데이터가 수정되었습니다. 새로고침 후 다시 저장하세요.";

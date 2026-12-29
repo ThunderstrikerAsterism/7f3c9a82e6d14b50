@@ -1,3 +1,4 @@
+#[path = "../../crates/bando-data-access/src/reception.rs"]
 mod reception;
 mod ocr;
 mod order_image_inbox;
@@ -13,6 +14,7 @@ mod relational_store;
 mod working_receptions;
 #[cfg(test)]
 mod egui_shipping_bridge;
+#[path = "../../crates/bando-data-access/src/sale_unit_migration.rs"]
 mod sale_unit_migration;
 mod product_name_enrichment;
 #[path = "../../crates/bando-data-access/src/business_core/mod.rs"]

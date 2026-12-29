@@ -40,7 +40,7 @@ test("the audit screen distinguishes legacy references and shows the before/afte
 });
 
 test("Tauri has a single atomic persistence path for receipts and corrections", () => {
-  const rust = read("src-tauri/src/reception.rs");
+  const rust = read("crates/bando-data-access/src/reception.rs");
   const bridge = read("src/tauri-bridge.ts");
   assert.match(rust,/fn validate_new_correction/);
   assert.match(rust,/new_archive_entries/);

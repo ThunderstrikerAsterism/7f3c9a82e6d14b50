@@ -12,7 +12,7 @@ fn ident<'a>(s:&'a Value,label:&str)->Result<&'a str,String>{
         .ok_or_else(||format!("{label} 고유 ID가 없습니다."))
 }
 pub(super) fn transform(mut state:Value)->Result<Value,String>{
-    let reference:Value=serde_json::from_str(include_str!("../../crates/bando-data-access/resources/state-seed.json"))
+    let reference:Value=serde_json::from_str(include_str!("../resources/state-seed.json"))
         .map_err(|e|e.to_string())?;
     let mut by_legacy:HashMap<(String,String),Value>=HashMap::new();
     for candidate in arr(&reference,"products")?{
@@ -176,7 +176,7 @@ mod tests{
     use super::*;
     #[test]
     fn converts_all_original_303_website_groups_into_360_distinct_sale_units(){
-        let old:Value=serde_json::from_str(include_str!("../../crates/bando-data-access/resources/legacy-state-seed-303.json")).unwrap();
+        let old:Value=serde_json::from_str(include_str!("../resources/legacy-state-seed-303.json")).unwrap();
         let result=transform(old.clone()).unwrap();
         assert_eq!(old["products"].as_array().unwrap().len(),303);
         assert_eq!(result["products"].as_array().unwrap().len(),360);
@@ -193,7 +193,7 @@ mod tests{
     #[test]
     fn preserves_custom_prices_special_overrides_scoped_aliases_and_both_order_states(){
         let mut old:Value=serde_json::from_str(
-            include_str!("../../crates/bando-data-access/resources/legacy-state-seed-303.json")).unwrap();
+            include_str!("../resources/legacy-state-seed-303.json")).unwrap();
         let pos=old["products"].as_array().unwrap().iter()
             .position(|p|p["id"]=="bando-site-351").unwrap();
         let original_id="bando-site-351";
@@ -314,7 +314,7 @@ mod tests{
     #[test]
     fn ambiguous_draft_order_refuses_migration_without_fabricating_product(){
         let mut old:Value=serde_json::from_str(
-            include_str!("../../crates/bando-data-access/resources/legacy-state-seed-303.json")).unwrap();
+            include_str!("../resources/legacy-state-seed-303.json")).unwrap();
         old["orders"]=json!([{"id":"draft-ambiguous","status":"REVIEW","recipients":[{
             "id":"recipient-ambiguous","name":"가상 수취인",
             "items":[{"id":"item-ambiguous","productId":"bando-site-351",
@@ -326,7 +326,7 @@ mod tests{
     #[test]
     fn ambiguous_official_link_refuses_migration_without_selecting_a_variant(){
         let mut old:Value=serde_json::from_str(
-            include_str!("../../crates/bando-data-access/resources/legacy-state-seed-303.json")).unwrap();
+            include_str!("../resources/legacy-state-seed-303.json")).unwrap();
         old["sourceLinks"]=json!([{"id":"wrong-source","productId":"bando-site-351",
             "optionId":"UNKNOWN"}]);
         assert!(transform(old).unwrap_err().contains("공식 사이트 연결"));
@@ -334,7 +334,7 @@ mod tests{
 
     #[test]
     fn ambiguous_order_or_alias_aborts_conversion_without_guessing(){
-        let mut old:Value=serde_json::from_str(include_str!("../../crates/bando-data-access/resources/legacy-state-seed-303.json")).unwrap();
+        let mut old:Value=serde_json::from_str(include_str!("../resources/legacy-state-seed-303.json")).unwrap();
         old["aliases"]=json!([{"id":"a1","productId":"bando-site-351","text":"아크릴 악보대"}]);
         assert!(transform(old).unwrap_err().contains("별칭"));
     }
