@@ -773,6 +773,237 @@ mod operational_backup_tests {
         }
     }
 
+    // Former Tauri adapter test, now exercised through the common engine
+    // already called by native startup. Use actual native fixture snapshots.
+    #[test]
+    fn first_actual_backup_in_month_becomes_permanent_even_after_closed_days(){
+        let temp=Temp::new();
+        let conn=fixture(&temp.0);
+        let expected=get_snapshot(&conn).unwrap();
+        let expected_aux=auxiliary(&conn);
+        let date=|s|NaiveDate::parse_from_str(s,"%Y%m%d").unwrap();
+        let dec=automatic_backup_if_needed(&conn,&temp.0,date("20261203")).unwrap().unwrap();
+        assert!(dec.contains("monthly-20261203"));
+        assert!(automatic_backup_if_needed(&conn,&temp.0,date("20261203")).unwrap().is_none());
+        let daily=automatic_backup_if_needed(&conn,&temp.0,date("20261204")).unwrap().unwrap();
+        assert!(daily.contains("auto-20261204"));
+        let jan=automatic_backup_if_needed(&conn,&temp.0,date("20270105")).unwrap().unwrap();
+        assert!(jan.contains("monthly-20270105"));
+        let backups=list_backups(&temp.0).unwrap();
+        assert_eq!(backups.len(),2);
+        assert!(backups.contains(&dec)&&backups.contains(&jan));
+        assert!(!Path::new(&daily).exists());
+        for name in [dec,jan]{
+            let backup=read_backup(Path::new(&name)).unwrap();
+            assert_eq!(get_snapshot(&backup).unwrap(),expected);
+            assert_eq!(auxiliary(&backup),expected_aux);
+        }
+        assert_eq!(get_snapshot(&conn).unwrap(),expected);
+        assert_eq!(auxiliary(&conn),expected_aux);
+    }
+
+    #[test]
+    fn retention_prunes_only_expired_auto_and_keeps_monthly_manual_safety_and_legacy(){
+        let temp=Temp::new();
+        let dir=backup_dir(&temp.0);
+        fs::create_dir_all(&dir).unwrap();
+        for name in [
+            "auto-20260901-1.sqlite","auto-20261009-1.sqlite",
+            "auto-20261010-1.sqlite","auto-invalid.sqlite",
+            "monthly-20260901-1.sqlite","manual-20260801-1.sqlite",
+            "pre-restore-20260801-1.sqlite","bando-hub-old.sqlite"
+        ]{fs::write(dir.join(name),b"fixture").unwrap();}
+        prune_automatic(&dir,NaiveDate::from_ymd_opt(2026,11,8).unwrap()).unwrap();
+        for expired in ["auto-20260901-1.sqlite","auto-20261009-1.sqlite"]{
+            assert!(!dir.join(expired).exists());
+        }
+        for retained in [
+            "auto-20261010-1.sqlite","auto-invalid.sqlite","monthly-20260901-1.sqlite",
+            "manual-20260801-1.sqlite","pre-restore-20260801-1.sqlite","bando-hub-old.sqlite"
+        ]{assert_eq!(fs::read(dir.join(retained)).unwrap(),b"fixture");}
+    }
+
+    #[test]
+    fn legacy_backup_restores_exact_prices_aliases_draft_and_frozen_orders_then_rolls_back_ambiguous_input(){
+        let temp=Temp::new();
+        let base=temp.0.clone();
+        let path=base.join("synthetic.sqlite");
+        let mut live=fixture(&base);
+        let current=get_snapshot(&live).unwrap();
+        assert_eq!(current["revision"],7);
+
+        let mut legacy:Value=serde_json::from_str(
+            include_str!("../resources/legacy-state-seed-303.json")).unwrap();
+        // Recreate obsolete stored values explicitly even though the
+        // bundled legacy catalog no longer contains them.
+        let obsolete=legacy["products"].as_array_mut().unwrap().iter_mut()
+            .find(|p|p["defaultColor"]=="" && p["variants"].as_array().is_some_and(|vs|
+                vs.len()==1 && vs[0]["color"]=="")).unwrap();
+        let obsolete_id=obsolete["id"].as_str().unwrap().to_owned();
+        obsolete["defaultColor"]=json!("색상 미표기");
+        obsolete["variants"][0]["color"]=json!("단일");
+        let idx=legacy["products"].as_array().unwrap().iter()
+            .position(|p|p["id"]=="bando-site-351").unwrap();
+        let first=legacy["products"][idx]["variants"][0]["id"].as_str().unwrap().to_owned();
+        let second=legacy["products"][idx]["variants"][1]["id"].as_str().unwrap().to_owned();
+        legacy["products"][idx]["variants"][0]["wholesale"]=json!(18321);
+        legacy["products"][idx]["variants"][0]["semi"]=json!(28321);
+        legacy["products"][idx]["variants"][0]["retail"]=json!(38321);
+        legacy["products"][idx]["variants"][1]["wholesale"]=json!(18322);
+        legacy["products"][idx]["variants"][1]["semi"]=json!(28322);
+        legacy["products"][idx]["variants"][1]["retail"]=json!(38322);
+        let mut overrides=serde_json::Map::new();
+        overrides.insert(first.clone(),json!(16321));
+        legacy["clients"]=json!([{
+            "id":"legacy-dealer","name":"이전 대리점","tier":"special",
+            "address":"예전 발송 주소","phone":"010-0000-0000","overrides":overrides
+        }]);
+        legacy["aliases"]=json!([
+            {"id":"legacy-scoped","clientId":"legacy-dealer",
+             "text":"거래처 내부 별칭","productId":"bando-site-351","variantId":first},
+            {"id":"legacy-shared","clientId":null,
+             "text":"공통 별칭","productId":"bando-site-351","variantId":second}
+        ]);
+        legacy["orders"]=json!([
+            {"id":"legacy-draft","clientId":"legacy-dealer",
+             "createdAt":"2026-11-08T01:00:00+09:00","status":"REVIEW",
+             "recipients":[{
+                 "id":"legacy-draft-recipient","name":"가상 수취인",
+                 "items":[{"id":"legacy-draft-item","productId":"bando-site-351",
+                     "variantId":second,"name":"프로스트 구성","quantity":2,"unitPrice":28322}]
+             }]},
+            {"id":"legacy-confirmed","clientId":"legacy-dealer",
+             "createdAt":"2026-11-08T01:00:00+09:00",
+             "confirmedAt":"2026-11-08T01:05:00+09:00","status":"STATEMENT",
+             "raw":"과거 발주 원문","receipt":{"original":"과거 발주 원문","actor":"가상 작업자"},
+             "confirmationSnapshot":{"raw":"과거 발주 원문","recipients":[{
+                 "items":[{"productId":"bando-site-351","variantId":first,
+                     "name":"과거 확정 상품명","quantity":3,"unitPrice":16321}]}]},
+             "recipients":[{
+                 "id":"legacy-confirmed-recipient","name":"가상 수취인",
+                 "items":[{"id":"legacy-confirmed-item","productId":"bando-site-351",
+                     "variantId":first,"name":"과거 확정 상품명","quantity":3,"unitPrice":16321}]
+             }]}
+        ]);
+        let frozen=legacy["orders"][1].clone();
+        legacy["revision"]=json!(7);
+        // Unlike manual_backup, a hand-crafted historical fixture must create
+        // its target directory before Connection::open on Windows.
+        fs::create_dir_all(base.join("backups")).unwrap();
+        let backup_file=base.join("backups").join("manual-legacy-v0.sqlite");
+        let create_legacy=|destination:&Path,data:&Value|{
+            let conn=Connection::open(destination).unwrap();
+            conn.execute_batch(r#"
+                CREATE TABLE app_state(id INTEGER PRIMARY KEY,payload TEXT NOT NULL);
+                CREATE TABLE product_index(
+                    id TEXT PRIMARY KEY,code TEXT NOT NULL,name TEXT NOT NULL,payload TEXT NOT NULL);
+                CREATE TABLE order_index(
+                    id TEXT PRIMARY KEY,client_id TEXT NOT NULL,created_at TEXT NOT NULL,
+                    confirmed_at TEXT,status TEXT NOT NULL);
+                CREATE TABLE receipt_archive(
+                    id TEXT PRIMARY KEY,order_id TEXT NOT NULL,record TEXT NOT NULL);
+            "#).unwrap();
+            conn.execute("INSERT INTO app_state(id,payload) VALUES (1,?1)",
+                [serde_json::to_string(data).unwrap()]).unwrap();
+            // Old backups can contain the frozen receipt only inside the order
+            // JSON, before an independent receipt_archive row was introduced.
+            // The restore migration must backfill it without changing the order.
+            conn
+        };
+        let historical=create_legacy(&backup_file,&legacy);
+        assert_eq!(get_snapshot(&historical).unwrap(),legacy);
+        drop(historical);
+
+        let safety=restore_backup(&mut live,&base,&backup_file.to_string_lossy()).unwrap();
+        let restored=get_snapshot(&live).unwrap();
+        // The restored revision-7 snapshot advances to 8; the verified
+        // one-time legacy color normalization is a second committed write.
+        assert_eq!(restored["revision"],9);
+        assert_eq!(restored["clients"],legacy["clients"]);
+        assert_eq!(restored["orders"][1],frozen);
+        let cleaned=restored["products"].as_array().unwrap().iter()
+            .find(|p|p["id"]==obsolete_id.as_str()).unwrap();
+        assert_eq!(cleaned["defaultColor"],"");
+        assert_eq!(cleaned["variants"][0]["color"],"");
+        assert_eq!(get_snapshot(&read_backup(&backup_file).unwrap()).unwrap(),legacy);
+        let clear=restored["products"].as_array().unwrap().iter()
+            .find(|p|p["variants"][0]["id"]==first).unwrap();
+        let frost=restored["products"].as_array().unwrap().iter()
+            .find(|p|p["variants"][0]["id"]==second).unwrap();
+        assert_eq!(clear["variants"][0]["wholesale"],18321);
+        assert_eq!(clear["variants"][0]["semi"],28321);
+        assert_eq!(clear["variants"][0]["retail"],38321);
+        assert_eq!(frost["variants"][0]["wholesale"],18322);
+        assert_eq!(frost["variants"][0]["semi"],28322);
+        assert_eq!(frost["variants"][0]["retail"],38322);
+        assert_eq!(restored["clients"][0]["overrides"][first.as_str()],16321);
+        assert_eq!(restored["aliases"][0]["productId"],clear["id"]);
+        assert_eq!(restored["aliases"][1]["productId"],frost["id"]);
+        assert_eq!(restored["aliases"][0]["clientId"],"legacy-dealer");
+        assert_eq!(restored["aliases"][1]["clientId"],Value::Null);
+        assert_eq!(restored["orders"][0]["recipients"][0]["items"][0]["productId"],frost["id"]);
+        assert_eq!(restored["orders"][0]["recipients"][0]["items"][0]["unitPrice"],28322);
+        assert_eq!(restored["orders"][1]["recipients"][0]["items"][0]["productId"],"bando-site-351");
+        assert_eq!(live.query_row("SELECT COUNT(*) FROM core_product_prices",[],
+            |r|r.get::<_,i64>(0)).unwrap(),360);
+        assert_eq!(live.query_row("SELECT COUNT(*) FROM order_index",[],
+            |r|r.get::<_,i64>(0)).unwrap(),2);
+        let archived:String=live.query_row(
+            "SELECT record FROM receipt_archive WHERE id='receipt:legacy-confirmed'",[],
+            |r|r.get(0)).unwrap();
+        assert_eq!(serde_json::from_str::<Value>(&archived).unwrap(),
+            legacy["orders"][1]["receipt"]);
+        recovery::verify(&live).unwrap();
+        let safety_conn=read_backup(Path::new(&safety)).unwrap();
+        assert_eq!(get_snapshot(&safety_conn).unwrap(),current);
+        drop(safety_conn);
+
+        // The same legacy database with an unresolvable alias can be opened
+        // as a valid SQLite file, but its migration must fail and restore the
+        // complete pre-restore state (rather than dropping any order or price).
+        let mut ambiguous=legacy.clone();
+        ambiguous["aliases"][0].as_object_mut().unwrap().remove("variantId");
+        let invalid_path=base.join("backups").join("manual-ambiguous-v0.sqlite");
+        let invalid=create_legacy(&invalid_path,&ambiguous);
+        drop(invalid);
+        let before=get_snapshot(&live).unwrap();
+        let before_audit:String=live.query_row(
+            "SELECT record FROM receipt_archive WHERE id='receipt:legacy-confirmed'",[],
+            |r|r.get(0)).unwrap();
+        let err=restore_backup(&mut live,&base,&invalid_path.to_string_lossy()).unwrap_err();
+        assert!(err.contains("별칭"),"unexpected restoration error: {err}");
+        assert_eq!(get_snapshot(&live).unwrap(),before);
+        let after_audit:String=live.query_row(
+            "SELECT record FROM receipt_archive WHERE id='receipt:legacy-confirmed'",[],
+            |r|r.get(0)).unwrap();
+        assert_eq!(after_audit,before_audit);
+        recovery::verify(&live).unwrap();
+
+        // A legacy backup with a *different* receipt under an existing audit ID
+        // is rejected rather than overwriting immutable evidence.
+        let conflict_path=base.join("backups").join("manual-conflicting-audit-v0.sqlite");
+        let conflicting=create_legacy(&conflict_path,&legacy);
+        conflicting.execute(
+            "INSERT INTO receipt_archive(id,order_id,record)
+             VALUES ('receipt:legacy-confirmed','legacy-confirmed',?1)",
+            [r#"{"original":"변조된 가상 접수 원문"}"#]
+        ).unwrap();
+        drop(conflicting);
+        let before_conflict=get_snapshot(&live).unwrap();
+        let failure=restore_backup(&mut live,&base,&conflict_path.to_string_lossy()).unwrap_err();
+        assert!(failure.contains("충돌"),"unexpected conflict response: {failure}");
+        assert_eq!(get_snapshot(&live).unwrap(),before_conflict);
+        assert_eq!(live.query_row(
+            "SELECT record FROM receipt_archive WHERE id='receipt:legacy-confirmed'",[],
+            |r|r.get::<_,String>(0)).unwrap(),before_audit);
+        recovery::verify(&live).unwrap();
+        drop(live);
+        let reopened=Connection::open(&path).unwrap();
+        validate_database(&reopened).unwrap();
+        assert_eq!(get_snapshot(&reopened).unwrap(),before);
+        drop(reopened);
+    }
+
     #[test]
     fn first_upgrade_proof_cannot_cross_a_pre_restore_safety_boundary(){
         let temp=Temp::new();

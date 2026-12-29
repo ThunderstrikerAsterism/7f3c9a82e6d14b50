@@ -12,6 +12,7 @@ import re
 import runpy
 import subprocess
 import sys
+import tomllib
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent
@@ -47,10 +48,14 @@ REQUIRED = {
     (RELATIONAL, "store_single_order_delta"): ["store_relational(tx,state,Some(before),Some(position))"],
     ("crates/bando-data-access/src/lib.rs","legacy_migrate_relational"): ["super::recovery::migrate(conn)"],
     ("src-tauri/src/relational_store.rs","migrate"): ["bando_data_access::legacy_host_recovery::legacy_migrate_relational(conn)"],
+    ("src-tauri/src/relational_store.rs","active"): ["bando_data_access::legacy_host_recovery::active(conn)"],
+    ("src-tauri/src/relational_store.rs","hydrate"): ["bando_data_access::legacy_host_recovery::hydrate(conn,state)"],
+    ("src-tauri/src/relational_store.rs","verify"): ["bando_data_access::legacy_host_recovery::verify(conn)"],
+    ("src-tauri/src/product_name_enrichment.rs","apply_to_state"): ["bando_data_access::legacy_host_recovery::enrich_product_names(state)"],
 }
 # Include the bootstrap full-sync API and its private shared implementation.
 # Existing migration entry points are allowed, not their use by new screens.
-NARROW = re.compile(r"\b(?:store_v2_relational_delta|store_single_order_delta|store_v2_relational|store_relational|legacy_migrate_relational)\b|\brelational_store\s*::\s*store\b")
+NARROW = re.compile(r"\b(?:store_v2_relational_delta|store_single_order_delta|store_v2_relational|store_relational|legacy_migrate_relational|legacy_host_recovery)\b|\brelational_store\s*::\s*store\b")
 ALLOWED = {
     (RELATIONAL,"store_v2_relational_delta","store_v2_relational_delta"): 1,
     (RELATIONAL,"store_single_order_delta","store_single_order_delta"): 1,
@@ -66,6 +71,12 @@ ALLOWED = {
     ("src-tauri/src/relational_store.rs","store","store_v2_relational"): 1,
     ("crates/bando-data-access/src/lib.rs","legacy_migrate_relational","legacy_migrate_relational"): 1,
     ("src-tauri/src/relational_store.rs","migrate","legacy_migrate_relational"): 1,
+    ("crates/bando-data-access/src/lib.rs",None,"legacy_host_recovery"): 1,
+    ("src-tauri/src/relational_store.rs","active","legacy_host_recovery"): 1,
+    ("src-tauri/src/relational_store.rs","hydrate","legacy_host_recovery"): 1,
+    ("src-tauri/src/relational_store.rs","migrate","legacy_host_recovery"): 1,
+    ("src-tauri/src/relational_store.rs","verify","legacy_host_recovery"): 1,
+    ("src-tauri/src/product_name_enrichment.rs","apply_to_state","legacy_host_recovery"): 1,
     ("egui-app/src/test_workspace_init.rs","initialize_from_seed","store_v2_relational"): 1,
     (TAURI,"write_snapshot","relational_store::store"): 1,
 }
@@ -134,11 +145,64 @@ def ownership(path, source):
             if compact(line)!="pubuserelational_write::store_v2_relational;":
                 failures.append(f"{code.count(chr(10),0,match.start())+1}: unauthorized full-sync re-export")
                 continue
+        if key==("crates/bando-data-access/src/lib.rs",None,"legacy_host_recovery"):
+            start=code.rfind("\n",0,match.start())+1
+            end=code.find("\n",match.end())
+            line=code[start:end if end!=-1 else len(code)]
+            # Match the actual declaration's immediately preceding attributes.
+            if compact(line)!="pubmodlegacy_host_recovery{" or not re.search(
+                r'(?m)^\s*#\[cfg\(feature\s*=\s*"legacy-tauri-recovery"\)\]\s*\n\s*#\[doc\(hidden\)\]\s*\n\s*\Z',
+                source[:start]):
+                failures.append("legacy compatibility module must retain its exact feature gate")
+                continue
         counts[key]+=1
         if counts[key]>ALLOWED.get(key,0):
             line=code.count("\n",0,match.start())+1
             failures.append(f"{line}: {match.group()} outside reviewed storage owner")
     return failures
+
+FEATURE="legacy-tauri-recovery"
+FEATURE_OWNER="crates/bando-data-access/Cargo.toml"
+FEATURE_CONSUMER="src-tauri/Cargo.toml"
+FEATURE_USES={
+    (FEATURE_OWNER,("features",FEATURE),"definition"),
+    (FEATURE_CONSUMER,("dependencies","bando-data-access","features",0),"reference"),
+}
+
+def manifest_feature_uses(path, text):
+    """Parse real TOML features/dependency feature lists, ignoring comments/metadata."""
+    data=tomllib.loads(text)
+    found=set()
+    def references(value, where):
+        if isinstance(value,str) and (value==FEATURE or value.endswith("/"+FEATURE)):
+            found.add((path,where,"reference"))
+        elif isinstance(value,list):
+            for i,item in enumerate(value): references(item,where+(i,))
+    def visit(node, where=()):
+        if not isinstance(node,dict): return
+        for key,value in node.items():
+            here=where+(key,)
+            if key=="features":
+                if isinstance(value,dict):
+                    if FEATURE in value:found.add((path,here+(FEATURE,),"definition"))
+                    for name,items in value.items():references(items,here+(name,))
+                elif isinstance(value,list):
+                    references(value,here)
+            elif isinstance(value,dict) and not (not where and key=="package") and not (where==("workspace",) and key=="metadata"):
+                visit(value,here)
+    visit(data)
+    return found
+
+def compatibility_invocation_findings(path,text):
+    # Literal invocation/config scan, not shell/YAML data-flow analysis. It
+    # rejects broad feature flags on checked-in build/CI surfaces. Dynamically
+    # supplied external command flags are outside this repository guard.
+    findings=[]
+    for num,line in enumerate(text.splitlines(),1):
+        if line.lstrip().startswith(("#","//")):continue
+        if re.search(r"(?<![\w-])legacy-tauri-recovery(?![\w-])|(?<![\w-])--all-features(?![\w-])",line):
+            findings.append(f"{path}:{num}: unreviewed compatibility feature invocation")
+    return findings
 
 def self_test():
     good="fn write_validated(){crate::validate_category_transition(current,&state)?;}"
@@ -164,6 +228,42 @@ def self_test():
     assert ownership("src-tauri/src/new.rs","fn write(){relational_store :: store(tx,state);}")
     assert ownership("egui-app/src/new.rs","fn write(){bando_data_access::legacy_host_recovery::legacy_migrate_relational(conn);}")
     assert ownership("egui-app/src/new.rs","use bando_data_access::legacy_host_recovery::legacy_migrate_relational as raw;")
+    for source in [
+        "fn f(){bando_data_access::legacy_host_recovery::hydrate(c,s);}",
+        "use bando_data_access::legacy_host_recovery as r;",
+        "use bando_data_access::legacy_host_recovery::*;",
+        "use bando_data_access::{legacy_host_recovery::{verify as r}};",
+    ]:assert ownership("egui-app/src/new.rs",source),source
+    legacy="src-tauri/src/relational_store.rs"
+    assert not ownership(legacy,"fn hydrate(){bando_data_access::legacy_host_recovery::hydrate(conn,state);}")
+    assert ownership(legacy,"fn hydrate(){bando_data_access::legacy_host_recovery::hydrate(conn,state);bando_data_access::legacy_host_recovery::hydrate(conn,state);}")
+    module_owner="crates/bando-data-access/src/lib.rs"
+    gated='# [cfg(feature = "legacy-tauri-recovery")]\n#[doc(hidden)]\npub mod legacy_host_recovery {\n}'
+    # The actual reviewed declaration has the exact attribute spelling.
+    gated=gated.replace("# [","#[")
+    assert not ownership(module_owner,gated)
+    assert ownership(module_owner,"pub mod legacy_host_recovery {\n}")
+    assert ownership(module_owner,gated.replace("legacy-tauri-recovery","unrelated"))
+    assert ownership(module_owner,gated.replace("pub mod legacy_host_recovery","pub mod other")+"\npub mod legacy_host_recovery {\n}")
+    assert check_contract(legacy,"fn hydrate(){bando_data_access::legacy_host_recovery::verify(conn);}")
+    assert not manifest_feature_uses("egui-app/Cargo.toml",'# legacy-tauri-recovery\n[package]\nname="native"\ndescription="legacy-tauri-recovery"')
+    for manifest in [
+        '[dependencies]\nrenamed={package="bando-data-access",features=["legacy-tauri-recovery"]}',
+        '[features]\nfoo=["bando-data-access/legacy-tauri-recovery"]',
+        '[features]\ndefault=["access?/legacy-tauri-recovery"]',
+        '[target."cfg(windows)".dev-dependencies]\naccess={package="bando-data-access",features=["legacy-tauri-recovery"]}',
+        '[workspace.dependencies]\naccess={package="bando-data-access",features=["legacy-tauri-recovery"]}',
+        '[dependencies.package]\npackage="bando-data-access"\nfeatures=["legacy-tauri-recovery"]',
+        '[dependencies.metadata]\npackage="bando-data-access"\nfeatures=["legacy-tauri-recovery"]',
+    ]:assert manifest_feature_uses("egui-app/Cargo.toml",manifest),manifest
+    assert manifest_feature_uses(FEATURE_OWNER,'[features]\nlegacy-tauri-recovery=[]')=={(FEATURE_OWNER,("features",FEATURE),"definition")}
+    assert manifest_feature_uses(FEATURE_CONSUMER,'[dependencies]\nbando-data-access={features=["legacy-tauri-recovery"]}')=={(FEATURE_CONSUMER,("dependencies","bando-data-access","features",0),"reference")}
+    assert not compatibility_invocation_findings(".github/workflows/a.yml","# cargo test --all-features\nrun: cargo test")
+    for cmd in ['run: cargo test --features bando-data-access/legacy-tauri-recovery',
+                'run: cargo check --all-features',
+                'alias = ["test", "-F", "legacy-tauri-recovery"]',
+                'RUSTFLAGS="--cfg feature=legacy-tauri-recovery"']:
+        assert compatibility_invocation_findings(".cargo/config.toml",cmd),cmd
     assert ownership("src-tauri/src/relational_store.rs","fn migrate(){legacy_migrate_relational(conn); legacy_migrate_relational(conn);}")
     assert not ownership("crates/bando-data-access/src/recovery.rs","fn migrate(){crate::store_v2_relational(tx,state)?;}")
     assert not ownership("crates/bando-data-access/src/lib.rs","pub use relational_write::store_v2_relational;")
@@ -176,14 +276,26 @@ def main():
     self_test()
     # The compatibility facade must be unavailable to ordinary native builds.
     manifests=subprocess.check_output(["git","ls-files","-z","--","*Cargo.toml"],cwd=REPO).decode("utf-8").split("\0")
-    compatibility_owners={"crates/bando-data-access/Cargo.toml","src-tauri/Cargo.toml"}
     seen=set()
     for manifest in filter(None,manifests):
         content=(REPO/manifest).read_text(encoding="utf-8-sig")
-        if "legacy-tauri-recovery" in content:
-            seen.add(manifest)
-    if seen!=compatibility_owners:
-        print(f"legacy compatibility feature enabled or missing outside reviewed owners: {seen}")
+        seen.update(manifest_feature_uses(manifest,content))
+    if seen!=FEATURE_USES:
+        print(f"legacy compatibility feature enabled or missing outside reviewed owners: {seen ^ FEATURE_USES}")
+        return 1
+    core=tomllib.loads((REPO/FEATURE_OWNER).read_text(encoding="utf-8-sig"))
+    if core["features"][FEATURE]!=[]:
+        print("legacy compatibility feature must remain an empty opt-in")
+        return 1
+    tracked=subprocess.check_output(["git","ls-files","-z"],cwd=REPO).decode("utf-8").split("\0")
+    invocation=[]
+    for path in filter(None,tracked):
+        file=Path(path)
+        active=(path.startswith((".github/workflows/",".github/actions/")) and file.suffix in (".yml",".yaml",".ps1",".sh",".py",".js",".ts")) or re.search(r"(^|/)\.cargo/config(?:\.toml)?$",path) or (path.startswith("scripts/") and file.suffix in (".py",".ps1",".sh",".cmd",".bat",".js",".ts") and path!="scripts/check-category-assignment-gate.py") or file.name=="package.json"
+        if active:
+            invocation.extend(compatibility_invocation_findings(path,(REPO/path).read_text(encoding="utf-8-sig")))
+    if invocation:
+        print("\n".join(invocation),file=sys.stderr)
         return 1
     paths=subprocess.check_output(["git","ls-files","-z","--","*.rs"],cwd=REPO).decode("utf-8").split("\0")
     required={p for p,_ in FIRST}|{p for p,_ in REQUIRED}|{RELATIONAL}
