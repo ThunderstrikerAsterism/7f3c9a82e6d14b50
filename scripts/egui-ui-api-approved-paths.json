@@ -315,6 +315,14 @@
     [
       "#[path = \"../../crates/bando-data-access/src/business_core/mod.rs\"]",
       "crates/bando-data-access/src/business_core/mod.rs"
+    ],
+    [
+      "#[path = \"../../crates/bando-data-access/src/reception.rs\"]",
+      "crates/bando-data-access/src/reception.rs"
+    ],
+    [
+      "#[path = \"../../crates/bando-data-access/src/sale_unit_migration.rs\"]",
+      "crates/bando-data-access/src/sale_unit_migration.rs"
     ]
   ]
 }
