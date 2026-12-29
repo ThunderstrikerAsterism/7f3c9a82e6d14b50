@@ -6,6 +6,15 @@ on:
       - .github/workflows/client-name-migration-safety.yml
       - .github/actions/native-client-name-checks/**
       - crates/bando-data-access/src/client_names.rs
+      - crates/bando-data-access/src/lib.rs
+      - crates/bando-data-access/src/client_commands.rs
+      - crates/bando-data-access/src/product_commands.rs
+      - crates/bando-data-access/src/business_core/catalog_clients.rs
+      - crates/bando-data-access/Cargo.toml
+      - crates/bando-data-access/Cargo.lock
+      - egui-app/src/main.rs
+      - egui-app/Cargo.toml
+      - egui-app/Cargo.lock
       - crates/bando-data-access/src/business_core/catalog_clients/client_preview.rs
       - egui-app/src/client_search_tags.rs
   workflow_dispatch:
