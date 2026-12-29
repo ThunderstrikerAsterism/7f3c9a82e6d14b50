@@ -103,6 +103,31 @@ pub mod native_recognition {
 mod reception_manual;
 mod reception_commands;
 mod recovery;
+// Narrow compatibility entry points for the existing legacy host.
+// No database path selection or new recovery policy here.
+// Ordinary native builds cannot import this compatibility interface.
+#[cfg(feature = "legacy-tauri-recovery")]
+#[doc(hidden)]
+pub mod legacy_host_recovery {
+    use rusqlite::Connection;
+    use serde_json::Value;
+
+    pub fn active(conn: &Connection) -> Result<bool,String> {
+        super::recovery::active(conn)
+    }
+    pub fn hydrate(conn: &Connection, state: &mut Value) -> Result<(),String> {
+        super::recovery::hydrate(conn,state)
+    }
+    pub fn legacy_migrate_relational(conn: &mut Connection) -> Result<(),String> {
+        super::recovery::migrate(conn)
+    }
+    pub fn verify(conn: &Connection) -> Result<(),String> {
+        super::recovery::verify(conn)
+    }
+    pub fn enrich_product_names(state: &mut Value) -> Result<usize,String> {
+        super::recovery::enrich_product_names(state)
+    }
+}
 pub mod backup_service;
 pub mod client_names;
 pub mod product_colors;

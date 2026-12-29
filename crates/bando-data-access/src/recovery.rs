@@ -11,6 +11,11 @@ const CORE_KEYS: [&str;3]=["products","clients","orders"];
 mod sale_unit_migration;
 mod product_name_enrichment;
 
+#[cfg(feature = "legacy-tauri-recovery")]
+pub(super) fn enrich_product_names(state: &mut Value) -> Result<usize,String> {
+    product_name_enrichment::apply_to_state(state)
+}
+
 pub fn get_snapshot(conn:&Connection)->Result<Value,String>{
     if active(conn)? {return crate::read_v2_snapshot(conn);}
     let raw:String=conn.query_row(

@@ -45,10 +45,12 @@ REQUIRED = {
     (RELATIONAL, "store_v2_relational_delta"): ["store_relational(tx,state,Some(before),None)"],
     (RELATIONAL, "store_v2_relational"): ["store_relational(tx,state,None,None)"],
     (RELATIONAL, "store_single_order_delta"): ["store_relational(tx,state,Some(before),Some(position))"],
+    ("crates/bando-data-access/src/lib.rs","legacy_migrate_relational"): ["super::recovery::migrate(conn)"],
+    ("src-tauri/src/relational_store.rs","migrate"): ["bando_data_access::legacy_host_recovery::legacy_migrate_relational(conn)"],
 }
 # Include the bootstrap full-sync API and its private shared implementation.
 # Existing migration entry points are allowed, not their use by new screens.
-NARROW = re.compile(r"\b(?:store_v2_relational_delta|store_single_order_delta|store_v2_relational|store_relational)\b|\brelational_store\s*::\s*store\b")
+NARROW = re.compile(r"\b(?:store_v2_relational_delta|store_single_order_delta|store_v2_relational|store_relational|legacy_migrate_relational)\b|\brelational_store\s*::\s*store\b")
 ALLOWED = {
     (RELATIONAL,"store_v2_relational_delta","store_v2_relational_delta"): 1,
     (RELATIONAL,"store_single_order_delta","store_single_order_delta"): 1,
@@ -62,6 +64,8 @@ ALLOWED = {
     ("crates/bando-data-access/src/lib.rs",None,"store_v2_relational"): 1,
     ("crates/bando-data-access/src/recovery.rs","migrate","store_v2_relational"): 1,
     ("src-tauri/src/relational_store.rs","store","store_v2_relational"): 1,
+    ("crates/bando-data-access/src/lib.rs","legacy_migrate_relational","legacy_migrate_relational"): 1,
+    ("src-tauri/src/relational_store.rs","migrate","legacy_migrate_relational"): 1,
     ("egui-app/src/test_workspace_init.rs","initialize_from_seed","store_v2_relational"): 1,
     (TAURI,"write_snapshot","relational_store::store"): 1,
 }
@@ -158,6 +162,9 @@ def self_test():
     assert ownership("egui-app/src/new.rs","fn write(){bando_data_access::store_v2_relational(tx,state);}")
     assert ownership("egui-app/src/new.rs","use bando_data_access::store_v2_relational as raw;")
     assert ownership("src-tauri/src/new.rs","fn write(){relational_store :: store(tx,state);}")
+    assert ownership("egui-app/src/new.rs","fn write(){bando_data_access::legacy_host_recovery::legacy_migrate_relational(conn);}")
+    assert ownership("egui-app/src/new.rs","use bando_data_access::legacy_host_recovery::legacy_migrate_relational as raw;")
+    assert ownership("src-tauri/src/relational_store.rs","fn migrate(){legacy_migrate_relational(conn); legacy_migrate_relational(conn);}")
     assert not ownership("crates/bando-data-access/src/recovery.rs","fn migrate(){crate::store_v2_relational(tx,state)?;}")
     assert not ownership("crates/bando-data-access/src/lib.rs","pub use relational_write::store_v2_relational;")
     bootstrap="egui-app/src/test_workspace_init.rs"
@@ -167,6 +174,17 @@ def self_test():
 
 def main():
     self_test()
+    # The compatibility facade must be unavailable to ordinary native builds.
+    manifests=subprocess.check_output(["git","ls-files","-z","--","*Cargo.toml"],cwd=REPO).decode("utf-8").split("\0")
+    compatibility_owners={"crates/bando-data-access/Cargo.toml","src-tauri/Cargo.toml"}
+    seen=set()
+    for manifest in filter(None,manifests):
+        content=(REPO/manifest).read_text(encoding="utf-8-sig")
+        if "legacy-tauri-recovery" in content:
+            seen.add(manifest)
+    if seen!=compatibility_owners:
+        print(f"legacy compatibility feature enabled or missing outside reviewed owners: {seen}")
+        return 1
     paths=subprocess.check_output(["git","ls-files","-z","--","*.rs"],cwd=REPO).decode("utf-8").split("\0")
     required={p for p,_ in FIRST}|{p for p,_ in REQUIRED}|{RELATIONAL}
     checked=set()

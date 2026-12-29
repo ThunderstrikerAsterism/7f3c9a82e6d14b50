@@ -22,7 +22,7 @@ serde_json = "1"
 regex = "1"
 scraper = "0.23"
 rusqlite = { version = "=0.41.1", features = ["bundled", "backup", "fallible_uint"] }
-bando-data-access = { path = "../crates/bando-data-access" }
+bando-data-access = { path = "../crates/bando-data-access", features = ["legacy-tauri-recovery"] }
 arboard = "3"
 open = "5"
 url = "2"

@@ -5,6 +5,11 @@ edition = "2021"
 publish = false
 description = "Shared BANDO HUB v2 relational read projection"
 
+[features]
+# Only the remaining Tauri compatibility adapter uses this legacy interface.
+# Ordinary native builds cannot import it.
+legacy-tauri-recovery = []
+
 [dependencies]
 # Tests and the standalone egui host must link the same self-contained
 # SQLite engine as the Tauri runtime, including on clean Windows runners.
