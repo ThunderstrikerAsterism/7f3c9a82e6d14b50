@@ -8,6 +8,10 @@ on:
       - scripts/check-egui-layout-placement.py
       - scripts/check-egui-drag-drop.py
       - scripts/check-category-assignment-gate.py
+      - scripts/check-egui-ui-api-guard.py
+      - scripts/test-egui-ui-api-guard.py
+      - scripts/egui_ui_guard_*.py
+      - scripts/egui-ui-api-approved-paths.json
       - '**/*.rs'
       - scripts/audit-egui-design-api.py
       - 'scripts/egui-design-api-contract*.json'
@@ -117,6 +121,12 @@ jobs:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         if: runner.environment != 'self-hosted'
+        with:
+          components: clippy
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        if: runner.environment != 'self-hosted'
+        with:
+          python-version: '3.12'
       - name: Use installed stable Rust on local runner
         if: runner.environment == 'self-hosted'
         shell: pwsh
@@ -128,6 +138,10 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo "+$toolchain" --version
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          rustup which --toolchain $toolchain cargo-clippy
+          if ($LASTEXITCODE -ne 0) { throw "Installed Clippy required for the common UI API gate" }
+          python -c "import sys; sys.exit(0 if (3, 12) <= sys.version_info < (4,) else 1)"
+          if ($LASTEXITCODE -ne 0) { throw "Python 3.12 or newer (3.x) required" }
           "RUSTUP_TOOLCHAIN=$toolchain" >> $env:GITHUB_ENV
           if (-not $env:CARGO_HOME) { "CARGO_HOME=$env:USERPROFILE\.cargo" >> $env:GITHUB_ENV }
           if (-not (Test-Path Env:CARGO_INCREMENTAL)) { 'CARGO_INCREMENTAL=0' >> $env:GITHUB_ENV }
@@ -162,9 +176,14 @@ jobs:
             crates/asterism-license-server -> target
           key: windows-native-checkpoint-roots-v1
           cache-targets: true
-      - name: Compile current Windows egui source
+      - name: Compile current Windows egui source and enforce shared input API
         id: compile_source
-        run: cargo check --locked --manifest-path egui-app/Cargo.toml
+        shell: pwsh
+        run: |
+          python scripts/test-egui-ui-api-guard.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python scripts/check-egui-ui-api-guard.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Verify standalone license authority and loopback contracts (synthetic only)
         env:
           CARGO_TARGET_DIR: ${{ env.LCI_LICENSE_TARGET || format('{0}/crates/asterism-license-server/target', github.workspace) }}

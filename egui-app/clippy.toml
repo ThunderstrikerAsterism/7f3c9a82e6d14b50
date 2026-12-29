@@ -1,0 +1,1 @@
+disallowed-methods = ["eframe::egui::TextEdit::singleline","eframe::egui::TextEdit::multiline","eframe::egui::Ui::text_edit_singleline","eframe::egui::Ui::text_edit_multiline"]

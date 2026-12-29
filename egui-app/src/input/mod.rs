@@ -53,9 +53,11 @@ pub(crate) fn singleline_editor<'a>(
     value:&'a mut dyn egui::TextBuffer,font:impl Into<egui::FontSelection>,width:f32,
     align:Align,margin:egui::Margin
 )->egui::TextEdit<'a>{
-    egui::TextEdit::singleline(value).font(font)
+    #[cfg_attr(clippy,expect(clippy::disallowed_methods,reason="shared single-line input constructor"))]
+    let editor=egui::TextEdit::singleline(value).font(font)
         .horizontal_align(align).vertical_align(Align::Center)
-        .margin(margin).desired_width(width)
+        .margin(margin).desired_width(width);
+    editor
 }
 
 /// Shared form TextEdit; its baseline stays constant as text is entered.
@@ -952,7 +954,9 @@ mod shared_singleline_allocation_tests{
 fn multiline_editor<'a>(
     value:&'a mut dyn egui::TextBuffer,width:f32
 )->egui::TextEdit<'a>{
-    egui::TextEdit::multiline(value).desired_width(width)
+    #[cfg_attr(clippy,expect(clippy::disallowed_methods,reason="shared multiline input constructor"))]
+    let editor=egui::TextEdit::multiline(value).desired_width(width);
+    editor
 }
 
 /// Shared multiline editor for long-form messages and management memos.

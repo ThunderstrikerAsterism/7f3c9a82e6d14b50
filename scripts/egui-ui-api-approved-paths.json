@@ -1,0 +1,320 @@
+{
+  "crates/asterism-license-server/src/lib.rs": [
+    [
+      "#[path = \"../../../egui-app/src/private_storage.rs\"]",
+      "egui-app/src/private_storage.rs"
+    ]
+  ],
+  "crates/bando-data-access/src/business_core/catalog_clients.rs": [
+    [
+      "#[path = \"catalog_clients/price_tiers.rs\"]",
+      "crates/bando-data-access/src/business_core/catalog_clients/price_tiers.rs"
+    ],
+    [
+      "#[path = \"catalog_clients/title_clients.rs\"]",
+      "crates/bando-data-access/src/business_core/catalog_clients/title_clients.rs"
+    ],
+    [
+      "#[path = \"catalog_clients/client_search.rs\"]",
+      "crates/bando-data-access/src/business_core/catalog_clients/client_search.rs"
+    ],
+    [
+      "#[path = \"catalog_clients/client_mutation.rs\"]",
+      "crates/bando-data-access/src/business_core/catalog_clients/client_mutation.rs"
+    ],
+    [
+      "#[path = \"catalog_clients/client_preview.rs\"]",
+      "crates/bando-data-access/src/business_core/catalog_clients/client_preview.rs"
+    ],
+    [
+      "#[path = \"catalog_clients/registration.rs\"]",
+      "crates/bando-data-access/src/business_core/catalog_clients/registration.rs"
+    ],
+    [
+      "#[path = \"catalog_clients/registration_preview.rs\"]",
+      "crates/bando-data-access/src/business_core/catalog_clients/registration_preview.rs"
+    ],
+    [
+      "#[path = \"catalog_clients/product_sync_preview.rs\"]",
+      "crates/bando-data-access/src/business_core/catalog_clients/product_sync_preview.rs"
+    ],
+    [
+      "#[path = \"catalog_clients/official_import.rs\"]",
+      "crates/bando-data-access/src/business_core/catalog_clients/official_import.rs"
+    ],
+    [
+      "#[path = \"catalog_clients/brands.rs\"]",
+      "crates/bando-data-access/src/business_core/catalog_clients/brands.rs"
+    ],
+    [
+      "#[path = \"catalog_clients/categories.rs\"]",
+      "crates/bando-data-access/src/business_core/catalog_clients/categories.rs"
+    ],
+    [
+      "#[path = \"catalog_clients/queries.rs\"]",
+      "crates/bando-data-access/src/business_core/catalog_clients/queries.rs"
+    ],
+    [
+      "#[path = \"catalog_clients/editor.rs\"]",
+      "crates/bando-data-access/src/business_core/catalog_clients/editor.rs"
+    ],
+    [
+      "#[path = \"catalog_clients/aliases.rs\"]",
+      "crates/bando-data-access/src/business_core/catalog_clients/aliases.rs"
+    ],
+    [
+      "#[path = \"catalog_clients/model_groups.rs\"]",
+      "crates/bando-data-access/src/business_core/catalog_clients/model_groups.rs"
+    ],
+    [
+      "#[path = \"catalog_clients/official_html.rs\"]",
+      "crates/bando-data-access/src/business_core/catalog_clients/official_html.rs"
+    ],
+    [
+      "#[path = \"catalog_clients/product_url.rs\"]",
+      "crates/bando-data-access/src/business_core/catalog_clients/product_url.rs"
+    ]
+  ],
+  "crates/bando-data-access/src/business_core/catalog_clients/queries.rs": [
+    [
+      "#[path = \"queries/resolution_suggestions.rs\"]",
+      "crates/bando-data-access/src/business_core/catalog_clients/queries/resolution_suggestions.rs"
+    ],
+    [
+      "#[path = \"queries/sale_order_counts.rs\"]",
+      "crates/bando-data-access/src/business_core/catalog_clients/queries/sale_order_counts.rs"
+    ],
+    [
+      "#[path = \"queries/selection_history.rs\"]",
+      "crates/bando-data-access/src/business_core/catalog_clients/queries/selection_history.rs"
+    ]
+  ],
+  "crates/bando-data-access/src/business_core/output/mod.rs": [
+    [
+      "#[path=\"../business_scope.rs\"]",
+      "crates/bando-data-access/src/business_core/business_scope.rs"
+    ]
+  ],
+  "crates/bando-data-access/src/business_core/recognition/mod.rs": [
+    [
+      "#[path = \"../rules/catalog_membership.rs\"]",
+      "crates/bando-data-access/src/business_core/rules/catalog_membership.rs"
+    ],
+    [
+      "#[path = \"../postcode.rs\"]",
+      "crates/bando-data-access/src/business_core/postcode.rs"
+    ],
+    [
+      "#[path = \"../address_relation.rs\"]",
+      "crates/bando-data-access/src/business_core/address_relation.rs"
+    ]
+  ],
+  "crates/bando-data-access/src/business_core/rules/direct_shipment_policy.rs": [
+    [
+      "#[path = \"direct_shipment_enabled.rs\"]",
+      "crates/bando-data-access/src/business_core/rules/direct_shipment_enabled.rs"
+    ]
+  ],
+  "crates/bando-data-access/src/business_core/rules/mod.rs": [
+    [
+      "#[path = \"../catalog_clients/price_tiers.rs\"]",
+      "crates/bando-data-access/src/business_core/catalog_clients/price_tiers.rs"
+    ],
+    [
+      "#[path=\"../business_scope.rs\"]",
+      "crates/bando-data-access/src/business_core/business_scope.rs"
+    ]
+  ],
+  "crates/bando-data-access/src/business_core/rules/sales_channel_decision.rs": [
+    [
+      "#[path=\"sales_channel_platform.rs\"]",
+      "crates/bando-data-access/src/business_core/rules/sales_channel_platform.rs"
+    ]
+  ],
+  "crates/bando-data-access/src/business_core/rules/settings_accounts.rs": [
+    [
+      "#[path=\"sales_channel_platform.rs\"]",
+      "crates/bando-data-access/src/business_core/rules/sales_channel_platform.rs"
+    ]
+  ],
+  "crates/bando-data-access/src/client_commands.rs": [
+    [
+      "#[path = \"../../../crates/bando-data-access/src/business_core/catalog_clients/client_mutation.rs\"]",
+      "crates/bando-data-access/src/business_core/catalog_clients/client_mutation.rs"
+    ],
+    [
+      "#[path = \"../../../crates/bando-data-access/src/business_core/catalog_clients/client_preview.rs\"]",
+      "crates/bando-data-access/src/business_core/catalog_clients/client_preview.rs"
+    ]
+  ],
+  "crates/bando-data-access/src/lib.rs": [
+    [
+      "#[path = \"../../../crates/bando-data-access/src/business_core/rules/mod.rs\"]",
+      "crates/bando-data-access/src/business_core/rules/mod.rs"
+    ],
+    [
+      "#[path = \"../../../crates/bando-data-access/src/business_core/recognition/mod.rs\"]",
+      "crates/bando-data-access/src/business_core/recognition/mod.rs"
+    ]
+  ],
+  "crates/bando-data-access/src/product_commands.rs": [
+    [
+      "#[path = \"../../../crates/bando-data-access/src/business_core/catalog_clients.rs\"]",
+      "crates/bando-data-access/src/business_core/catalog_clients.rs"
+    ]
+  ],
+  "crates/bando-data-access/src/recovery.rs": [
+    [
+      "#[path = \"../../../src-tauri/src/sale_unit_migration.rs\"]",
+      "src-tauri/src/sale_unit_migration.rs"
+    ]
+  ],
+  "crates/bando-data-access/src/settings_commands.rs": [
+    [
+      "#[path = \"december_bando_migration.rs\"]",
+      "crates/bando-data-access/src/december_bando_migration.rs"
+    ]
+  ],
+  "crates/bando-data-access/src/storage.rs": [
+    [
+      "#[path = \"../../../src-tauri/src/reception.rs\"]",
+      "src-tauri/src/reception.rs"
+    ]
+  ],
+  "egui-app/src/business_state.rs": [
+    [
+      "#[path=\"test_workspace_init.rs\"]",
+      "egui-app/src/test_workspace_init.rs"
+    ],
+    [
+      "#[path=\"first_install.rs\"]",
+      "egui-app/src/first_install.rs"
+    ],
+    [
+      "#[path=\"developer_ui_samples.rs\"]",
+      "egui-app/src/developer_ui_samples.rs"
+    ]
+  ],
+  "egui-app/src/catalog_query_bridge.rs": [
+    [
+      "#[path = \"../../crates/bando-data-access/src/business_core/catalog_clients/queries.rs\"]",
+      "crates/bando-data-access/src/business_core/catalog_clients/queries.rs"
+    ],
+    [
+      "#[path = \"../../crates/bando-data-access/src/business_core/catalog_clients/model_groups.rs\"]",
+      "crates/bando-data-access/src/business_core/catalog_clients/model_groups.rs"
+    ],
+    [
+      "#[path = \"../../crates/bando-data-access/src/business_core/catalog_clients/aliases.rs\"]",
+      "crates/bando-data-access/src/business_core/catalog_clients/aliases.rs"
+    ]
+  ],
+  "egui-app/src/clipboard_intake.rs": [
+    [
+      "#[path = \"ocr_image.rs\"]",
+      "egui-app/src/ocr_image.rs"
+    ]
+  ],
+  "egui-app/src/excel_service.rs": [
+    [
+      "#[path = \"../../crates/bando-data-access/src/export_file.rs\"]",
+      "crates/bando-data-access/src/export_file.rs"
+    ]
+  ],
+  "egui-app/src/folder_image_inbox.rs": [
+    [
+      "#[path=\"folder_image_performance.rs\"]",
+      "egui-app/src/folder_image_performance.rs"
+    ]
+  ],
+  "egui-app/src/gateway.rs": [
+    [
+      "#[path = \"../../crates/bando-data-access/src/business_core/recognition/mod.rs\"]",
+      "crates/bando-data-access/src/business_core/recognition/mod.rs"
+    ],
+    [
+      "#[path = \"../../crates/bando-data-access/src/business_core/rules/mod.rs\"]",
+      "crates/bando-data-access/src/business_core/rules/mod.rs"
+    ],
+    [
+      "#[path = \"../../crates/bando-data-access/src/business_core/output/mod.rs\"]",
+      "crates/bando-data-access/src/business_core/output/mod.rs"
+    ],
+    [
+      "#[path = \"../../crates/bando-data-access/src/business_core/catalog_clients/title_clients.rs\"]",
+      "crates/bando-data-access/src/business_core/catalog_clients/title_clients.rs"
+    ]
+  ],
+  "egui-app/src/highlight/mod.rs": [
+    [
+      "#[path = \"regression_tests.rs\"]",
+      "egui-app/src/highlight/regression_tests.rs"
+    ]
+  ],
+  "egui-app/src/license_client.rs": [
+    [
+      "#[path = \"../../crates/asterism-license-server/src/protocol.rs\"]",
+      "crates/asterism-license-server/src/protocol.rs"
+    ],
+    [
+      "#[path = \"license_trust_config.rs\"]",
+      "egui-app/src/license_trust_config.rs"
+    ]
+  ],
+  "egui-app/src/main.rs": [
+    [
+      "#[path=\"highlight/native.rs\"]",
+      "egui-app/src/highlight/native.rs"
+    ]
+  ],
+  "egui-app/src/preview_store.rs": [
+    [
+      "#[path=\"recognition_learning_store.rs\"]",
+      "egui-app/src/recognition_learning_store.rs"
+    ]
+  ],
+  "egui-app/src/review_panel.rs": [
+    [
+      "#[path=\"review_notice.rs\"]",
+      "egui-app/src/review_notice.rs"
+    ]
+  ],
+  "egui-app/src/settings_store.rs": [
+    [
+      "#[path = \"../../crates/bando-data-access/src/business_core/rules/settings_accounts.rs\"]",
+      "crates/bando-data-access/src/business_core/rules/settings_accounts.rs"
+    ]
+  ],
+  "egui-app/src/settings_view.rs": [
+    [
+      "#[path=\"account_fields.rs\"]",
+      "egui-app/src/account_fields.rs"
+    ],
+    [
+      "#[path=\"settings_registry.rs\"]",
+      "egui-app/src/settings_registry.rs"
+    ],
+    [
+      "#[path=\"settings_catalog.rs\"]",
+      "egui-app/src/settings_catalog.rs"
+    ],
+    [
+      "#[path=\"settings_layout.rs\"]",
+      "egui-app/src/settings_layout.rs"
+    ],
+    [
+      "#[path=\"settings_vat.rs\"]",
+      "egui-app/src/settings_vat.rs"
+    ]
+  ],
+  "src-tauri/src/lib.rs": [
+    [
+      "#[path = \"../../crates/bando-data-access/src/export_file.rs\"]",
+      "crates/bando-data-access/src/export_file.rs"
+    ],
+    [
+      "#[path = \"../../crates/bando-data-access/src/business_core/mod.rs\"]",
+      "crates/bando-data-access/src/business_core/mod.rs"
+    ]
+  ]
+}
