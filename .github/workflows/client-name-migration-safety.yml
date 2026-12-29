@@ -19,7 +19,7 @@ jobs:
   client-name-safety:
     runs-on: ${{ fromJSON((github.event.repository.private == true && vars.ASTERISM_LOCAL_CI_ENABLED == 'true' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')) && '["self-hosted","Windows","X64"]' || '["windows-latest"]') }}
     env:
-      CARGO_TARGET_DIR: ${{ github.workspace }}/src-tauri/target
+      CARGO_TARGET_DIR: ${{ github.workspace }}/egui-app/target
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -45,20 +45,17 @@ jobs:
           # Keep Cargo artifacts outside the clean source checkout, in the Runner account only.
           if (-not $env:LOCALAPPDATA) { throw 'Local application data directory unavailable' }
           $cacheRoot = Join-Path $env:LOCALAPPDATA 'LocalCI\cargo\Asterism'
-          $target = Join-Path $cacheRoot 'tauri'
+          $target = Join-Path $cacheRoot 'egui'
           New-Item -ItemType Directory -Path $target -Force -ErrorAction Stop | Out-Null
           "CARGO_TARGET_DIR=$target" >> $env:GITHUB_ENV
           Write-Host "Local Cargo target: $target"
           "LCI_EGUI_TARGET=$(Join-Path $cacheRoot 'egui')" >> $env:GITHUB_ENV
-          "LCI_TAURI_TARGET=$(Join-Path $cacheRoot 'tauri')" >> $env:GITHUB_ENV
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         if: runner.environment != 'self-hosted'
         with:
-          key: separate-roots-v2
-          # Tauri and egui have different dependency graphs. Each target
-          # must be cleaned once using its own graph; DB tests share Tauri.
+          key: native-client-name-v3
+          # All client-name checks now use the native egui/shared Rust target.
           workspaces: |
-            src-tauri -> target
             egui-app -> target
       - name: Run existing client-name migration and searchable-tag checks
         uses: ./.github/actions/native-client-name-checks

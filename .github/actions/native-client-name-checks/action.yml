@@ -7,10 +7,40 @@ runs:
     shell: pwsh
     run: cargo test --locked --manifest-path crates/bando-data-access/Cargo.toml client_names::tests -- --nocapture
   - name: Verify native client workbook row compatibility, identity and stale revision guards
-    env:
-      CARGO_TARGET_DIR: ${{ env.LCI_TAURI_TARGET || format('{0}/src-tauri/target', github.workspace) }}
     shell: pwsh
-    run: cargo test --locked --manifest-path src-tauri/Cargo.toml --lib client_name_excel_compat_tests -- --nocapture
+    run: |
+      $filter = 'client_name_excel_compat_tests'
+      $prefixes = @(
+        'client_commands::native_client_preview::client_name_excel_compat_tests::'
+        'product_commands::catalog_clients::client_preview::client_name_excel_compat_tests::'
+      )
+      $cases = @(
+        'old_workbook_sender_name_moves_to_alias_column'
+        'unchanged_rows_preserve_ids_postcode_and_special_prices'
+        'edited_id_and_new_row_preserve_existing_prices_and_omitted_client'
+        'blank_vat_inherits_for_new_client_and_preserves_existing_preference'
+        'corrupt_existing_id_duplicate_id_and_phone_are_not_approvable'
+        'stale_workbook_revision_is_rejected_before_row_preview'
+      )
+      $expected = @(foreach ($prefix in $prefixes) { foreach ($case in $cases) { $prefix + $case } })
+      $listed = @(cargo test --locked --manifest-path crates/bando-data-access/Cargo.toml --lib $filter -- --list)
+      $exitCode = $LASTEXITCODE
+      $listed | Write-Output
+      if ($exitCode -ne 0) { exit $exitCode }
+      $names = @($listed | ForEach-Object { if ($_ -cmatch '^(.+): test$') { $Matches[1] } })
+      if ($names.Count -ne $expected.Count) { throw 'Expected twelve client-name regression tests' }
+      foreach ($case in $expected) {
+        if ($names -cnotcontains $case) { throw "Missing client-name regression: $case" }
+      }
+      $executed = @(cargo test --locked --manifest-path crates/bando-data-access/Cargo.toml --lib $filter -- --nocapture)
+      $exitCode = $LASTEXITCODE
+      $executed | Write-Output
+      if ($exitCode -ne 0) { exit $exitCode }
+      $passed = @($executed | ForEach-Object { if ($_ -cmatch '^test (.+) \.\.\. ok$') { $Matches[1] } })
+      if ($passed.Count -ne $expected.Count -or -not ($executed | Where-Object { $_ -cmatch '^test result: ok\. 12 passed; 0 failed; 0 ignored;' })) { throw 'Expected twelve actual client-name regressions' }
+      foreach ($case in $expected) {
+        if ($passed -cnotcontains $case) { throw "Missing executed client-name regression: $case" }
+      }
   - name: Verify multi-tag add, dedupe, delete and identifier preservation when present
     if: ${{ success() && env.CI_EGUI_BIN_COMPILE_FAILED != 'true' }}
     shell: pwsh
