@@ -476,6 +476,7 @@ jobs:
             'review_panel::tests::item_review_new_intake_preserves_existing_manual_client',
             'review_panel::tests::item_review_unassigned_native_assignment_roundtrip',
             'review_panel::tests::linked_sales_directory_deactivation_rejected_after_raw_intake',
+            'review_panel::tests::qa_copy_message_r018_actual_button_gateway_reopen',
             'ui_regressions::shared_placeholder_color_contract_tests::production_input_hints_must_use_shared_placeholder_builder'
           )
           $listed = cargo test --locked --manifest-path egui-app/Cargo.toml --bin bando-hub-egui -- --list

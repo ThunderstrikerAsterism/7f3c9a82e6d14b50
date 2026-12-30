@@ -320,7 +320,29 @@ pub(crate) fn copy_text_before_follow_up(ctx:&Context,source:&'static str,label:
     copy_text_with_notice(ctx,source,label,text,false)
 }
 
+#[cfg(test)]
+thread_local!{
+    static QA_COPY_OS:std::cell::RefCell<Option<(bool,Vec<String>)>>=const{std::cell::RefCell::new(None)};
+}
+#[cfg(test)]
+pub(crate) fn qa_set_copy_writer(success:bool){
+    assert!(std::env::var_os("ASTERISM_SYNTHETIC_COPY_QA_CHILD").is_some());
+    QA_COPY_OS.with(|slot|*slot.borrow_mut()=Some((success,Vec::new())));
+}
+#[cfg(test)]
+pub(crate) fn qa_copy_payloads()->Vec<String>{
+    QA_COPY_OS.with(|slot|slot.borrow().as_ref().unwrap().1.clone())
+}
 fn copy_text_with_notice(ctx:&Context,source:&'static str,label:&str,text:Result<String,String>,notify_success:bool)->bool{
+    #[cfg(test)]
+    if std::env::var_os("ASTERISM_SYNTHETIC_COPY_QA_CHILD").is_some(){
+        assert_eq!(source,"reception.automatic.copy","never touch real clipboard in isolated test");
+        return copy_text_with_writer(ctx,source,label,text,notify_success,|text|QA_COPY_OS.with(|slot|{
+            let mut slot=slot.borrow_mut();let (success,values)=slot.as_mut().expect("synthetic writer configured");
+            values.push(text);
+            if *success{Ok(())}else{Err(arboard::Error::ClipboardOccupied)}
+        }));
+    }
     copy_text_with_writer(ctx,source,label,text,notify_success,|text|arboard::Clipboard::new()
         .and_then(|mut clipboard|clipboard.set_text(text)))
 }

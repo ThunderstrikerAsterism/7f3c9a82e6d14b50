@@ -4838,6 +4838,226 @@ mod tests {
     }
 
     #[test]
+    fn qa_copy_message_r018_actual_button_gateway_reopen(){
+        const CHILD:&str="ASTERISM_SYNTHETIC_COPY_QA_CHILD";
+        if std::env::var_os(CHILD).is_none(){
+            let root=std::env::temp_dir().join(format!("asterism-qa-copy-message-{}",uuid::Uuid::new_v4()));
+            std::fs::create_dir(&root).unwrap();
+            let mut child=std::process::Command::new(std::env::current_exe().unwrap());
+            child.args(["--exact","review_panel::tests::qa_copy_message_r018_actual_button_gateway_reopen","--nocapture"])
+                .env(CHILD,&root).env("LOCALAPPDATA",&root).env("APPDATA",&root).env("HOME",&root);
+            for (name,_) in std::env::vars_os(){
+                let key=name.to_string_lossy().to_ascii_uppercase();
+                if key.starts_with("BANDO_EGUI_")||key.starts_with("BANDO_HUB_"){child.env_remove(name);}
+            }
+            let result=child.output().unwrap();
+            let _=std::fs::remove_dir_all(&root);
+            println!("{}",String::from_utf8_lossy(&result.stdout));
+            assert!(result.status.success(),"{}",String::from_utf8_lossy(&result.stderr));
+            assert!(String::from_utf8_lossy(&result.stdout).contains("QA_COPY_R018_OK"));
+            return;
+        }
+        use crate::gateway::LocalGateway;
+        use std::time::{Instant,Duration};
+        let root=std::path::PathBuf::from(std::env::var_os(CHILD).unwrap());
+        let db=root.join("synthetic.sqlite");
+        crate::business_state::initialize_synthetic_review_db(&db).unwrap();
+        std::env::set_var("BANDO_EGUI_BUSINESS_DB",&db);
+        let gateway:Arc<dyn BandoGateway>=Arc::new(LocalGateway);
+        assert!(gateway.workflow_write_enabled());
+        let a="client-qa-alpha";let b="client-qa-beta";
+        for (id,name,tier) in [(a,"가상알파상사","wholesale"),(b,"가상베타상사","retail")]{
+            gateway.mutate_client_master(Value::Null,"upsert_client",json!({
+                "id":id,"name":name,"shortNames":"","identifiers":"","address":"서울특별시 마포구 월드컵로 20",
+                "phone":"02-0000-0000","mobile":"","tier":tier,"payment":"PREPAID",
+                "preferredAccountId":null,"shippingFeeExcluded":false,"defaultApplyVat":false,
+                "active":true,"contact":"","overrides":{}
+            })).unwrap();
+        }
+        let before=gateway.load_business_state().unwrap();
+        let settings=&before["settings"];
+        let sender=json!({"id":"sender:qa","name":"합성 송하인","active":true,"address":"서울특별시 마포구 월드컵로 20","phone":"02-0000-0000"});
+        let account=json!({"id":"account:qa","bank":"가상은행","holder":"가상 계좌","number":"123-456"});
+        let business=json!({"id":"business:qa","name":"합성 사업자","active":true});
+        let mut channel=json!({"id":"channel:qa","name":"합성 판매경로","platform":"발주서 접수",
+            "businessId":"business:qa","active":false,"accountId":"account:qa",
+            "showInReception":true,"defaultDispatchLocationId":"FACTORY","senderId":"sender:qa",
+            "policy":{"version":2,"transactionType":"B2B","fulfillmentMethod":"PARCEL",
+                "pricing":"CLIENT_TIER","sender":"REGISTERED_SENDER","freight":"DELIVERY_GROUP",
+                "vat":{"enabled":false,"rateBps":1000}}});
+        gateway.patch_settings(json!({"accounts":[account],"senderProfiles":[sender],"businessProfiles":[business],
+            "salesChannels":[channel],"dispatchLocations":[
+                {"id":"STORE","name":"매장","active":true,"mode":"DIRECT","fulfillmentMethods":["PARCEL"]},
+                {"id":"FACTORY","name":"공장","active":true,"mode":"REQUEST","fulfillmentMethods":["PARCEL"]}]}),
+            json!({"accounts":settings["accounts"],"senderProfiles":settings["senderProfiles"],
+                "businessProfiles":settings["businessProfiles"],"salesChannels":settings["salesChannels"],
+                "dispatchLocations":settings["dispatchLocations"]})).unwrap();
+        channel["active"]=json!(true);
+        let before=gateway.load_business_state().unwrap();
+        gateway.patch_settings(json!({"salesChannels":[channel]}),
+            json!({"salesChannels":before["settings"]["salesChannels"]})).unwrap();
+        let state=gateway.load_business_state().unwrap();
+        gateway.mutate_product(state["revision"].as_u64().unwrap(),"change_category",json!({
+            "categoryId":"","name":"가상분류스탠드","parentId":"catalog-root:BANDOSTAND","transfer":false
+        })).unwrap();
+        let state=gateway.load_business_state().unwrap();
+        let cid=text(state["categories"].as_array().unwrap().iter().find(|c|c["name"]=="가상분류스탠드").unwrap(),"id").to_owned();
+        let at=chrono::Utc::now().to_rfc3339();
+        for (code,name,sale) in [("GT-98765","GT-98765 / 합성 가상분류스탠드","판매중"),("GT-98766","GT-98766 / 합성 가상분류스탠드","품절")]{
+            let state=gateway.load_business_state().unwrap();
+            gateway.mutate_product(state["revision"].as_u64().unwrap(),"upsert_product",json!({"expectedEntity":null,
+                "product":{"id":"","code":code,"name":name,"subtitle":"","category":"가상분류스탠드",
+                    "categories":[cid],"catalog":"BANDOSTAND","origin":"FACTORY","defaultColor":"","active":true,
+                    "saleStatus":sale,"saleUnit":true,"colorStatus":"NOT_REQUIRED","createdAt":at,"updatedAt":at,
+                    "variants":[{"id":"","color":"","option":"","wholesale":1000,"semi":1500,"retail":3000,"url":"","source":"MANUAL"}]}})).unwrap();
+        }
+        let state=gateway.load_business_state().unwrap();
+        let client=state["clients"].as_array().unwrap().iter().find(|c|c["id"]==a).unwrap().clone();
+        let product=state["products"].as_array().unwrap().iter().find(|p|p["code"]=="GT-98765").unwrap();
+        let id="qa-copy-r018-order";
+        let group="group:qa-copy-r018-order";
+        let draft=json!({"id":id,"businessId":"business:qa","salesChannelId":"channel:qa",
+            "salesChannelSelection":"MANUAL","receptionVersion":1,"clientId":client["id"],
+            "orderType":"DEALER","raw":"SYNTHETIC QA COPY GT-98765 1","createdAt":at,"updatedAt":at,
+            "confirmedAt":null,"status":"REVIEW","recipients":[{
+                "id":"qa-copy-r018-recipient","name":"Synthetic QA recipient",
+                "address":"\u{C11C}\u{C6B8}\u{D2B9}\u{BCC4}\u{C2DC} \u{B9C8}\u{D3EC}\u{AD6C} \u{C6D4}\u{B4DC}\u{CEF5}\u{B85C} 20, 4\u{CE35}",
+                "addressStatus":"COMPLETE","phone":"010-0000-0000","mobile":"","note":"",
+                "freightCode":"010","dispatchOrigin":"FACTORY","shippingCharges":{"FACTORY":3000},
+                "vatDefault":false,"vatOverride":false,"items":[{
+                    "id":"qa-copy-r018-item","productId":product["id"],"variantId":product["variants"][0]["id"],
+                    "name":product["name"],"color":product["variants"][0]["color"],"quantity":1,
+                    "quantityConfirmed":true,"unitPrice":2000,"manualUnitPrice":2000,"origin":"FACTORY"
+                }]
+            }],"applyVat":false,"freightCode":"010","shippingFee":0,"shippingVersion":null,
+            "vatAmount":null,"pricesLocked":false,"clientSnapshot":null,"senderSnapshot":null,
+            "receipt":null,"confirmationSnapshot":null,"rawCorrections":[]});
+        let quote=gateway.execute(ReadOperation::CalculateReceptionQuote,json!({"state":state,"order":draft,"client":client})).unwrap();
+        assert_eq!(quote["totals"]["total"],5000);
+        let mutate=|action:&str,args:Value|{
+            let rev=gateway.load_business_state().unwrap()["revision"].as_u64().unwrap();
+            gateway.mutate_workflow(rev,action,args).unwrap_or_else(|e|panic!("{action}: {e}"));
+            gateway.load_business_state().unwrap()
+        };
+        let confirmed=mutate("advance_group",json!({"groupId":group,"draft":quote["order"]}));
+        let ship=confirmed["workflow"]["shipments"].as_array().unwrap().iter()
+            .find(|s|s["groupId"]==group).unwrap()["id"].as_str().unwrap().to_owned();
+        mutate("set_shipment_freight",json!({"groupId":group,"shipmentId":ship,"origin":"FACTORY","value":3000}));
+        let billed=mutate("advance_group",json!({"groupId":group}));
+        let target=|board:&crate::workflow_board::BoardSnapshot|board.groups.iter().position(|g|g.id==group).unwrap();
+        let board=crate::workflow_board::load(gateway.as_ref()).unwrap();
+        let g=&board.groups[target(&board)];
+        assert_eq!(g.step,2);assert_eq!(g.automatic_phase.as_deref(),Some("payment"));
+        assert!(!g.payment_copied);assert!(g.automatic_payment_issues.is_empty());
+        let expected_text=g.automatic_text.clone().unwrap();
+        let signature=g.automatic_signature.clone().unwrap();
+        assert!(expected_text.contains("5,000"));
+        let events=billed["workflow"]["events"].as_array().unwrap().len();
+        let ctx=crate::ui_test_support::test_context();
+        let mut app=crate::BandoEgui::default();app.gateway=Arc::clone(&gateway);
+        app.page=crate::Page::Reception;
+        app.workflow_snapshot=Some(Arc::new(board));app.workflow_read.verified();
+        app.workflow_ui.select(crate::workflow_board_ui::Selection{
+            group_id:group.into(),order_id:id.into(),shipment_id:ship.clone()});
+        let screen=egui::Rect::from_min_size(egui::Pos2::ZERO,egui::vec2(1100.0,900.0));
+        let copy_frame=|app:&mut crate::BandoEgui,events|ctx.run(egui::RawInput{
+            screen_rect:Some(screen),events,..Default::default()},|ctx|{
+            crate::overlay::begin_frame(ctx);
+            egui::CentralPanel::default().show(ctx,|ui|app.message_section(ui,550.0));
+        });
+        let copy_click=|app:&mut crate::BandoEgui|{
+            let mut out=copy_frame(app,vec![]);
+            for _ in 0..2{out=copy_frame(app,vec![]);}
+            let label="\u{ADF8}\u{B300}\u{B85C} \u{BCF5}\u{C0AC}";
+            let matches=crate::ui_test_support::painted_text_rects(&out,label);
+            assert_eq!(matches.len(),1,"real message copy button");
+            let pos=matches[0].0.center();
+            let pointer=|pressed|egui::Event::PointerButton{pos,button:egui::PointerButton::Primary,pressed,modifiers:egui::Modifiers::NONE};
+            copy_frame(app,vec![egui::Event::PointerMoved(pos),pointer(true)]);
+            copy_frame(app,vec![pointer(false)]);
+        };
+        let settle=|app:&mut crate::BandoEgui|{
+            let deadline=Instant::now()+Duration::from_secs(12);
+            loop{
+                app.poll_workflow_action(&ctx);app.poll_workflow_board(&ctx);
+                if app.workflow_action.is_none()&&(!app.workflow_read.required()||app.workflow_error.is_some()){break;}
+                assert!(Instant::now()<deadline,"actual workflow write/read timeout");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        };
+        let refresh=|app:&mut crate::BandoEgui|{
+            app.workflow_snapshot=Some(Arc::new(crate::workflow_board::load(gateway.as_ref()).unwrap()));
+            app.workflow_read.verified();app.workflow_error=None;app.workflow_read_error=None;
+        };
+        crate::floating_notice::qa_set_copy_writer(false);
+        copy_click(&mut app);
+        assert_eq!(crate::floating_notice::qa_copy_payloads(),vec![expected_text.clone()]);
+        assert!(app.workflow_action.is_none());
+        assert_eq!(gateway.load_business_state().unwrap(),billed);
+        println!("QA_COPY_R018 failed clipboard: no audit/no revision/no stage mutation");
+        let mut stale=(*app.workflow_snapshot.as_ref().unwrap().as_ref()).clone();
+        let i=target(&stale);stale.groups[i].automatic_signature=Some("stale-synthetic-signature".into());
+        app.workflow_snapshot=Some(Arc::new(stale));
+        crate::floating_notice::qa_set_copy_writer(true);
+        copy_click(&mut app);
+        assert_eq!(crate::floating_notice::qa_copy_payloads(),vec![expected_text.clone()]);
+        assert!(app.workflow_action.is_some(),"successful clipboard must dispatch native audit");
+        settle(&mut app);
+        assert!(app.workflow_error.is_some(),"stale displayed signature must be rejected by real gateway");
+        assert_eq!(gateway.load_business_state().unwrap(),billed);
+        println!("QA_COPY_R018 stale signature: clipboard boundary success, native commit rejected");
+        refresh(&mut app);
+        crate::floating_notice::qa_set_copy_writer(true);
+        copy_click(&mut app);
+        assert_eq!(crate::floating_notice::qa_copy_payloads(),vec![expected_text.clone()]);
+        assert!(app.workflow_action.is_some(),"successful copy must dispatch record_message_copy");
+        settle(&mut app);
+        assert!(app.workflow_error.is_none(),"{:?}",app.workflow_error);
+        let copied=gateway.load_business_state().unwrap();
+        assert_eq!(copied["revision"].as_u64().unwrap(),billed["revision"].as_u64().unwrap()+1);
+        assert_eq!(copied["orders"],billed["orders"],"copy cannot alter the order");
+        assert_eq!(copied["workflow"]["shipments"],billed["workflow"]["shipments"],"copy cannot advance a stage");
+        let audit=copied["workflow"]["events"].as_array().unwrap();
+        assert_eq!(audit.len(),events+1);
+        let event=audit.last().unwrap();
+        assert_eq!(event["groupId"],group);assert_eq!(event["after"]["type"],"PAYMENT");
+        assert_eq!(event["after"]["signature"],signature);assert_eq!(event["after"]["billing"]["total"],5000);
+        assert!(event["after"]["token"].as_str().is_some_and(|s|!s.is_empty()));
+        let actual=app.workflow_snapshot.as_ref().unwrap();
+        assert!(actual.groups[target(actual)].payment_copied);assert_eq!(actual.groups[target(actual)].step,2);
+        assert_eq!(actual.revision,copied["revision"].as_u64());
+        println!("QA_COPY_R018 UI copy success: real SQLite rev={}, exactly one audit, payment_copied=true step2",copied["revision"]);
+        let reopened=crate::workflow_board::load(gateway.as_ref()).unwrap();
+        assert!(reopened.groups[target(&reopened)].payment_copied);
+        assert_eq!(reopened.groups[target(&reopened)].step,2);
+        app.workflow_snapshot=Some(Arc::new(reopened));app.workflow_read.verified();
+        let orders_frame=|app:&mut crate::BandoEgui,events|ctx.run(egui::RawInput{
+            screen_rect:Some(screen),events,..Default::default()},|ctx|{
+            crate::overlay::begin_frame(ctx);
+            egui::CentralPanel::default().show(ctx,|ui|app.orders_pane(ui));
+        });
+        let mut out=orders_frame(&mut app,vec![]);
+        for _ in 0..3{out=orders_frame(&mut app,vec![]);}
+        let labels=crate::ui_test_support::painted_text_rects(&out,"\u{ACC4}\u{C88C} \u{C548}\u{B0B4} \u{C644}\u{B8CC}");
+        assert_eq!(labels.len(),1,"existing confirmed stage button");
+        let pos=labels[0].0.center();
+        let pointer=|pressed|egui::Event::PointerButton{pos,button:egui::PointerButton::Primary,pressed,modifiers:egui::Modifiers::NONE};
+        orders_frame(&mut app,vec![egui::Event::PointerMoved(pos),pointer(true)]);
+        orders_frame(&mut app,vec![pointer(false)]);
+        assert!(app.workflow_action.is_some(),"existing stage button should advance after valid copy");
+        assert!(app.workflow_dialog.is_none(),"must not open alternative-delivery confirmation after valid copy");
+        settle(&mut app);
+        assert!(app.workflow_error.is_none(),"{:?}",app.workflow_error);
+        let after=gateway.load_business_state().unwrap();
+        assert_eq!(after["revision"].as_u64().unwrap(),copied["revision"].as_u64().unwrap()+1);
+        let final_board=crate::workflow_board::load(gateway.as_ref()).unwrap();
+        assert_eq!(final_board.groups[target(&final_board)].step,3);
+        assert!(final_board.groups[target(&final_board)].payment_copied);
+        assert_eq!(after["products"],billed["products"]);assert_eq!(after["clients"],billed["clients"]);
+        println!("QA_COPY_R018_OK rev={} step3 audit+reopen+native stage button",after["revision"]);
+    }
+
+    #[test]
     fn missing_price_review_routes_the_exact_unit_price_editor(){
         // Use the native issue generator rather than creating the UI card's
         // kind and target by hand. The shared product command integration
