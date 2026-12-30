@@ -36,12 +36,12 @@ if not exist "%APPDATA%\com.bandostand.bandohub.tauri\developer-test\bando-hub-t
 if /I "%~1"=="samples" set "BANDO_EGUI_UI_SAMPLE_DATA=1"
 
 rem Reuse an EXISTING, packaged BANDO OCR runtime without copying or
-rem modifying any React/Tauri files. An explicit user override wins.
+rem modifying any files. An explicit user override wins.
 if not defined BANDO_OCR_RUNTIME_DIR (
   for %%D in (
     "%~dp0ocr"
-    "%~dp0src-tauri\target\release\ocr"
-    "%~dp0src-tauri\target\debug\ocr"
+    "%~dp0egui-app\target\release\ocr"
+    "%~dp0egui-app\target\debug\ocr"
     "%~dp0release\win-unpacked\ocr"
   ) do (
     if not defined BANDO_OCR_RUNTIME_DIR (
