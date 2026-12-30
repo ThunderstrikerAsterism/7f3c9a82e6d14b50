@@ -684,3 +684,175 @@ pub use settings_commands::{business_registration_key,business_registration_erro
 
 pub use settings_commands::{sales_channel_platform_key,sales_channel_error,sales_channel_usage,validate_sales_channel_transition,validate_channel_policy_refs,channel_dispatch_reference_count,
     sales_channel_usage_with_working_refs,validate_sales_channel_transition_with_working_refs};
+
+#[cfg(test)]
+mod qa_directory_history_note {
+    use serde_json::json;
+    #[test]
+    fn confirmed_history_note_after_directory_shutdown(){
+        use serde_json::Value;
+        let run=|domain:&str,operation:&str,payload:Value|
+            (match domain {"rules"=>crate::native_rules::execute(operation,payload),"recognition"=>crate::native_recognition::execute(operation,payload),_=>panic!("unexpected domain")}).unwrap_or_else(|e|panic!("{domain}/{operation}: {e}"));
+        let rules=|operation:&str,payload:Value|run("rules",operation,payload);
+        let at="2026-12-14T10:00:00+09:00";
+        for (transaction,method) in [("B2C","PARCEL"),("B2B","PICKUP")]{
+            let consumer=transaction=="B2C";
+            let client=json!({"id":"buyer","name":"가상 거래처","tier":"wholesale",
+                "active":true,"payment":"PREPAID","defaultApplyVat":false,"shippingFeeExcluded":false,
+                "address":"서울특별시 강남구 테헤란로 123","phone":"02-1234-5678",
+                "preferredAccountId":"a","overrides":{}});
+            let mut state=json!({
+                "settings":{"accounts":[{"id":"a","bank":"가상 은행","number":"123","holder":"가상 사업자"}],
+                    "businessProfiles":[{"id":"b","name":"가상 사업자","active":true,"accountId":"a"}],
+                    "salesChannels":[{"id":"c","name":"가상 판매","platform":"오프라인","active":true,
+                        "businessId":"b","accountId":"a","senderId":if consumer{"s"}else{""},
+                        "defaultDispatchLocationId":"STORE",
+                        "policy":{"version":2,"transactionType":transaction,"fulfillmentMethod":method,
+                            "pricing":if consumer{json!({"kind":"REGISTERED_TIER","tierId":"retail"})}else{json!("CLIENT_TIER")},
+                            "sender":if consumer{json!("REGISTERED_SENDER")}else{Value::Null},
+                            "freight":if consumer{json!({"kind":"REGISTERED_TARIFF","tariffId":"tariff"})}else{Value::Null},
+                            "vat":{"enabled":false,"rateBps":1000}}}],
+                    "senderProfiles":[{"id":"s","active":true,"name":"가상 송하인","address":"가상로 1","phone":"02-1234-5678"}],
+                    "dispatchLocations":[{"id":"STORE","name":"매장","active":true,"mode":"DIRECT",
+                        "fulfillmentMethods":["PARCEL","PICKUP"]}]},
+                "clients":[client],"orders":[],"aliases":[],"queue":[],"exports":[],
+                "products":[{"id":"p1","name":"BD TEST-2 / 마이크 스탠드","category":"마이크","active":true,
+                    "origin":"STORE","salesChannelIds":["other"],"variants":[{"id":"v1","color":"Black",
+                        "retail":1000,"wholesale":800}]}],
+                "shipping":{"epoch":1,"groups":[],"combinations":[],"productRules":{},
+                    "amountTariffs":[{"id":"tariff","active":true,"current":{"version":"tariff-v1","baseFee":300,
+                        "freeThreshold":10000}}]},
+                "workflow":{"sources":[],"groups":[],"shipments":[],"payments":[],"confirmations":[],
+                    "queue":[],"deliveries":[],"changeRequests":[],"events":[]}
+            });
+            state["settings"]["dispatchLocations"].as_array_mut().unwrap().push(
+                json!({"id":"FACTORY","name":"Synthetic factory","active":true,"mode":"REQUEST",
+                    "fulfillmentMethods":["PARCEL"]}));
+            state["revision"]=json!(7);
+            state["products"][0]["defaultColor"]=json!("Black");
+            state["products"][0]["code"]=json!("test-sku");
+            let buyer=if consumer{crate::native_rules::direct_shipment_party(&state)}else{client.clone()};
+            let before=state.clone();
+            let recognized=run("recognition","match_products",json!({"state":state,"text":"BD TEST-2"}));
+            assert_eq!(recognized["productId"],"p1");
+            let created=rules("apply_reception_action",json!({"action":"new_reception","id":"order",
+                "now":at,"clientId":buyer["id"],"orderType":if consumer{"RETAIL"}else{"DEALER"},
+                "directShipment":consumer}));
+            let mut draft=created["order"].clone();
+            draft["salesChannelId"]=json!("c");
+            draft["businessId"]=json!("b");
+            draft["clientSnapshot"]=buyer.clone();
+            draft["recipients"]=json!([{"id":"r","name":"가상 수취인",
+                "address":if consumer{"서울특별시 강남구 테헤란로 123, 4층"}else{""},
+                "addressStatus":if consumer{"COMPLETE"}else{"INCOMPLETE"},"phone":"010-1234-5678",
+                "mobile":"","dispatchOrigin":"STORE","freightCode":"010",
+                "items":[{"id":"i","productId":recognized["productId"],"variantId":"v1","name":"BD TEST-2",
+                    "color":"Black","quantity":1,"quantityConfirmed":true,"origin":"STORE"}]}]);
+            let quote=rules("calculate_reception_quote",json!({"state":state,"order":draft,"client":buyer}));
+            let expected=if consumer{1300}else{800};
+            assert_eq!(quote["totals"]["total"],expected,"{transaction}/{method}");
+            let event_ids=(0..256).map(|i|format!("reconcile:{i}")).collect::<Vec<_>>();
+            state=rules("reconcile_workflow",json!({"state":state,"draft":quote["order"],"now":at,
+                "eventIds":event_ids}))["state"].clone();
+            let gid=state["workflow"]["groups"][0]["id"].clone();
+            let sid=state["workflow"]["shipments"][0]["id"].clone();
+            assert_eq!(state["workflow"]["shipments"][0]["step"],0);
+            let action=|s:&Value,name:&str,event:&str,extra:Value|{
+                let mut payload=json!({"state":s,"action":name,"groupId":gid,"shipmentId":sid,
+                    "eventId":event,"now":at,"actor":"검증"});
+                for (k,v) in extra.as_object().unwrap(){payload[k]=v.clone();}
+                rules("apply_workflow_action",payload)["state"].clone()
+            };
+            let working=state.clone();
+            state=action(&state,"advance_group","confirm",json!({}));
+            assert_eq!(state["orders"][0]["confirmationSnapshot"]["salesChannelTerms"]["transactionType"],transaction);
+            assert_eq!(state["orders"][0]["confirmationSnapshot"]["salesChannelTerms"]["fulfillmentMethod"],method);
+            rules("validate_reception_boundary",json!({"before":before,"state":state}));
+            rules("validate_workflow",json!({"before":before,"state":state}));
+            let frozen=state["orders"][0]["confirmationSnapshot"].clone();
+            // QA-DIRECTORY-01: confirmed-history note after closing route/owner.
+            if consumer {
+                let patch=|s:&Value,key:&str,value:Value| bando_data_access::apply_settings_changes(
+                    s.clone(),true,&json!({(key):value}),&json!({(key):s["settings"][key]}));
+                let mut channels=state["settings"]["salesChannels"].clone();
+                channels[0]["active"]=json!(false);
+                let mut businesses=state["settings"]["businessProfiles"].clone();
+                businesses[0]["active"]=json!(false);
+                let owner_error=patch(&state,"businessProfiles",businesses.clone()).unwrap_err();
+                assert!(owner_error.contains("판매 경로"),"{owner_error}");
+                let working_error=patch(&working,"salesChannels",channels.clone()).unwrap_err();
+                assert!(working_error.contains("연결된 주문"),"{working_error}");
+                let route_off=patch(&state,"salesChannels",channels).expect("confirmed history must not prevent stopping route");
+                let stopped=patch(&route_off,"businessProfiles",businesses).expect("confirmed history must not prevent stopping business");
+                assert_eq!(stopped["orders"],state["orders"]);
+                assert_eq!(stopped["workflow"],state["workflow"]);
+                let edit=|s:&Value,seed:&str|crate::native_rules::execute("order_edit_rules",json!({
+                    "state":s,"action":"edit_confirmed_recipient","groupId":gid,"shipmentId":sid,
+                    "now":"2026-12-15T10:00:00+09:00","eventSeed":seed,
+                    "change":{"recipientId":"r","field":"note","value":"Synthetic note QA"}
+                }));
+                let ordinary=edit(&state,"note-active").expect("ordinary note control")["state"].clone();
+                let changed=edit(&stopped,"note-stopped").expect("historical note edit after stopping")["state"].clone();
+                assert_eq!(changed["orders"][0]["recipients"][0]["note"],"Synthetic note QA");
+                assert_eq!(changed["orders"][0]["confirmationSnapshot"],frozen);
+                assert_eq!(changed["orders"][0]["receipt"],state["orders"][0]["receipt"]);
+                assert_eq!(changed["orders"][0]["recipients"][0]["items"],state["orders"][0]["recipients"][0]["items"]);
+                assert_eq!(changed["orders"][0],ordinary["orders"][0]);
+                assert_eq!(changed["workflow"]["shipments"],ordinary["workflow"]["shipments"]);
+                assert_eq!(changed["workflow"]["shipments"][0]["step"],1);
+                assert_eq!(changed["workflow"]["events"].as_array().unwrap().iter().filter(|e|e["id"]=="note-stopped:confirmed-edit").count(),1);
+                assert!(edit(&action(&state,"advance_group","note-locked-freight",json!({})),"note-locked").is_err());
+                eprintln!("QA_DIRECTORY_HISTORY_NOTE: owner/working route blocks, stopped note, freight lock pass");
+                // Commit through the same shared SQLite settings and order
+                // writers that NativeGateway uses, then reject a stale edit.
+                let path=std::env::temp_dir().join(format!("qa-directory-note-{}-{}.sqlite",
+                    std::process::id(),std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+                struct FixtureFile(std::path::PathBuf);
+                impl Drop for FixtureFile{fn drop(&mut self){let _=std::fs::remove_file(&self.0);}}
+                let _fixture=FixtureFile(path.clone());
+                let mut conn=rusqlite::Connection::open(&path).unwrap();
+                conn.execute_batch("PRAGMA foreign_keys=ON;
+                    CREATE TABLE app_state(id INTEGER PRIMARY KEY,payload TEXT);
+                    CREATE TABLE product_index(id TEXT PRIMARY KEY,code TEXT,name TEXT,payload TEXT);
+                    CREATE TABLE order_index(id TEXT PRIMARY KEY,client_id TEXT,created_at TEXT,confirmed_at TEXT,status TEXT);
+                    CREATE TABLE receipt_archive(id TEXT PRIMARY KEY,order_id TEXT,record TEXT);").unwrap();
+                crate::recovery::create_v2_schema_for_tests(&conn).unwrap();
+                crate::recovery::initialize_working(&conn).unwrap();
+                conn.execute("INSERT INTO core_schema(key,version) VALUES('business-core',2)",[]).unwrap();
+                let tx=conn.transaction().unwrap();
+                crate::store_v2_relational(&tx,&state).unwrap();
+                let mut envelope=state.clone();
+                crate::recovery::strip_core(&mut envelope);
+                tx.execute("INSERT INTO app_state VALUES(1,?1)",[envelope.to_string()]).unwrap();
+                tx.commit().unwrap();
+                let initial=crate::read_v2_snapshot(&conn).unwrap();
+                let mut off=initial["settings"]["salesChannels"].clone();off[0]["active"]=json!(false);
+                let route=crate::patch_settings_v2(&mut conn,true,&json!({"salesChannels":off}),
+                    &json!({"salesChannels":initial["settings"]["salesChannels"]})).expect("real SQLite route shutdown");
+                let mut off=route["settings"]["businessProfiles"].clone();off[0]["active"]=json!(false);
+                let disabled=crate::patch_settings_v2(&mut conn,true,&json!({"businessProfiles":off}),
+                    &json!({"businessProfiles":route["settings"]["businessProfiles"]})).expect("real SQLite business shutdown");
+                let rev=disabled["revision"].as_u64().unwrap();
+                let result=crate::update_v2_snapshot(&mut conn,rev,true,|before|
+                    Ok(edit(before,"note-sqlite")?["state"].clone())).expect("real order write");
+                assert_eq!(result["orders"][0]["recipients"][0]["note"],"Synthetic note QA");
+                assert_eq!(result["orders"][0]["confirmationSnapshot"],disabled["orders"][0]["confirmationSnapshot"]);
+                assert_eq!(result["orders"][0]["receipt"],disabled["orders"][0]["receipt"]);
+                assert_eq!(result["orders"][0]["recipients"][0]["items"],disabled["orders"][0]["recipients"][0]["items"]);
+                let mut stale_called=false;
+                assert!(crate::update_v2_snapshot(&mut conn,rev,true,|before|{
+                    stale_called=true;Ok(edit(before,"note-stale")?["state"].clone())
+                }).is_err());
+                assert!(!stale_called);
+                assert_eq!(crate::read_v2_snapshot(&conn).unwrap(),result);
+                drop(conn);
+                let reopened=rusqlite::Connection::open(&path).unwrap();
+                assert_eq!(crate::read_v2_snapshot(&reopened).unwrap(),result);
+                drop(reopened);
+                std::fs::remove_file(path).unwrap();
+                eprintln!("QA_DIRECTORY_HISTORY_NOTE_SQLITE: settings CAS, order commit, stale rejection, reopen pass");
+            }
+
+        }
+    }
+}
