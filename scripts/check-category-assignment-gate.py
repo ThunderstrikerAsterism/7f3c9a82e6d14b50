@@ -193,17 +193,28 @@ def manifest_feature_uses(path, text):
     visit(data)
     return found
 
+LAUNCH_SCRIPT_SUFFIXES = frozenset((".py",".ps1",".sh",".cmd",".bat",".js",".mjs",".cjs",".ts"))
+LAUNCH_DIR_PREFIXES = ("scripts/","tools/","packaging/","egui-app/packaging/")
+LAUNCH_RECIPE_NAMES = frozenset(("makefile","justfile","taskfile","taskfile.yml","taskfile.yaml"))
+COMPATIBILITY_SCANNER = "scripts/check-category-assignment-gate.py"
+
 def compatibility_invocation_surface(path):
+    # Git tracked paths are slash-separated. Do not treat docs, arbitrary
+    # application source trees or similarly named scanners as launch paths.
+    if path == COMPATIBILITY_SCANNER:
+        return False
     file=Path(path)
     suffix=file.suffix.lower()
+    launch_dir=path.startswith(LAUNCH_DIR_PREFIXES)
+    root_file=file.parent==Path(".")
+    recipe=file.name.lower() in LAUNCH_RECIPE_NAMES
     return ((path.startswith((".github/workflows/",".github/actions/"))
-             and suffix in (".yml",".yaml",".ps1",".sh",".py",".js",".ts",".cmd",".bat"))
+             and suffix in LAUNCH_SCRIPT_SUFFIXES | {".yml",".yaml"})
             or re.search(r"(^|/)\.cargo/config(?:\.toml)?$",path) is not None
-            or (path.startswith("scripts/") and suffix in (".py",".ps1",".sh",".cmd",".bat",".js",".ts")
-                and path!="scripts/check-category-assignment-gate.py")
-            or (file.parent==Path(".") and suffix in (".cmd",".bat",".ps1",".sh"))
+            or ((launch_dir or root_file)
+                and (suffix in LAUNCH_SCRIPT_SUFFIXES if launch_dir else suffix in (".cmd",".bat",".ps1",".sh",".py",".js",".mjs",".cjs")))
+            or ((launch_dir or root_file) and recipe)
             or file.name=="package.json")
-
 
 def compatibility_comment(path,line):
     suffix=Path(path).suffix.lower()
@@ -220,8 +231,10 @@ def compatibility_comment(path,line):
         return False
     if suffix in (".sh",".ps1",".py",".yaml",".yml",".toml") or re.search(r"(^|/)\.cargo/config$",path):
         return stripped.startswith("#")
-    if suffix in (".js",".ts"):
+    if suffix in (".js",".mjs",".cjs",".ts"):
         return stripped.startswith("//")
+    if Path(path).name.lower() in LAUNCH_RECIPE_NAMES:
+        return stripped.startswith("#")
     return False
 
 def compatibility_literal_lines(path,text):
@@ -229,6 +242,8 @@ def compatibility_literal_lines(path,text):
     suffix=Path(path).suffix.lower()
     markers={".cmd":"^",".bat":"^",".ps1":"`",".sh":"\\",
              ".yaml":"^`\\",".yml":"^`\\"}.get(suffix,"")
+    if Path(path).name.lower() in ("makefile","justfile","taskfile"):
+        markers=chr(92)
     lines=text.splitlines()
     def continued(line):
         if not line or line[-1] not in markers:return False
@@ -329,6 +344,25 @@ def self_test():
         assert compatibility_invocation_surface(root_file),root_file
         assert compatibility_invocation_findings(root_file,"cargo test --all-features"),root_file
         assert compatibility_invocation_findings(root_file,"cargo test -F bando-data-access/legacy-tauri-recovery"),root_file
+    for old_surface in (".cargo/config",".cargo/config.toml","egui-app/.cargo/config.toml",
+                        ".github/workflows/test.yml",".github/actions/native.js","package.json","scripts/x.py"):
+        assert compatibility_invocation_surface(old_surface),old_surface
+    for launcher in ("launch.py","launch.js","launch.mjs","launch.cjs","tools/build.py",
+                     "packaging/launch.cjs","egui-app/packaging/build.ps1","scripts/runner.mjs",
+                     ".github/actions/runner.cjs","Makefile","justfile","Taskfile.yml",
+                     "tools/Makefile","packaging/Taskfile"):
+        assert compatibility_invocation_surface(launcher),launcher
+        assert compatibility_invocation_findings(launcher,"cargo check --all-features"),launcher
+    for excluded in (COMPATIBILITY_SCANNER,"docs/build.py","examples/launch.js",
+                     "egui-app/src/helper.py","scripts/notes.md","docs/Makefile"):
+        assert not compatibility_invocation_surface(excluded),excluded
+    assert compatibility_invocation_surface("tools/check-category-assignment-gate.py")
+    assert compatibility_invocation_surface("scripts/check-category-assignment-gate-copy.py")
+    for path,comment in (("launch.mjs","//"),("scripts/run.cjs","//"),("tools/run.py","#"),
+                         ("Makefile","#"),("justfile","#"),("Taskfile.yml","#")):
+        assert not compatibility_invocation_findings(path,comment+" note --all-features"),path
+    for path in ("Makefile","justfile"):
+        assert compatibility_invocation_findings(path,"cargo check --all-"+chr(92)+chr(10)+"features"),path
     assert not compatibility_invocation_surface("docs/README.md")
     assert not compatibility_invocation_findings("BUILD.cmd","@REM documented --all-features")
     for path,marker in (("launch.cmd","^"),("launch.PS1",chr(96)),("launch.sh",chr(92)),(".github/workflows/x.yml",chr(92))):
