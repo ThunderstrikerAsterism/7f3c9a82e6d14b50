@@ -193,14 +193,75 @@ def manifest_feature_uses(path, text):
     visit(data)
     return found
 
+def compatibility_invocation_surface(path):
+    file=Path(path)
+    suffix=file.suffix.lower()
+    return ((path.startswith((".github/workflows/",".github/actions/"))
+             and suffix in (".yml",".yaml",".ps1",".sh",".py",".js",".ts",".cmd",".bat"))
+            or re.search(r"(^|/)\.cargo/config(?:\.toml)?$",path) is not None
+            or (path.startswith("scripts/") and suffix in (".py",".ps1",".sh",".cmd",".bat",".js",".ts")
+                and path!="scripts/check-category-assignment-gate.py")
+            or (file.parent==Path(".") and suffix in (".cmd",".bat",".ps1",".sh"))
+            or file.name=="package.json")
+
+
+def compatibility_comment(path,line):
+    suffix=Path(path).suffix.lower()
+    stripped=line.lstrip()
+    if suffix in (".cmd",".bat"):
+        # CMD has no # or // comments. Do not suppress compound/escaped
+        # commands or control delimiters. Only a narrow ordinary REM >nul
+        # form (no shell metacharacters in the comment) is recognized.
+        if re.match(r"^@?rem(?:\s|$)",stripped,re.I):
+            rest=re.sub(r"\s+(?:[12]?)>\s*nul\s*$","",stripped,flags=re.I)
+            return not re.search(r"[&|<>()^%!?]",rest)
+        if stripped.startswith("::"):
+            return not re.search(r"[&|<>()^%!?]",stripped)
+        return False
+    if suffix in (".sh",".ps1",".py",".yaml",".yml",".toml") or re.search(r"(^|/)\.cargo/config$",path):
+        return stripped.startswith("#")
+    if suffix in (".js",".ts"):
+        return stripped.startswith("//")
+    return False
+
+def compatibility_literal_lines(path,text):
+    """Physical lines + continuation candidates; intentionally not a shell parser."""
+    suffix=Path(path).suffix.lower()
+    markers={".cmd":"^",".bat":"^",".ps1":"`",".sh":"\\",
+             ".yaml":"^`\\",".yml":"^`\\"}.get(suffix,"")
+    lines=text.splitlines()
+    def continued(line):
+        if not line or line[-1] not in markers:return False
+        marker=line[-1]
+        return (len(line)-len(line.rstrip(marker)))%2==1
+    for i,line in enumerate(lines):
+        if compatibility_comment(path,line):continue
+        yield i+1,line
+        j=i
+        # Physical lines stay visible; one join per continuation chain.
+        if i>0 and continued(lines[i-1]) and not compatibility_comment(path,lines[i-1]):
+            continue
+        parts=[]
+        segment=line
+        while continued(segment) and j+1<len(lines):
+            parts.append(segment[:-1])
+            j+=1
+            segment=lines[j]
+            if suffix in (".yaml",".yml"):
+                # YAML literal block base indentation is stripped by runner.
+                # Conservative candidate only; not a YAML evaluator.
+                segment=segment.lstrip()
+        if parts:yield i+1,"".join(parts+[segment])
+
 def compatibility_invocation_findings(path,text):
-    # Literal invocation/config scan, not shell/YAML data-flow analysis. It
-    # rejects broad feature flags on checked-in build/CI surfaces. Dynamically
-    # supplied external command flags are outside this repository guard.
+    # Literal invocation/config scan, not shell/YAML data-flow analysis.
+    # Dynamically supplied external command flags are outside this guard.
     findings=[]
-    for num,line in enumerate(text.splitlines(),1):
-        if line.lstrip().startswith(("#","//")):continue
+    seen=set()
+    for num,line in compatibility_literal_lines(path,text):
+        if num in seen:continue
         if re.search(r"(?<![\w-])legacy-tauri-recovery(?![\w-])|(?<![\w-])--all-features(?![\w-])",line):
+            seen.add(num)
             findings.append(f"{path}:{num}: unreviewed compatibility feature invocation")
     return findings
 
@@ -264,6 +325,25 @@ def self_test():
                 'alias = ["test", "-F", "legacy-tauri-recovery"]',
                 'RUSTFLAGS="--cfg feature=legacy-tauri-recovery"']:
         assert compatibility_invocation_findings(".cargo/config.toml",cmd),cmd
+    for root_file in ("DEV_WINDOWS_EGUI.cmd","PACKAGE_WINDOWS_EGUI.cmd","SETUP_OCR_WINDOWS.cmd","launch.BAT","launch.PS1","launch.sh"):
+        assert compatibility_invocation_surface(root_file),root_file
+        assert compatibility_invocation_findings(root_file,"cargo test --all-features"),root_file
+        assert compatibility_invocation_findings(root_file,"cargo test -F bando-data-access/legacy-tauri-recovery"),root_file
+    assert not compatibility_invocation_surface("docs/README.md")
+    assert not compatibility_invocation_findings("BUILD.cmd","@REM documented --all-features")
+    for path,marker in (("launch.cmd","^"),("launch.PS1",chr(96)),("launch.sh",chr(92)),(".github/workflows/x.yml",chr(92))):
+        for left,right in (("--all-","features"),("legacy-tauri-","recovery")):
+            assert compatibility_invocation_findings(path,"cargo test "+left+marker+chr(10)+right),path
+    assert compatibility_invocation_findings("launch.cmd","# note & cargo test --all-features")
+    assert not compatibility_invocation_findings("launch.cmd",":: note --all-features")
+    assert not compatibility_invocation_findings("launch.cmd","REM --all-features > nul")
+    assert compatibility_invocation_findings("launch.cmd",":: note & cargo test --all-features")
+    assert compatibility_invocation_findings("launch.cmd","REM note ) & cargo test --all-features")
+    assert compatibility_invocation_findings("launch.cmd","REM note > nul & cargo test --all-features")
+    assert compatibility_invocation_findings("launch.sh","# note "+chr(92)+chr(10)+"cargo test --all-features")
+
+    assert compatibility_invocation_findings("BUILD.cmd","REM note & cargo test --all-features")
+    assert not compatibility_invocation_findings("PACKAGE_WINDOWS_EGUI.cmd","cargo run --manifest-path egui-app/packaging/Cargo.toml --bin asterism-packager -- %*")
     assert ownership("src-tauri/src/relational_store.rs","fn migrate(){legacy_migrate_relational(conn); legacy_migrate_relational(conn);}")
     assert not ownership("crates/bando-data-access/src/recovery.rs","fn migrate(){crate::store_v2_relational(tx,state)?;}")
     assert not ownership("crates/bando-data-access/src/lib.rs","pub use relational_write::store_v2_relational;")
@@ -290,9 +370,7 @@ def main():
     tracked=subprocess.check_output(["git","ls-files","-z"],cwd=REPO).decode("utf-8").split("\0")
     invocation=[]
     for path in filter(None,tracked):
-        file=Path(path)
-        active=(path.startswith((".github/workflows/",".github/actions/")) and file.suffix in (".yml",".yaml",".ps1",".sh",".py",".js",".ts")) or re.search(r"(^|/)\.cargo/config(?:\.toml)?$",path) or (path.startswith("scripts/") and file.suffix in (".py",".ps1",".sh",".cmd",".bat",".js",".ts") and path!="scripts/check-category-assignment-gate.py") or file.name=="package.json"
-        if active:
+        if compatibility_invocation_surface(path):
             invocation.extend(compatibility_invocation_findings(path,(REPO/path).read_text(encoding="utf-8-sig")))
     if invocation:
         print("\n".join(invocation),file=sys.stderr)
