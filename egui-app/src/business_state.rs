@@ -283,7 +283,7 @@ pub(crate) fn restore_business_backup(path:&std::path::Path,filename:&str)->Resu
     // snapshot. Check immediately before replacing any data, then allow ONLY
     // this exclusive restore/rollback to finish. A generic commit hook would
     // also abort the necessary rollback if the license is revoked mid-copy.
-    bando_data_access::backup_service::restore_backup_preserving_image_jobs_with_admission(
+    bando_data_access::backup_service::restore_native_v2_backup_with_admission(
         &mut conn,&base,filename,||permit.validate())
 }
 /// Return the guarded connection and its canonical authorized parent path.

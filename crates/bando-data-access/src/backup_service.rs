@@ -277,7 +277,7 @@ fn copy_entire_db(source: &Connection, target: &mut Connection) -> Result<(), St
 }
 
 fn restore_selected(conn: &mut Connection, base: &Path, filename: &str,
-    preserve_image_jobs: bool, admit:impl FnOnce()->Result<(),String>) -> Result<String, String> {
+    preserve_image_jobs: bool, native_v2: bool, admit:impl FnOnce()->Result<(),String>) -> Result<String, String> {
     let allowed = checked_backup_dir(base, false)?.ok_or("백업 폴더 누락")?;
     plain_entry(Path::new(filename), false)?;
     let selected = fs::canonicalize(filename).map_err(err)?;
@@ -288,6 +288,9 @@ fn restore_selected(conn: &mut Connection, base: &Path, filename: &str,
     }
     // Validate the selected backup BEFORE writing anything to the live DB.
     let backup = read_backup(&selected)?;
+    if native_v2 && !matches!(recovery::schema_version(&backup)?,0|1|2) {
+        return Err("현재 프로그램에서 복원할 수 없는 백업 DB 구조입니다.".into());
+    }
     let active_revision = get_snapshot(conn)?["revision"].as_u64().ok_or("현재 DB 리비전 오류")?;
     let selected_revision = get_snapshot(&backup)?["revision"].as_u64().ok_or("백업 DB 리비전 오류")?;
     // Never reuse an old revision after restoring history: a stale editor must
@@ -297,7 +300,7 @@ fn restore_selected(conn: &mut Connection, base: &Path, filename: &str,
     // Save the current entire SQLite DB, not just the app_state JSON.
     let safety = write_backup(conn, base, "pre-restore", Local::now().date_naive())?;
     admit()?;
-    let result = (|| {
+    let result:Result<(),String> = (|| {
         copy_entire_db(&backup, conn)?;
         // Backups made before the split still contain legacy JSON. Convert
         // them transactionally after the entire backup is restored.
@@ -327,7 +330,11 @@ fn restore_selected(conn: &mut Connection, base: &Path, filename: &str,
             let previous=read_backup(&safety)?;
             crate::notification_store::preserve_image_archive_jobs(conn,&previous)?;
         }
-        validate_database(conn)
+        validate_database(conn)?;
+        if native_v2 && recovery::schema_version(conn)? != 2 {
+            return Err("복원 결과가 현재 프로그램에서 지원하는 DB 구조가 아닙니다.".into());
+        }
+        Ok(())
     })();
     if let Err(primary_error) = result {
         // The SQLite backup API is transactional, but independently verify
@@ -346,7 +353,7 @@ fn restore_selected(conn: &mut Connection, base: &Path, filename: &str,
 
 pub fn restore_backup(conn: &mut Connection, base: &Path, filename: &str)
     -> Result<String, String> {
-    restore_selected(conn, base, filename,false,||Ok(()))
+    restore_selected(conn, base, filename,false,false,||Ok(()))
 }
 
 /// Native egui retains image movement evidence at the current filesystem
@@ -354,7 +361,7 @@ pub fn restore_backup(conn: &mut Connection, base: &Path, filename: &str)
 /// through the ordinary verified pre-restore safety snapshot.
 pub fn restore_backup_preserving_image_jobs(conn:&mut Connection,base:&Path,filename:&str)
     ->Result<String,String>{
-    restore_selected(conn,base,filename,true,||Ok(()))
+    restore_selected(conn,base,filename,true,false,||Ok(()))
 }
 
 /// A license-aware caller validates its specific operation after the verified
@@ -363,7 +370,15 @@ pub fn restore_backup_preserving_image_jobs(conn:&mut Connection,base:&Path,file
 pub fn restore_backup_preserving_image_jobs_with_admission(
     conn:&mut Connection,base:&Path,filename:&str,admit:impl FnOnce()->Result<(),String>
 )->Result<String,String>{
-    restore_selected(conn,base,filename,true,admit)
+    restore_selected(conn,base,filename,true,false,admit)
+}
+
+/// Native egui currently opens only v2. Legacy v0/v1 can migrate into v2;
+/// v3 (and newer) may be valid shared backups but must never replace this host.
+pub fn restore_native_v2_backup_with_admission(
+    conn:&mut Connection,base:&Path,filename:&str,admit:impl FnOnce()->Result<(),String>
+)->Result<String,String>{
+    restore_selected(conn,base,filename,true,true,admit)
 }
 
 
@@ -453,6 +468,46 @@ mod operational_backup_tests {
             "SELECT payload FROM product_index WHERE id='p'",
             "SELECT status FROM order_index WHERE id='o'"
         ].iter().map(|sql|conn.query_row(sql,[],|r|r.get::<_,String>(0)).unwrap()).collect()
+    }
+
+    #[test]
+    fn native_v2_restore_rejects_valid_v3_before_safety_and_accepts_v2(){
+        let t=Temp::new();
+        let mut live=fixture(&t.0);
+        // The synthetic shipment lacks a shipping group. Remove only this
+        // incomplete fixture row before exercising real workflow migration.
+        let raw:String=live.query_row("SELECT payload FROM app_state WHERE id=1",[],|r|r.get(0)).unwrap();
+        let mut envelope:Value=serde_json::from_str(&raw).unwrap();
+        envelope["workflow"]["shipments"]=json!([]);
+        live.execute("UPDATE app_state SET payload=?1 WHERE id=1",[envelope.to_string()]).unwrap();
+        let v2=manual_backup(&live,&t.0).unwrap();
+        crate::workflow_events::migrate_with_backup(&mut live,&t.0).unwrap().unwrap();
+        let v3=manual_backup(&live,&t.0).unwrap();
+        assert_eq!(recovery::schema_version(&read_backup(Path::new(&v3)).unwrap()).unwrap(),3);
+        restore_backup(&mut live,&t.0,&v2).unwrap();
+        assert_eq!(recovery::schema_version(&live).unwrap(),2);
+        let before=get_snapshot(&live).unwrap();
+        let aux=auxiliary(&live);
+        let entries=list_backups(&t.0).unwrap();
+        let mut admitted=false;
+        let error=restore_native_v2_backup_with_admission(&mut live,&t.0,&v3,||{admitted=true;Ok(())}).unwrap_err();
+        assert!(error.contains("백업 DB 구조"),"{error}");
+        assert!(!admitted);
+        assert_eq!(list_backups(&t.0).unwrap(),entries);
+        assert_eq!(get_snapshot(&live).unwrap(),before);
+        assert_eq!(auxiliary(&live),aux);
+        assert_eq!(recovery::schema_version(&live).unwrap(),2);
+        let safety=restore_native_v2_backup_with_admission(&mut live,&t.0,&v2,||{admitted=true;Ok(())}).unwrap();
+        assert!(admitted);
+        assert_eq!(recovery::schema_version(&live).unwrap(),2);
+        assert_eq!(get_snapshot(&read_backup(Path::new(&safety)).unwrap()).unwrap(),before);
+        let mut expected=before;
+        expected["revision"]=json!(expected["revision"].as_u64().unwrap()+1);
+        assert_eq!(get_snapshot(&live).unwrap(),expected);
+        assert_eq!(auxiliary(&live),aux);
+        drop(live);
+        let reopened=Connection::open(t.0.join("synthetic.sqlite")).unwrap();
+        assert_eq!(get_snapshot(&reopened).unwrap(),expected);
     }
 
     #[test]
@@ -914,7 +969,8 @@ mod operational_backup_tests {
         assert_eq!(get_snapshot(&historical).unwrap(),legacy);
         drop(historical);
 
-        let safety=restore_backup(&mut live,&base,&backup_file.to_string_lossy()).unwrap();
+        let safety=restore_native_v2_backup_with_admission(&mut live,&base,&backup_file.to_string_lossy(),||Ok(())).unwrap();
+        assert_eq!(recovery::schema_version(&live).unwrap(),2);
         let restored=get_snapshot(&live).unwrap();
         // The restored revision-7 snapshot advances to 8; the verified
         // one-time legacy color normalization is a second committed write.
@@ -970,7 +1026,7 @@ mod operational_backup_tests {
         let before_audit:String=live.query_row(
             "SELECT record FROM receipt_archive WHERE id='receipt:legacy-confirmed'",[],
             |r|r.get(0)).unwrap();
-        let err=restore_backup(&mut live,&base,&invalid_path.to_string_lossy()).unwrap_err();
+        let err=restore_native_v2_backup_with_admission(&mut live,&base,&invalid_path.to_string_lossy(),||Ok(())).unwrap_err();
         assert!(err.contains("별칭"),"unexpected restoration error: {err}");
         assert_eq!(get_snapshot(&live).unwrap(),before);
         let after_audit:String=live.query_row(
